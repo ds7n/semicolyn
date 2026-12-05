@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     container: swift:6.1   # same toolchain as Dockerfile.dev
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: install tmux (real-tmux gesture-binding integration tests)
         run: apt-get update && apt-get install -y --no-install-recommends tmux
       - name: swift test
@@ -53,7 +53,7 @@ jobs:
       HOST_UID: "1001"
       HOST_GID: "1001"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - name: Build dev + sshd images
         run: docker compose build dev sshd
@@ -101,7 +101,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install Rust components
         run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
@@ -111,7 +111,7 @@ jobs:
           bash scripts/check-app-view-only.sh --selftest
           bash scripts/check-app-view-only.sh App
       - name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.8.13"
       - name: App icons match the render table
@@ -123,7 +123,7 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install cargo-deny
         run: cargo install cargo-deny --version 0.20.2 --locked
       - run: cargo deny check advisories
@@ -134,7 +134,7 @@ jobs:
     # from April 2027 (ITMS-90725). Switch to macos-26/macos-latest once Xcode 27 is there.
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       # Only the submodules the build compiles; a recursive checkout pulls ET's unused
       # sentry-native/crashpad tree from chromium.googlesource.com, which flakes with 503s.
       - name: Check out build submodules
@@ -209,7 +209,7 @@ jobs:
 
       - name: Upload BridgeTests results (crash logs) on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: BridgeTests-xcresult
           path: BridgeTests.xcresult
