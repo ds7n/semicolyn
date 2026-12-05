@@ -139,6 +139,28 @@ final class KeyboardCommandTests: XCTestCase {
         }
     }
 
+    // MARK: - App-registered shortcuts (⌘C/⌘V are left to the system edit actions)
+
+    func testAppRegisteredLeavesCopyAndPasteToTheSystem() {
+        // ⌘V must reach the terminal's standard `paste:` (no "Allow Paste" prompt),
+        // so neither edit chord gets an app shortcut that would shadow it.
+        let commands = KeyboardCommandCatalog.appRegistered.map(\.command)
+        XCTAssertFalse(commands.contains(.paste))
+        XCTAssertFalse(commands.contains(.copy))
+    }
+
+    func testAppRegisteredKeepsEveryOtherEntryInOrder() {
+        let expected = KeyboardCommandCatalog.all.filter { $0.command != .copy && $0.command != .paste }
+        XCTAssertEqual(KeyboardCommandCatalog.appRegistered, expected)
+        XCTAssertEqual(KeyboardCommandCatalog.appRegistered.count, KeyboardCommandCatalog.all.count - 2)
+    }
+
+    func testCatalogStillListsPasteForTheHud() {
+        // Tips and Settings > Keyboard still show ⌘V; only the registration moves.
+        XCTAssertEqual(resolve(command: "v"), .paste)
+        XCTAssertEqual(resolve(command: "c"), .copy)
+    }
+
     func testWindowSwitchCoversOneThroughNine() {
         for n in 1...9 {
             XCTAssertEqual(resolve(command: String(n)), .switchWindow(n))

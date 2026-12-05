@@ -231,15 +231,14 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
         if view.hasActiveSelection {
             items.append(UIAction(title: "Copy") { [weak view] _ in view?.copy(nil) })
         }
+        // The system's Paste, not a custom action: a `paste:` command sent through the
+        // responder chain reads the clipboard without iOS's "Allow Paste" prompt, which a
+        // custom action reading `UIPasteboard` triggers. It lands in
+        // `PaneTerminalView.paste(_:)`, which sanitizes, brackets and clears the selection.
+        // (`hasStrings` only detects text, so it never prompts.)
         if UIPasteboard.general.hasStrings {
-            items.append(UIAction(title: "Paste") { [weak self] _ in
-                guard let self, let text = UIPasteboard.general.string, !text.isEmpty else { return }
-                // Always bracket: apps without bracketed paste ignore the ESC[200~/ESC[201~ markers.
-                self.hooks.sendBytes(SemicolynKit.bracketedPasteBytes(text, bracketed: true))
-                // The double-tap that opened this menu also selected a word; drop it.
-                self.terminal?.selectNone()
-                self.selection = nil
-            })
+            items.append(Self.systemPaste(in: suggestedActions)
+                ?? UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:))))
         }
         // Custom command after the system ones (HIG). Acts on tmux's active pane.
         if onScreenTmux() != nil {
@@ -252,5 +251,20 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
             })
         }
         return UIMenu(children: items.isEmpty ? suggestedActions : items)
+    }
+
+    /// The system-built Paste command in the suggested actions (they nest in submenus such
+    /// as `.standardEdit`), or nil when UIKit did not offer one.
+    private static func systemPaste(in elements: [UIMenuElement]) -> UIMenuElement? {
+        for element in elements {
+            if let command = element as? UICommand,
+               command.action == #selector(UIResponderStandardEditActions.paste(_:)) {
+                return command
+            }
+            if let menu = element as? UIMenu, let found = systemPaste(in: menu.children) {
+                return found
+            }
+        }
+        return nil
     }
 }

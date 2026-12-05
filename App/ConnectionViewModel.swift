@@ -561,24 +561,17 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 clearTerminalSelection()   // the panes redraw; a selection would be stale
             }
         case .clearScreen:         sendTerminalInput([0x0c])              // Ctrl-L
-        case .paste:               pasteFromClipboard()
         case .reconnect:           reconnect()
         case .disconnect:          confirmingDisconnect = true
         case .newConnection:       presentedSheet = .hostPicker
         case .openLauncher:        presentedSheet = .launcher
         case .settings:            presentedSheet = .settings
         case .tips:                presentedSheet = .tips
-        case .copy:                break   // SwiftTerm handles ⌘C natively on the hardware path
+        // ⌘C/⌘V are not registered (`KeyboardCommandCatalog.appRegistered`): UIKit's
+        // standard copy:/paste: reach the terminal view, and a system paste skips iOS's
+        // "Allow Paste" prompt.
+        case .copy, .paste:        break
         }
-    }
-
-    /// Paste the system clipboard's text into the terminal (`⌘V`, hardware path).
-    /// Bracketed like the Paste menu item: the shell then treats it as pasted text, and
-    /// the predictor's paste gate (L3) sees the markers and never learns the paste.
-    private func pasteFromClipboard() {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        sendTerminalInput(SemicolynKit.bracketedPasteBytes(text, bracketed: true))
-        clearTerminalSelection()
     }
 
     /// Drop any terminal selection. Paste and every tmux pane/window action do this, as the
