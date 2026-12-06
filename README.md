@@ -26,7 +26,7 @@ validated by macOS CI.
 - **Touch-native terminal UX**, context-aware key bar (locked-left + scroll,
   fused Esc pill, arrow Pad, sticky/lockable modifiers), iOS-native selection and
   a delta-drag cursor halo instead of a joystick.
-- **Gesture-driven tmux**: plain tmux on SSH, Mosh and Eternal Terminal, driven
+- **Gesture-driven tmux**: plain tmux on SSH and Mosh, driven
   by swipes, taps, long-presses and hardware-keyboard shortcuts through private
   key bindings (your own tmux keys stay untouched), with a raw-shell fallback
   when tmux is missing or turned off.

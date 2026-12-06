@@ -17,7 +17,6 @@ final class PrivacyCoverContentTests: XCTestCase {
         XCTAssertEqual(content(label: "work box", hostName: "10.0.0.5", .mosh),
                        PrivacyCoverContent(title: "work box", subtitle: "Mosh"))
         XCTAssertEqual(content(label: "work box", hostName: "10.0.0.5", .ssh).subtitle, "SSH")
-        XCTAssertEqual(content(label: "work box", hostName: "10.0.0.5", .et).subtitle, "ET")
     }
 
     func testSavedHostLabelIsTrimmed() {

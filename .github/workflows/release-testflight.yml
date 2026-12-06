@@ -35,8 +35,7 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-      # Only the submodules the build compiles; a recursive checkout pulls ET's unused
-      # sentry-native/crashpad tree from chromium.googlesource.com, which flakes with 503s.
+      # Only the submodules the build compiles.
       - name: Check out build submodules
         run: bash scripts/ci-submodules.sh
 
@@ -53,18 +52,6 @@ jobs:
         # so `xcodebuild archive` fails package resolution until it exists. Mirrors
         # the ci.yml macos job (which is why plain CI is green but this lane was not).
         run: bash scripts/build-mosh-xcframework.sh
-
-      - name: Install CMake + Ninja (eternaltermlib cross-build)
-        # ET drives cmake directly via the leetal/ios-cmake toolchain. macos ships
-        # cmake, but pin it defensively. Mirrors the ci.yml macos job.
-        run: brew list cmake >/dev/null 2>&1 || brew install cmake ninja
-
-      - name: Build ETerminal.xcframework (cross-compile vendored eternaltermlib, ET)
-        # Package.swift references ETerminal.xcframework as a macOS-only binaryTarget,
-        # so `xcodebuild archive` fails package resolution until it exists. This lane
-        # was missing this step (added to ci.yml with PR #115 but not here), which is
-        # why plain CI is green but the TestFlight archive failed at package resolution.
-        run: bash scripts/build-etios-xcframework.sh
 
       - name: Build UniFFI XCFramework (device + simulator slices)
         run: bash scripts/build-xcframework.sh
@@ -112,7 +99,7 @@ jobs:
 
       # Crash reports come only from Apple (privacy audit P-M7: no third-party crash
       # SDK), so the archive must carry the app's dSYM for TestFlight and Xcode
-      # Organizer to symbolicate them. The Mosh, ET and Rust static libraries link into
+      # Organizer to symbolicate them. The Mosh and Rust static libraries link into
       # the app binary, so its dSYM covers them too.
       # Also confirm the privacy manifest (P-M7) made it into the app bundle.
       - name: Check dSYMs and privacy manifest

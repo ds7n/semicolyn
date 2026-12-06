@@ -29,7 +29,7 @@ extension HostEditorView {
     /// `UnwiredOptions`) the Tier-2 SSH options. All `Inherited<T>`, collapsed by default.
     var connectionSection: some View {
         DisclosureGroup(isExpanded: $connectionExpanded) {
-            // transport, Inherited<Transport>: four-state Picker (Default (X) / SSH / Mosh / ET)
+            // transport, Inherited<Transport>: three-state Picker (Default (X) / SSH / Mosh)
             Picker(selection: Binding(
                 get: {
                     switch vm.host.transport {
@@ -57,7 +57,7 @@ extension HostEditorView {
                 .foregroundStyle(Color(theme.text.secondary))
 
             // serverAliveInterval, Inherited<Int>. Used by the SSH connection, and by
-            // Mosh / ET while they set up over SSH.
+            // Mosh while it sets up over SSH.
             LabeledContent {
                 TextField(
                     defaultPlaceholder(String(fallbacks.keepAliveInterval)),
@@ -587,7 +587,7 @@ extension HostEditorView {
         DisclosureGroup(isExpanded: $tmuxExpanded) {
             // Use tmux, default true per resolution. Shown for all transports:
             // native gestures (swipe, long-press, tap) drive plain tmux over
-            // SSH/Mosh/ET alike.
+            // SSH and Mosh alike.
             Toggle(isOn: Binding(
                 get: { vm.host.semicolyn.value?.tmux?.useTmux ?? true },
                 set: { newUseTmux in

@@ -32,7 +32,7 @@ public let osc52MoshReplayWindow: Double = 5
 
 /// True when a clipboard write is (almost certainly) Mosh replaying an old copy: the
 /// session is Mosh and its first frame arrived less than `osc52MoshReplayWindow` seconds
-/// ago, or hasn't arrived yet (`nil`). Never true for SSH or ET, which don't replay.
+/// ago, or hasn't arrived yet (`nil`). Never true for SSH, which doesn't replay.
 public func osc52IsMoshReplay(isMosh: Bool, secondsSinceFirstFrame: Double?) -> Bool {
     guard isMosh else { return false }
     guard let seconds = secondsSinceFirstFrame else { return true }
