@@ -12,8 +12,7 @@ import SemicolynKit
 /// Thin by design: no reconnect logic lives here (that is the executor in
 /// `SessionView`/`ConnectionViewModel`), only persistence + the decision call.
 /// SECURITY: the reconnect secret is passed straight to `store.upsert(secret:)`
-/// and never logged; `.connect` lines record only lengths / parsed-ok, mirroring
-/// the ET IDPASSKEY logging discipline.
+/// and never logged; `.connect` lines record only lengths / parsed-ok.
 @MainActor
 final class ResumeCoordinator {
     private let store: ResumableSessionStore
@@ -24,7 +23,7 @@ final class ResumeCoordinator {
 
     /// Persist (or refresh) the resumable record for a session that just reached
     /// its connected edge. `secret` is the transport reattach credential (Mosh
-    /// `MOSH_KEY`, ET `IDPASSKEY`); nil for raw SSH (which always reconnects fresh
+    /// `MOSH_KEY`); nil for raw SSH (which always reconnects fresh
     /// after a prompt). `tmuxSessionName` is non-nil only for a plain-tmux session.
     func captureConnected(sessionID: UUID, host: Host, transport: Transport,
                           endpoint: (host: String, port: Int), secret: Data?,
@@ -91,7 +90,7 @@ final class ResumeCoordinator {
     }
 
     /// The reconnect secret for `sessionID`, or nil. Read by the cold-reattach
-    /// executor to rebuild the Mosh/ET transport. NEVER logged.
+    /// executor to rebuild the Mosh transport. NEVER logged.
     func secret(sessionID: UUID) -> Data? {
         store.secret(sessionID: sessionID)
     }

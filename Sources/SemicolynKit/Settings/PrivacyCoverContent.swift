@@ -8,7 +8,6 @@ extension Transport {
         switch self {
         case .ssh: return "SSH"
         case .mosh: return "Mosh"
-        case .et: return "ET"
         }
     }
 }

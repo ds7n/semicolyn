@@ -602,6 +602,16 @@ The rows above are kept as written (this log is locked). This entry overrides th
 | Burst cap | At most two scroll sequences per write: tmux treats keys arriving within `assume-paste-time` (1ms) as a paste and skips their bindings from the third on (wheel events are exempt, keys are not). |
 | Cost | The typed launch line grows to 994 + session name bytes, so names up to 29 characters fit the 1024-byte MAX_CANON (was 164). `isValidTmuxSessionName` enforces it (`maxTmuxSessionNameLength`): the host editor blocks Save past 29, and a longer stored name falls back to a plain shell instead of sending a launch line the shell would cut. |
 
+### Eternal Terminal removed (2026-12-05)
+
+| Topic | Decision |
+|---|---|
+| Why | ET's unique value was `tmux -CC` panes while roaming. `-CC` is gone (PR #136), so ET duplicated Mosh while costing a server dependency (etserver, TCP 2022), a third connect/resume/failure path, a forked submodule, libsodium and macOS CI build time. The owner does not use it. |
+| Transports | SSH and Mosh. Gesture tmux unchanged. |
+| Saved hosts | A stored transport of `"et"` (or any unknown value) decodes as SSH, never throws. Every ET host also ran sshd, since ET bootstrapped over SSH; Mosh may not be installed. No migration notice (pre-1.0, TestFlight only). |
+| Resume records | A record saved by an ET session loads as retired: never resumed, and the startup `reconcile` prunes it with its Keychain secret. Decoding never throws, so other records keep loading. |
+| Build | Removed: `ETerminal.xcframework` and its build script, the `eternaltermlib`, `swift-sodium` and `ios-cmake` submodules, `-lresolv`, the CMake/Ninja CI step, and the acknowledgements and licence texts of ET-only libraries. Kept: protobuf (Mosh uses it). The `ds7n/eternaltermlib` fork stays on GitHub; archiving it is the owner's call. |
+
 ---
 
 ## Deferred / for future conversation

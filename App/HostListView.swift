@@ -114,7 +114,7 @@ struct HostListView: View {
                 SessionView(host: wrapper.host)
             }
             // Launch-resume cover: opens a session that executes the resolved
-            // ResumeAction (cold Mosh/ET reattach, or the raw-SSH reconnect prompt).
+            // ResumeAction (cold Mosh reattach, or the raw-SSH reconnect prompt).
             .fullScreenCover(item: $resumeTarget) { target in
                 SessionView(host: target.host, resume: target.action)
             }
