@@ -5,7 +5,7 @@ import Foundation
 /// The built-in tmux session name when neither the host nor Defaults sets one.
 public let builtInTmuxSessionName = "semicolyn"
 
-/// The longest valid session name, in characters (after trimming). Mosh/ET type the
+/// The longest valid session name, in characters (after trimming). Mosh types the
 /// plain-tmux launch into an interactive shell, whose line is capped at 1024 bytes
 /// (MAX_CANON); the launch is 994 bytes plus the name, so 29 is the most that fits.
 public let maxTmuxSessionNameLength = 29

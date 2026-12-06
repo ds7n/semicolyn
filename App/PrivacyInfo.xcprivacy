@@ -7,9 +7,9 @@ Privacy manifest (privacy audit P-M7). No tracking and no data collected: nothin
 the device except the user's own sessions and the opt-in diagnostics stream to a server
 the user runs. Required-reason APIs:
 - UserDefaults (CA92.1): app settings read and written by the app itself.
-- System boot time (35F9.1): ProcessInfo.systemUptime and mach_absolute_time (Mosh, ET,
+- System boot time (35F9.1): ProcessInfo.systemUptime and mach_absolute_time (Mosh,
   Rust std) measure elapsed time inside the app; never sent off the device.
-- File timestamp (C617.1): stat/fstat/lstat (Rust std, Mosh, ET) on files inside the
+- File timestamp (C617.1): stat/fstat/lstat (Rust std, Mosh) on files inside the
   app container.
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

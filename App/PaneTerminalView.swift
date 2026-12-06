@@ -45,9 +45,9 @@ final class PaneTerminalView: TerminalView {
             + "accFrameH=\(inputAccessoryView.map { Int($0.frame.height) } ?? -1)")
     }
 
-    /// Issue 3 diagnosis (device 2026-08-06): scrolling is dead on the raw path (ET) but
-    /// works on raw SSH. The mount-time recognizer observer showed ZERO gr-observe on an
-    /// ET swipe, so the native scroll pan never began, the touch is swallowed before any
+    /// Issue 3 diagnosis (device 2026-08-06): scrolling was dead on one raw transport path
+    /// but worked on raw SSH. The mount-time recognizer observer showed ZERO gr-observe on
+    /// a swipe there, so the native scroll pan never began, the touch is swallowed before any
     /// observed recognizer sees it, and SwiftTerm's LAZILY-created selection/mouse pans are
     /// not observed (they don't exist at mount). Log the FULL live recognizer roster and the
     /// scroll-relevant state at the instant a touch lands, so a device swipe names exactly

@@ -8,10 +8,10 @@ import SemicolynKit
 /// Wraps SwiftTerm's UIKit `TerminalView` for SwiftUI. Output bytes from the
 /// Rust PTY (via `TerminalShellOutput.onBytes`) are fed into the terminal;
 /// user input goes out through the `send` closure (which routes to the active
-/// transport: ET, Mosh, or the raw-PTY write).
+/// transport: Mosh, or the raw-PTY write).
 struct TerminalScreen: UIViewRepresentable {
     /// Called with raw keystroke/paste bytes. Routes through the VM's transport-aware
-    /// `sendTerminalInput` (ET stream, Mosh session, or the raw-PTY channel).
+    /// `sendTerminalInput` (Mosh session, or the raw-PTY channel).
     let send: ([UInt8]) -> Void
     let output: TerminalShellOutput
     /// The live session is retained here for resize notifications only.
@@ -123,7 +123,7 @@ struct TerminalScreen: UIViewRepresentable {
         // transport-aware send closure. No-op (and `vm.plainTmux` stays nil) when
         // tmux is off or no plain-tmux launch is pending yet, so the callbacks
         // below fall through to the unchanged raw no-ops. Stash the mounted view
-        // so a transport that launches plain tmux AFTER this mount (Mosh/ET,
+        // so a transport that launches plain tmux AFTER this mount (Mosh,
         // in-band on `onFirstFrame`) can install the controller later via
         // `installPlainTmuxControllerIfMounted()` (SSH installs right here since
         // its pending name is already set).

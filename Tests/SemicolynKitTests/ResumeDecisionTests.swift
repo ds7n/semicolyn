@@ -20,24 +20,48 @@ final class ResumeDecisionTests: XCTestCase {
         XCTAssertEqual(resumeDecision(record: r, isWarm: false, secretPresent: false), .promptRaw(r))
     }
 
-    func testMoshEtWarmReforegrounds() {
-        for t in [Transport.mosh, .et] {
+    func testMoshWarmReforegrounds() {
+        for t in [Transport.mosh] {
             XCTAssertEqual(resumeDecision(record: rec(t), isWarm: true, secretPresent: true), .reforeground)
             // warm does not need the secret (live transport self-reconnects):
             XCTAssertEqual(resumeDecision(record: rec(t), isWarm: true, secretPresent: false), .reforeground)
         }
     }
 
-    func testMoshEtColdWithSecretReattaches() {
-        for t in [Transport.mosh, .et] {
+    func testMoshColdWithSecretReattaches() {
+        for t in [Transport.mosh] {
             let r = rec(t)
             XCTAssertEqual(resumeDecision(record: r, isWarm: false, secretPresent: true), .coldReattach(r))
         }
     }
 
-    func testMoshEtColdWithoutSecretIsNone() {
-        for t in [Transport.mosh, .et] {
+    func testMoshColdWithoutSecretIsNone() {
+        for t in [Transport.mosh] {
             XCTAssertEqual(resumeDecision(record: rec(t), isWarm: false, secretPresent: false), .none)
         }
+    }
+
+    /// A record saved by an Eternal Terminal session (transport removed 2026-12) is
+    /// never resumed, warm or cold, with or without its secret.
+    func testRetiredETRecordIsNone() throws {
+        let r = try legacyETRecord()
+        XCTAssertTrue(r.isRetired)
+        for warm in [true, false] {
+            for secret in [true, false] {
+                XCTAssertEqual(resumeDecision(record: r, isWarm: warm, secretPresent: secret), .none)
+            }
+        }
+    }
+
+    func testCurrentRecordsAreNotRetired() {
+        XCTAssertFalse(rec(.ssh).isRetired)
+        XCTAssertFalse(rec(.mosh).isRetired)
+    }
+
+    private func legacyETRecord() throws -> ResumableSession {
+        let json = String(decoding: try JSONEncoder().encode(rec(.mosh)), as: UTF8.self)
+        let legacy = json.replacingOccurrences(of: #""transport":"mosh""#, with: #""transport":"et""#)
+        XCTAssertNotEqual(legacy, json)
+        return try JSONDecoder().decode(ResumableSession.self, from: Data(legacy.utf8))
     }
 }
