@@ -83,7 +83,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Non-nil when we fell back from tmux to a raw shell; drives the amber banner
     /// explaining why tmux wasn't used.
     @Published var degraded: DegradeReason?
-    /// Non-nil when a cold Mosh/ET resume reattach failed: carries the host label for
+    /// Non-nil when a cold Mosh resume reattach failed: carries the host label for
     /// the failure banner ("Couldn't resume <host>."). The persisted record is already
     /// cleared; `resumeInMemory` holds the reattach info so the banner's Retry works.
     /// Set by `resumeColdReattach` on failure; cleared when the user leaves the banner.
@@ -200,8 +200,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
     /// True while the "Connecting to <host>..." overlay covers the mounted terminal: from
     /// the plain-tmux launch (Mosh fresh connect: first frame of the direct launch, or the
-    /// in-band launch; ET; Mosh fresh-relaunch
-    /// reattach) until `connectRevealDecision` says tmux has painted (or the launch
+    /// in-band launch; Mosh fresh-relaunch reattach) until `connectRevealDecision`
+    /// says tmux has painted (or the launch
     /// failed / timed out). The terminal stays mounted underneath so it keeps receiving
     /// output, sizing and first responder. Raised by `beginConnectOverlay()`, lowered
     /// only by `evaluateConnectReveal`.
@@ -235,8 +235,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private var promptContinuation: CheckedContinuation<Bool, Never>?
 
     private var connection: Connection?
-    /// Non-nil while a Mosh session is driving the terminal (mutually exclusive
-    /// with `etSession`). Retained so teardown can shut the UDP loop down.
+    /// Non-nil while a Mosh session is driving the terminal. Retained so teardown
+    /// can shut the UDP loop down.
     private var moshSession: MoshSession?
     /// When the current Mosh session's first frame arrived (nil until then). Mosh replays
     /// its last clipboard write to each new client; `clipboardWriteIsMoshReplay` uses
@@ -252,11 +252,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// UDP handshake completed). Gates `onEnd`: a pre-first-frame exit falls back to
     /// SSH on the retained connection; a post-first-frame exit is a mid-session crash.
     private var moshFirstFrameSeen = false
-    /// Non-nil while an ET (Eternal Terminal) session is driving the terminal.
-    /// Retained so it outlives `attachET` and teardown can close it. TEMPORARY:
-    /// `attachET` has no routing entry point yet (Transport picker is a later
-    /// slice), so this is unused outside that dev-only call for now.
-    private var etSession: ETSession?
     /// First-frame watchdog: fires an SSH fallback if the Mosh loop signals no life
     /// (no onFirstFrame, no onEnd) within the window. Cancelled by either callback.
     private var moshWatchdog: Task<Void, Never>?
@@ -303,29 +298,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Cumulative onOutput bytes since the state-resume onFirstFrame, compared against the
     /// liveness floor (see the onOutput closure). Reset per reattach.
     private var moshStateResumeBytesSinceFirstFrame = 0
-    /// ET connect watchdog: fails the connect if the session shows no life (no
-    /// onFirstFrame, no onEnd) within the window. Cancelled by either callback.
-    private var etWatchdog: Task<Void, Never>?
-    /// True once a terminal ET handler (watchdog timeout OR onFirstFrame OR onEnd)
-    /// has resolved this session. Guards against double-resolution.
-    private var etResolved = false
-    /// True once ET's `onFirstFrame` fired for the current session. Drives
-    /// `etExitDecision`: a session that reached first-frame and then ended is a
-    /// graceful dismiss; one that never did is a pre-connect handshake failure.
-    /// Reset in `teardown()`.
-    private var etFirstFrameSeen = false
-    /// True from the moment the user initiates a disconnect ("x" button -> `disconnect()`)
-    /// until the next connect attempt. ET's `onEnd` is asynchronous and fires AFTER
-    /// `teardown()` has closed the session; without this guard it reads the already-reset
-    /// `etFirstFrameSeen == false` and misroutes a user disconnect to
-    /// `.failed("could not connect: closed")`. `onEnd` checks this FIRST and, when set,
-    /// cleans up silently (no `.failed`, no banner). Reset at connect-start (NOT in
-    /// `teardown()`, which runs before the async `onEnd` and would clear it too early).
-    private var etUserDisconnecting = false
-    /// Bumped by every `teardown()`. An ET `onEnd` captures the value current when its
-    /// session was created and ignores itself once it no longer matches, so a late
-    /// onEnd from a session a Reconnect already replaced can't fail the new one.
-    private var etGeneration = 0
     /// Advanced by every `teardown()`. Each SSH shell's sink
     /// (`GenerationGatedShellOutput`) and each Mosh session's callbacks capture it, so
     /// a session a Reconnect replaced can't feed or fail the new one.
@@ -345,7 +317,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private var lastPassword: String?
     private(set) var session: ShellSession?
     /// Serializes raw-PTY keystroke writes (FIFO under channel back-pressure).
-    /// Used by the SSH raw and plain-tmux paths (Mosh/ET write to their own session).
+    /// Used by the SSH raw and plain-tmux paths (Mosh writes to its own session).
     private var rawWriter: SerialByteWriter?
     /// Non-nil while the gesture-driven plain tmux route is active, driven
     /// per-host/default by `resolveUseTmux`. The byte stream rides the same raw
@@ -385,18 +357,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// tmux attached and could wrongly suppress the fallback. With mouse mode off, the
     /// nonce plus `moshDirectLaunchFallbackWindowSeconds` bound the scan instead.
     private var moshDirectLaunchAttached = false
-    /// Same idempotency guard as `moshPlainTmuxLaunchSent`, for the ET plain-tmux
-    /// route (a distinct flag so neither transport's reset touches the other's
-    /// state). Reset in `teardown()`.
-    private var etPlainTmuxLaunchSent = false
     /// True once a plain-tmux in-band launch has actually been SENT for the
-    /// current Mosh/ET session (mirrors `moshPlainTmuxLaunchSent`/
-    /// `etPlainTmuxLaunchSent`, but transport-agnostic: gates whether `onOutput`
+    /// current Mosh session (mirrors `moshPlainTmuxLaunchSent`, but
+    /// transport-agnostic: gates whether `onOutput`
     /// accumulates into `plainTmuxProbeBuffer` at all, so a raw non-tmux session
     /// never pays the classify cost). Reset in `teardown()`.
     private var plainTmuxProbeArmed = false
     /// Accumulates decoded output bytes seen during the reactive tmux-launch
-    /// probe window (Mosh/ET only; SSH's `tmuxLaunchDecision` probes BEFORE
+    /// probe window (Mosh only; SSH's `tmuxLaunchDecision` probes BEFORE
     /// launch and never needs this). Fed to `classifyTmuxLaunch` on every
     /// `onOutput` call until resolved or the watchdog expires. Reset in
     /// `teardown()`.
@@ -406,7 +374,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// assume started). Once-only: further `onOutput` bytes stop accumulating
     /// and `evaluatePlainTmuxProbe` becomes a no-op. Reset in `teardown()`.
     private var plainTmuxProbeResolved = false
-    /// Whether Mosh/ET `onOutput` should keep accumulating launch output into
+    /// Whether Mosh `onOutput` should keep accumulating launch output into
     /// `plainTmuxProbeBuffer`: while the tmux-missing probe is unresolved, and after that
     /// until the launch sentinel has been seen (the Mosh cold-reattach liveness signal can
     /// trail the probe's 2s "assume started" timer). Bounded at 16384 bytes so a shell that
@@ -479,16 +447,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.input, "input:keyboard bytes=\(bytes.count)")
     }
 
-    /// Route terminal keystrokes to the active transport: the ET stream, the Mosh
-    /// session, else the raw-PTY channel.
+    /// Route terminal keystrokes to the active transport: the Mosh session, else the
+    /// raw-PTY channel.
     func sendTerminalInput(_ bytes: [UInt8]) {
         // ── SACRED PATH ─────────────────────────────────────────────────────────
         // The transport write is the FIRST thing that happens, nothing (not even a
         // string interpolation) runs ahead of it. Do NOT add work above this block.
         let signpost = PerfSignposts.input.beginInterval("send")
-        if let etSession {
-            etSession.send(Data(bytes))
-        } else if let moshSession {
+        if let moshSession {
             moshSession.writeInput(Data(bytes))
         } else {
             rawWriter?.enqueue(bytes)
@@ -498,8 +464,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // `log` is an @autoclosure that is a no-op unless diagnostics is enabled, so
         // this string is not even built in normal use. Structure only (byte count),
         // never content: this line sees every keystroke including secrets.
-        // Mirror the dispatch order above: ET, then Mosh, then raw PTY.
-        let transport = etSession != nil ? "ET" : (moshSession != nil ? "MOSH" : "RAW")
+        // Mirror the dispatch order above: Mosh, then raw PTY.
+        let transport = moshSession != nil ? "MOSH" : "RAW"
         DebugLog.shared.log(.input, decisionLine(
             "input:dispatch",
             inputs: [("bytes", "\(bytes.count)")],
@@ -509,7 +475,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
 
     /// Live DECCKM (application-cursor-keys) state of the mounted terminal, on every
-    /// transport (raw SSH, plain tmux, Mosh, ET): the emulator tracks `ESC [ ? 1 h/l`
+    /// transport (raw SSH, plain tmux, Mosh): the emulator tracks `ESC [ ? 1 h/l`
     /// from the remote, so keybar arrows send `ESC O A` in vim/less and `ESC [ A` at a
     /// shell. Read per keystroke (the router calls this for every key). False before
     /// the terminal mounts.
@@ -519,7 +485,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// The `TerminalView` the user is currently typing into (L1 echo oracle, the
     /// commit-time row check and the alt-screen check): the mounted terminal, on
-    /// every transport (raw SSH, plain tmux, Mosh, ET). Nil before it mounts.
+    /// every transport (raw SSH, plain tmux, Mosh). Nil before it mounts.
     private func activePaneView() -> TerminalView? {
         mountedTerminalView
     }
@@ -638,7 +604,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let wasLive = state == .shell || state == .connecting
         DebugLog.shared.log(.connect, "reconnect: triggered for \(logHost(host.hostName)) wasLive=\(wasLive)")
         if wasLive {
-            etUserDisconnecting = true   // the old ET session's async onEnd stays silent
             teardown()
             state = .idle
         }
@@ -685,7 +650,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Reconnect, Disconnect), or nil when no live shell is up.
     var sessionControls: SessionSettingsControls? {
         guard state == .shell, let host = lastSavedHost else { return nil }
-        let transport = activeSessionTransport(moshActive: isMoshActive, etActive: isETActive)
+        let transport = activeSessionTransport(moshActive: isMoshActive)
         return SessionSettingsControls(
             title: sessionMenuTitle(hostLabel: host.label, transport: transport),
             hostLabel: host.label,
@@ -720,7 +685,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// survives an explicit disconnect just like a backgrounded one.
     func disconnect() {
         DebugLog.shared.log(.lifecycle, "disconnect: user-initiated teardown → .idle")
-        etUserDisconnecting = true   // ET onEnd (async) must not misfire a .failed
         teardown()
         state = .idle
     }
@@ -729,8 +693,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// attempt so no stale handles or buffered bytes carry over to the new session.
     private func teardown() {
         // Every observable end clears the resume record for the current session
-        // (clean disconnect routes through here; so do the ET .dismiss/.handshakeFailed
-        // and crash-recovery paths). Idempotent + secret-clearing. Runs before a fresh
+        // (clean disconnect routes through here; so do the crash-recovery paths).
+        // Idempotent + secret-clearing. Runs before a fresh
         // connect mints a new `sessionID`, so a new session is never clobbered.
         clearResume()
         moshWatchdog?.cancel(); moshWatchdog = nil
@@ -744,12 +708,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         moshSession = nil
         moshFirstFrameSeen = false
         moshFallback = nil
-        etWatchdog?.cancel(); etWatchdog = nil
-        etResolved = false
-        etFirstFrameSeen = false
-        etSession?.close()
-        etSession = nil
-        etGeneration &+= 1
         sessionGeneration.advance()   // stale SSH sink / Mosh callbacks now drop out
         plainTmux = nil
         plainTmuxSessionNamePendingInstall = nil
@@ -760,7 +718,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         moshDirectLaunchNonce = ""
         moshDirectLaunchFirstFrameAt = nil
         moshDirectLaunchAttached = false
-        etPlainTmuxLaunchSent = false
         plainTmuxProbeArmed = false
         plainTmuxProbeBuffer = ""
         plainTmuxProbeResolved = false
@@ -782,8 +739,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // fire `output.onExit → .failed("Session closed")` right after `state`
         // flips to `.idle`, flashing a bogus failure banner on the way out. It
         // is re-installed at every connect entry point, so clearing it here is
-        // safe. (Mirrors the ET path's `etUserDisconnecting` guard for the raw/
-        // SSH transport, which routes exits through this closure instead.)
+        // safe.
         output.onBytes = nil
         output.onHarvestBytes = nil
         output.onExit = nil
@@ -829,7 +785,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private var isTmuxSession: Bool { plainTmux != nil }
 
     /// Persist a resumable record at a transport's connected edge. Raw SSH passes
-    /// `secret: nil` (it reconnects fresh after a prompt); Mosh/ET pass their reattach
+    /// `secret: nil` (it reconnects fresh after a prompt); Mosh passes its reattach
     /// credential. The tmux session name rides for a plain-tmux session
     /// (`isTmuxSession`). SECURITY: the secret goes straight to
     /// the store; it is never logged here or in the coordinator.
@@ -851,14 +807,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// Execute a `ResumeAction` on launch. `.reforeground` is a warm no-op here (the
     /// live VM already holds the session); the App only reaches this VM cold (a fresh
-    /// VM), so the meaningful cases are `.coldReattach` (Mosh/ET) and `.promptRaw`.
-    /// `.none` is a normal launch.
-    /// Execute a launch-resume action. Returns `false` when the caller should instead
-    /// run its NORMAL fresh-connect path (with the caller's credential resolution): this
-    /// is how ET cold-resume works, since ET cannot cold-reattach with a stored
-    /// credential and must re-bootstrap over a fresh SSH connect (see `resumeColdReattach`).
-    /// Returns `true` when the action was fully handled here (mosh reattach, raw prompt,
-    /// reforeground, none).
+    /// VM), so the meaningful cases are `.coldReattach` (Mosh) and `.promptRaw`.
+    /// Returns `false` for `.none`, where the caller runs its NORMAL fresh-connect path;
+    /// `true` when the action was fully handled here (Mosh reattach, raw prompt,
+    /// reforeground).
     @discardableResult
     func executeResume(_ action: ResumeAction, host: Host) -> Bool {
         switch action {
@@ -868,23 +820,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             DebugLog.shared.log(.connect, "resume:execute reforeground (no-op on fresh VM)")
             return true
         case .coldReattach(let record):
-            // ET cold-resume is NOT a direct reattach: it re-bootstraps via a fresh
-            // connect using the caller's credential resolution (key / stored-password /
-            // prompt). Signal the caller to run its normal connect path.
-            if record.transport == .et {
-                // ET re-bootstraps via a fresh connect (below), which mints a NEW
-                // sessionID and captures its own record. The record we resumed FROM is
-                // now consumed: clear it so it can't re-trigger a resume on the next
-                // launch. Without this, the stale record survives every disconnect
-                // (which only clears the fresh session's id) and the app resumes on
-                // every launch, even after an intentional disconnect. Mirrors the Mosh
-                // path, where `resumeColdReattach` adopts `record.sessionID` so its own
-                // teardown clears the same record; ET can't adopt (it re-bootstraps),
-                // so it clears the resumed record explicitly here instead.
-                DebugLog.shared.log(.connect, "resume:execute coldReattach et → clear resumed record, normal fresh connect (re-bootstrap + tmux -A)")
-                AppStores.shared.resume.clear(sessionID: record.sessionID)
-                return false
-            }
             resumeColdReattach(host: host, record: record)
             return true
         case .promptRaw(let record):
@@ -898,19 +833,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
     }
 
-    /// Cold Mosh/ET reattach: read the stored secret, rebuild the transport DIRECTLY
-    /// to `record.host:record.port` (no SSH bootstrap: the mosh-server/etserver session
-    /// persists server-side and is reachable with the stored key). On any failure clear
-    /// the persisted record but KEEP an in-memory copy so the banner's Retry works.
     /// Cold MOSH reattach: read the stored MOSH_KEY, rebuild the transport DIRECTLY to
     /// `record.host:record.port` (no SSH bootstrap: the mosh-server session persists
     /// server-side and is reachable with the stored key). On any failure clear the
     /// persisted record but KEEP an in-memory copy so the banner's Retry works.
-    ///
-    /// ET is NOT handled here: it cannot cold-reattach with a stored credential (etserver
-    /// roaming is for a LIVE process; a cold reattach does the INITIAL handshake the
-    /// server won't honor, device-confirmed build 149 "handshake timeout"). ET cold-resume
-    /// re-bootstraps via a fresh connect, routed by `executeResume` returning false.
     private func resumeColdReattach(host: Host, record: ResumableSession) {
         guard let secret = AppStores.shared.resume.secret(sessionID: record.sessionID) else {
             DebugLog.shared.log(.connect, "resume:coldReattach ABORT no secret → banner")
@@ -952,10 +878,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                              entry: "resume")
         switch record.transport {
         case .mosh: reattachMosh(host: host, record: record, key: secret)
-        case .et:
-            // Unreachable: ET is routed to a fresh connect by `executeResume` (returns false).
-            DebugLog.shared.log(.connect, "resume:coldReattach et (unexpected) → banner")
-            failResume(host: host, record: record, secret: secret, reason: "et unexpected")
         case .ssh:
             // Unreachable: raw SSH never yields .coldReattach (resumeDecision → .promptRaw).
             DebugLog.shared.log(.connect, "resume:coldReattach ssh (unexpected) → prompt")
@@ -1710,8 +1632,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 // Start the plain-tmux launch (attach-or-create) now that frames are
                 // flowing. DIRECT launch: mosh-server is already running it as the session
                 // command, so only the app side runs (controller, probe, overlay) and
-                // nothing is typed. Otherwise type it IN-BAND into the login shell, like
-                // ET. Guarded by `moshPlainTmuxLaunchSent` (idempotency; `onFirstFrame` is
+                // nothing is typed. Otherwise type it IN-BAND into the login shell.
+                // Guarded by `moshPlainTmuxLaunchSent` (idempotency; `onFirstFrame` is
                 // documented once-only, but this makes the launch robust either way).
                 // Use the captured `sess` (not `self.moshSession`): `onFirstFrame` can
                 // fire SYNCHRONOUSLY during `sess.start()` below (see the `onOutput`
@@ -1882,236 +1804,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name) + "\n").utf8))
     }
 
-    // MARK: - ET path
-
-    /// Run the ET bootstrap over a one-shot exec and return its stdout, or nil if
-    /// the exec channel could not be opened. Resolves when the exec closes or a 2s
-    /// guard fires (same race as `captureMoshBootstrap`). SECURITY: the command
-    /// contains the passkey; never log `command` verbatim.
-    private func captureETBootstrap(conn: Connection, command: String) async -> String? {
-        let sink = TerminalShellOutput()
-        var captured: [UInt8] = []
-        sink.onBytes = { captured.append(contentsOf: $0) }
-        let done = AsyncStream<Void> { cont in
-            sink.onExit = { _ in cont.yield(); cont.finish() }
-        }
-        guard let sess = try? await conn.openExec(command: command, term: "xterm-256color",
-                                                   cols: 80, rows: 24, output: sink) else {
-            DebugLog.shared.log(.connect, "et: bootstrap exec FAILED to open (openExec returned nil)")
-            return nil
-        }
-        defer { Task { try? await sess.close() } }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { for await _ in done { break } }
-            group.addTask { try? await Task.sleep(nanoseconds: 2_000_000_000) }
-            await group.next(); group.cancelAll()
-        }
-        let out = String(decoding: captured, as: UTF8.self)
-        DebugLog.shared.log(.transport, "et: bootstrap payload " + maskBootstrapPayload(out))
-        return out
-    }
-
-    /// Bootstrap + attach an ET session on the authenticated connection. Returns
-    /// `.success` when the `ETSession` started; `.failure(ETBootstrapError)`
-    /// otherwise. Does NOT fall back to SSH (per the ET-bootstrap design: the
-    /// fallback/UI slice renders the error). TEMPORARY: reached only via a
-    /// dev-only entry point until the Transport picker (§5) wires real routing;
-    /// the existing Mosh-silently-wins routing in `attachMoshIfPossible` is
-    /// untouched. SECURITY: never log the passkey, the bootstrap `command`
-    /// string, or the raw IDPASSKEY line, only lengths / parsed-ok-or-failed.
-    private func attachET(conn: Connection, host: Host, defaults: Defaults) async -> Result<Void, ETBootstrapError> {
-        let cred = etGenerateCredential()
-        let term = "xterm-256color"
-        let command = etBootstrapCommand(id: cred.id, passkey: cred.passkey, term: term)
-        DebugLog.shared.log(.connect, "et: bootstrap exec (idLen=\(cred.id.count) keyLen=\(cred.passkey.count))")
-
-        guard let stdout = await captureETBootstrap(conn: conn, command: command) else {
-            return .failure(.execFailed)
-        }
-        DebugLog.shared.log(.transport, "et: parse input " + logServerText(maskBootstrapPayload(stdout)))
-        let serverCred: ETCredential
-        switch parseETIDPASSKEY(stdout) {
-        case .success(let cred):
-            serverCred = cred
-        case .failure(let e):
-            DebugLog.shared.log(.connect, "et: IDPASSKEY parse FAILED (\(logServerText(String(describing: e))))")
-            return .failure(e)
-        }
-        DebugLog.shared.log(.connect, "et: IDPASSKEY parsed ok")
-
-        // Seeded at 80×24 like the Mosh path (see attachMoshIfPossible): the
-        // terminal view hasn't laid out yet at connect time, so the real grid
-        // isn't known here.
-        let cols: UInt16 = 80, rows: UInt16 = 24
-        let config: ETConfig
-        do {
-            config = try etConnectConfig(host: host.hostName, id: serverCred.id,
-                                         passkey: serverCred.passkey, term: term,
-                                         cols: cols, rows: rows)
-        } catch let e as ETConfigError {
-            DebugLog.shared.log(.connect, "et: config invalid (\(String(describing: e)))")
-            return .failure(.invalidConfig(e))
-        } catch {
-            DebugLog.shared.log(.connect, "et: config build threw unexpected error → malformedIDPASSKEY")
-            return .failure(.malformedIDPASSKEY)
-        }
-
-        let sess = ETSession(host: config.host, port: config.port, id: config.id,
-                             passkey: config.passkey, env: config.env,
-                             cols: config.cols, rows: config.rows,
-                             width: config.width, height: config.height,
-                             keepaliveSecs: config.keepaliveSecs)
-
-        // ET, like Mosh, attaches a login shell with no launch-command argument, so
-        // "launch plain tmux" means sending the plain-tmux launch (attach-or-create) IN-BAND once
-        // the stream is up (see `onFirstFrame` below). `resolveUseTmux` is the SOLE
-        // gesture-vs-plain-shell toggle. ET can't pre-probe `tmux -V` (etserver spawns the
-        // login shell; there is no pre-shell exec), so like Mosh the launch is
-        // UNCONDITIONAL whenever `useTmux` is on; reactive detection
-        // (`evaluatePlainTmuxProbe` below) watches the first output and degrades
-        // gracefully if tmux isn't actually installed remotely.
-        let useTmux = resolveUseTmux(host: host, defaults: defaults)
-        if useTmux {
-            self.tmuxSessionNameForConnection = resolveTmuxSessionName(host: host, defaults: defaults)
-            DebugLog.shared.log(.lifecycle, "et: useTmux=ON session=\(tmuxSessionNameForConnection) (unconditional in-band launch on first frame)")
-        }
-
-        // Route ET output through the SAME buffered entry point the Mosh path uses
-        // (`output.onOutput`): the `PendingOutputBuffer` behind `onOutput` replays on
-        // sink-install, so an early frame (before SwiftUI's `makeUIView` installs the
-        // render sink) isn't silently dropped. The same pass feeds the predictor tap.
-        installOutputTap()
-        etResolved = false
-        sess.onOutput = { [weak self] data in
-            guard let self else { return }
-            self.output.onOutput(data: data)
-            // Connecting overlay: runs after the probe accumulation below (on every exit
-            // path) so the sentinel check sees this chunk.
-            defer { self.noteConnectOverlayOutput() }
-            // Reactive tmux-missing detector (see `evaluatePlainTmuxProbe`): accumulate
-            // per `shouldAccumulatePlainTmuxProbe`.
-            guard self.shouldAccumulatePlainTmuxProbe else { return }
-            self.plainTmuxProbeBuffer += String(decoding: data, as: UTF8.self)
-            self.evaluatePlainTmuxProbe()
-        }
-        sess.onFirstFrame = { [weak self] in
-            guard let self, !self.etResolved else { return }
-            self.etResolved = true
-            self.etFirstFrameSeen = true
-            self.etWatchdog?.cancel(); self.etWatchdog = nil
-            DebugLog.shared.log(.transport, "et: onFirstFrame, stream up; watchdog cancelled")
-            self.state = .shell
-            // Plain-tmux in-band launch.
-            // Install the gesture controller against the already-mounted view HERE (the
-            // in-band launch happens after `TerminalScreen.makeUIView`'s one-time install
-            // already no-op'd, so relying on makeUIView never installs it: device bug
-            // 2026-09-04).
-            if useTmux, !self.etPlainTmuxLaunchSent,
-               isValidTmuxSessionName(self.tmuxSessionNameForConnection) {
-                self.etPlainTmuxLaunchSent = true
-                let launch = PlainTmuxController.launchCommand(sessionName: self.tmuxSessionNameForConnection)
-                DebugLog.shared.log(.tmux, "et: plainTmux in-band launch \(launch.prefix(60))")
-                self.plainTmuxSessionNamePendingInstall = self.tmuxSessionNameForConnection
-                // Install the gesture controller against the already-mounted view now:
-                // like Mosh, ET launches in-band on onFirstFrame AFTER makeUIView's
-                // one-time install already no-op'd, so it must install here (device bug
-                // 2026-09-04). No-op on SSH (installed at makeUIView).
-                self.installPlainTmuxControllerIfMounted()
-                // Arm the reactive tmux-missing probe: ET can't pre-probe `tmux -V`
-                // (no pre-shell exec), so watch the first ~2s of output and classify
-                // it (see `evaluatePlainTmuxProbe`).
-                self.plainTmuxProbeArmed = true
-                self.plainTmuxProbeBuffer = ""
-                self.plainTmuxProbeResolved = false
-                self.plainTmuxProbeWatchdog?.cancel()
-                self.plainTmuxProbeWatchdog = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)   // 2s probe window
-                    guard let self, !self.plainTmuxProbeResolved else { return }
-                    // Window expired inconclusive: bias toward NOT tearing down a
-                    // working session (a false `.tmuxMissing` would be disruptive;
-                    // a missed one just leaves inert-but-harmless gestures).
-                    self.plainTmuxProbeResolved = true
-                    DebugLog.shared.log(.tmux, "et: plainTmux probe window expired inconclusive → assume started")
-                }
-                // Cover the login shell + typed launch until tmux paints.
-                self.beginConnectOverlay()
-                sess.send(Data((launch + "\n").utf8))
-            }
-            // Connected edge: persist the resume record. Runs AFTER the plain-tmux install
-            // above (so `isTmuxSession` reads `plainTmux != nil` and the tmux session name
-            // rides the record, matching the Mosh path). Reattach endpoint is the ET
-            // server (config.host + TCP port); secret is the IDPASSKEY (`<id>/<passkey>`,
-            // the wire form parseETIDPASSKEY reads). NOTE: ET has no cold-reattach today,
-            // so the tmux name on an ET record is diagnostics-only for now; capturing it
-            // keeps ET consistent with Mosh if ET cold-reattach lands later.
-            self.captureResume(host: host, transport: .et,
-                               endpoint: (host: config.host, port: Int(config.port)),
-                               secret: Data("\(serverCred.id)/\(serverCred.passkey)".utf8))
-        }
-        sess.onState = { raw in
-            DebugLog.shared.log(.transport, "et: state=\(mapETState(Int32(raw)))")
-        }
-        let generation = etGeneration
-        sess.onEnd = { [weak self] reason in
-            guard let self else { return }
-            // Stale: a teardown (Reconnect, a newer connect) already replaced this
-            // session. Checked before touching the watchdog, which now belongs to the
-            // new session. A user disconnect keeps its own silent branch below.
-            if generation != self.etGeneration, !self.etUserDisconnecting {
-                DebugLog.shared.log(.transport, "et: onEnd from a replaced session → ignored")
-                return
-            }
-            self.etWatchdog?.cancel(); self.etWatchdog = nil
-            // User-initiated disconnect (the "x" button): `disconnect()` already tore the
-            // session down and drove state to .idle. This async onEnd must NOT run the
-            // failure path (teardown() reset etFirstFrameSeen, so etExitDecision would
-            // wrongly return .handshakeFailed). Clean up silently and return.
-            if self.etUserDisconnecting {
-                DebugLog.shared.log(.transport, "et: onEnd during user disconnect → silent, no banner")
-                self.etSession?.close()
-                self.etSession = nil
-                return
-            }
-            switch etExitDecision(reason: reason, sawFirstFrame: self.etFirstFrameSeen) {
-            case .dismiss:
-                // A real session ran (first-frame seen) and then ended (clean exit
-                // or mid-session drop). Return to the connection list gracefully:
-                // teardown() closes+nils etSession, cancels the watchdog, and resets
-                // every flag; .idle dismisses the view. No error banner.
-                DebugLog.shared.log(.transport, "et: session ended (first-frame seen) → dismiss to list")
-                self.teardown()
-                self.state = .idle
-            case .handshakeFailed(let safe):
-                // First-frame never fired: a pre-connect failure. If the watchdog
-                // already resolved this session to a timeout .failed, a late onEnd
-                // (enqueued before the callback was niled) must NOT clobber it.
-                if self.etResolved {
-                    DebugLog.shared.log(.transport, "et: onEnd after watchdog already resolved → ignored")
-                    return
-                }
-                self.etResolved = true
-                DebugLog.shared.log(.transport, "et: session ended pre-first-frame (\(logServerText(safe))) → .failed")
-                self.etSession?.close()   // release the retained ctx + tear down
-                self.etSession = nil
-                self.state = .failed(etFailureMessage(.handshakeFailed(reason: safe)))
-            }
-        }
-        DebugLog.shared.log(.connect, "et: sess.start()")
-        sess.start()
-        etSession = sess
-        connection = conn
-        etWatchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 15_000_000_000)   // 15s
-            guard !Task.isCancelled, let self, !self.etResolved else { return }
-            self.etResolved = true
-            DebugLog.shared.log(.transport, "et: watchdog fired (no first-frame/end in 15s) → .failed(timeout)")
-            self.etSession?.close()
-            self.etSession = nil
-            self.state = .failed("Eternal Terminal timed out: no response on port 2022. Check that etserver is running and TCP 2022 is reachable (firewall).")
-        }
-        return .success(())
-    }
-
     /// Whether a Mosh session is currently driving the terminal. The view uses
     /// this to route its debounced resize to `setMoshClientSize` (Mosh has no
     /// `ShellSession`, so `TerminalScreen`'s default `session?.resize` is a no-op).
@@ -2120,17 +1812,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// Push a new terminal size to the running Mosh session. No-op outside Mosh mode.
     func setMoshClientSize(cols: Int, rows: Int) { moshSession?.resizeCols(Int32(cols), rows: Int32(rows)) }
-
-    /// Whether an ET session is currently driving the terminal. The view uses this to
-    /// route its debounced resize to `setETClientSize` (ET, like Mosh, has no
-    /// `ShellSession`, so `TerminalScreen`'s default `session?.resize` is a no-op).
-    var isETActive: Bool { etSession != nil }
-
-    /// Route a debounced client-size change to the ET session. ET (like Mosh) has no
-    /// `ShellSession`, so `TerminalScreen`'s default `session?.resize` is a no-op.
-    func setETClientSize(cols: Int, rows: Int) {
-        etSession?.setWindowSizeCols(UInt16(cols), rows: UInt16(rows), width: 0, height: 0)
-    }
 
     /// Launch PLAIN tmux (driven per-host/default by `resolveUseTmux`)
     /// and feed its byte stream through the SAME raw single-terminal path
@@ -2170,7 +1851,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// The live raw `TerminalView`, stashed by `TerminalScreen.makeUIView` when it
     /// mounts. Lets a transport whose plain-tmux launch happens AFTER the view has
-    /// mounted (Mosh/ET launch in-band on `onFirstFrame`, unlike SSH which sets the
+    /// mounted (Mosh launches in-band on `onFirstFrame`, unlike SSH which sets the
     /// pending name synchronously before `state = .shell`) install the controller
     /// against the already-mounted view via `installPlainTmuxControllerIfMounted()`,
     /// rather than relying on a second `makeUIView` that never comes. Weak: the view
@@ -2181,7 +1862,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     func setMountedTerminalView(_ view: TerminalView) { mountedTerminalView = view }
 
     /// Install `PlainTmuxController` against the already-mounted `TerminalView`, if any.
-    /// Used by the Mosh/ET `onFirstFrame` launch path, where the pending-install name is
+    /// Used by the Mosh `onFirstFrame` launch path, where the pending-install name is
     /// set AFTER `makeUIView` already ran its own (then-no-op) install. Idempotent via
     /// `installPlainTmuxControllerIfNeeded`'s `plainTmux == nil` guard; a no-op when the
     /// view hasn't mounted yet (then `makeUIView` will install once it does).
@@ -2200,15 +1881,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         plainTmux = PlainTmuxController(
             sessionName: name,
             // Route gesture bytes through the transport-aware send, NOT `rawWriter`
-            // directly: `rawWriter` is only set on the SSH paths, so on Mosh/ET it is nil
+            // directly: `rawWriter` is only set on the SSH paths, so on Mosh it is nil
             // and gestures would be silently dropped (device bug 2026-09-06).
             sendInput: { [weak self] bytes in self?.sendTerminalInput(bytes) })
         DebugLog.shared.log(.tmux, "plainTmux: controller installed session=\(name)")
         updateLearningPause()   // tmux now decides the pause from its title
     }
 
-    /// Reactive tmux-missing detector for Mosh/ET (see `attachMoshIfPossible`/
-    /// `attachET`): those transports attach a login shell with no pre-frame exec
+    /// Reactive tmux-missing detector for Mosh (see `attachMoshIfPossible`): it
+    /// attaches a login shell with no pre-frame exec
     /// channel, so tmux viability can only be checked by watching the first
     /// output after the in-band plain-tmux launch (attach-or-create). Classifies the
     /// accumulated `plainTmuxProbeBuffer` via the pure Kit detector
@@ -2262,7 +1943,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
     }
 
-    /// Feed one output chunk to the overlay (Mosh/ET `onOutput`, after the probe buffer
+    /// Feed one output chunk to the overlay (Mosh `onOutput`, after the probe buffer
     /// was updated). The chunk that first carries the sentinel only marks it seen; every
     /// LATER chunk is post-sentinel output that restarts the quiet window.
     private func noteConnectOverlayOutput() {
@@ -2552,7 +2233,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
 
     /// The one remote-output tap, installed on every attach path (raw SSH, plain
-    /// tmux, Mosh, ET): each chunk feeds the password-prompt gate and the engine's
+    /// tmux, Mosh): each chunk feeds the password-prompt gate and the engine's
     /// screen-word harvest (escape, secret-flag and partial-token context carry
     /// across chunks inside the engine). Harvest chunks coalesce in `harvestBuffer`
     /// with at most one in flight. Harvest is a no-op in private mode (the engine
@@ -2876,7 +2557,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         lastPassword = password
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
-        etUserDisconnecting = false   // fresh connection: clear any prior user-disconnect guard
         state = .connecting
         degraded = nil
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
@@ -2924,16 +2604,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 let defaults2 = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
                 applySessionPolicies(host: savedHost, defaults: defaults2, entry: "connect")
                 switch resolveTransport(host: savedHost, defaults: defaults2) {
-                case .et:
-                    switch await attachET(conn: conn, host: savedHost, defaults: defaults2) {
-                    case .success:
-                        DebugLog.shared.log(.connect, "connect(saved): went ET path")
-                        return
-                    case .failure(let e):
-                        DebugLog.shared.log(.connect, "connect(saved): ET FAILED (\(e))")
-                        state = .failed(etFailureMessage(e))
-                        return
-                    }
                 case .mosh:
                     if await attachMoshIfPossible(conn: conn, host: savedHost, defaults: defaults2) {
                         DebugLog.shared.log(.connect, "connect(saved): went MOSH path")
@@ -2972,7 +2642,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
-        etUserDisconnecting = false   // fresh connection: clear any prior user-disconnect guard
         state = .connecting
         degraded = nil
         let addr = "\(host):\(port.isEmpty ? "22" : port)"
@@ -3011,16 +2680,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 let defaults2 = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
                 applySessionPolicies(host: hostRecord, defaults: defaults2, entry: "connect")
                 switch resolveTransport(host: hostRecord, defaults: defaults2) {
-                case .et:
-                    switch await attachET(conn: conn, host: hostRecord, defaults: defaults2) {
-                    case .success:
-                        DebugLog.shared.log(.connect, "connect(adhoc): went ET path")
-                        return
-                    case .failure(let e):
-                        DebugLog.shared.log(.connect, "connect(adhoc): ET FAILED (\(e))")
-                        state = .failed(etFailureMessage(e))
-                        return
-                    }
                 case .mosh:
                     if await attachMoshIfPossible(conn: conn, host: hostRecord, defaults: defaults2) {
                         DebugLog.shared.log(.connect, "connect(adhoc): went MOSH path")

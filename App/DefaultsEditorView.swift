@@ -209,7 +209,7 @@ struct DefaultsEditorView: View {
         } header: {
             Text("SSH keep-alive")
         } footer: {
-            Text("Sends a small signal so idle connections don't drop. For Mosh and Eternal Terminal it is only used while setting up the connection.")
+            Text("Sends a small signal so idle connections don't drop. For Mosh it is only used while setting up the connection.")
         }
     }
 
@@ -485,7 +485,7 @@ struct DefaultsEditorView: View {
     private var tmuxSection: some View {
         Section {
             // Use tmux, built-in fallback: true. Gestures drive plain tmux over
-            // SSH/Mosh/ET alike.
+            // SSH and Mosh alike.
             Toggle(isOn: Binding(
                 get: { vm.defaults.semicolyn.value?.tmux?.useTmux ?? true },
                 set: { newUseTmux in

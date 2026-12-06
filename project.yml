@@ -23,13 +23,6 @@ packages:
     # plugin (SwiftTermBuildInfoPlugin, a read-only git-metadata stamper, no network)
     # still needs `-skipPackagePluginValidation` in ci.yml / release-testflight.yml.
     path: Vendor/SwiftTerm
-  # The vendored swift-sodium package (extern/swift-sodium), prebuilt
-  # Clibsodium.xcframework. ET's libETerminal.a calls crypto_secretbox_* /
-  # sodium_init / sodium_memzero directly; link the product at app-link time
-  # per docs/et-ios-build-notes.md (libsodium stays a separate slice, not
-  # merged into ETerminal.xcframework).
-  Sodium:
-    path: extern/swift-sodium
 
 targets:
   Semicolyn:
@@ -57,17 +50,13 @@ targets:
       - package: SemicolynPackage
         product: SemicolynKit
       - package: SwiftTerm
-      - package: Sodium
-        product: Clibsodium
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         # Mosh's Network::Compressor uses zlib (_compress/_uncompress). The Mosh
         # xcframework provides the Mosh objects but not zlib; link the iOS SDK's
         # libz here (Mosh's own build gets it via a system -lz).
-        # ET's TcpSocketHandler::connect uses res_9_init from the resolver;
-        # link the iOS SDK's libresolv here (libETerminal.a doesn't bundle it).
-        OTHER_LDFLAGS: "-lz -lresolv"
+        OTHER_LDFLAGS: "-lz"
         PRODUCT_BUNDLE_IDENTIFIER: com.truepositive.semicolyn
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
@@ -131,7 +120,6 @@ targets:
     sources:
       - Tests/AppTests
       - path: App/Mosh/MoshSession.mm
-      - path: App/ET/ETSession.mm
     # The vendored SwiftTerm's text-input patch (DeleteRepeatPlaceholderTests.swift).
     dependencies:
       - package: SwiftTerm
@@ -141,10 +129,8 @@ targets:
         CLANG_CXX_LANGUAGE_STANDARD: gnu++17
         CODE_SIGNING_ALLOWED: NO
         # Mosh: resolve semicolyn_mosh_bridge.h without linking the framework.
-        # ET: resolve eternaltermlib.h (the <eternaltermlib.h> angle include) the same way.
         HEADER_SEARCH_PATHS:
           - $(SRCROOT)/Vendor/MoshBridge
-          - $(SRCROOT)/extern/eternaltermlib/include
         # Host-less logic-test bundle: `bundle.unit-test` defaults to no TEST_HOST,
         # so we deliberately do NOT set TEST_HOST (an empty-string value can be
         # misread as "hosted but empty"). The explicit scheme below makes the test

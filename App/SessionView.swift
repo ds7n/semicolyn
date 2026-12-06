@@ -80,7 +80,7 @@ struct SessionView: View {
                 // connection SwiftUI reuses the prior view (updateUIView, not makeUIView)
                 // on reattach, so the sink stays nil after teardown and Mosh frames never
                 // render = blank reconnect (device bug 2026-09-06/07). Wraps the single
-                // TerminalScreen (raw SSH, plain tmux, Mosh, ET).
+                // TerminalScreen (raw SSH, plain tmux, Mosh).
                 Group {
                     TerminalScreen(send: { [weak vm] bytes in vm?.terminalKeyboardInput(bytes) },
                                    output: vm.output,
@@ -93,11 +93,9 @@ struct SessionView: View {
                                    // that brief initial reflow we could plumb the real grid size
                                    // into attachMoshIfPossible before creating the session, a
                                    // future refinement, see item #5 Q2(b).)
-                                   onResize: vm.isETActive
-                                       ? { [weak vm] cols, rows in vm?.setETClientSize(cols: cols, rows: rows) }
-                                       : (vm.isMoshActive
-                                           ? { [weak vm] cols, rows in vm?.setMoshClientSize(cols: cols, rows: rows) }
-                                           : nil),
+                                   onResize: vm.isMoshActive
+                                       ? { [weak vm] cols, rows in vm?.setMoshClientSize(cols: cols, rows: rows) }
+                                       : nil,
                                    settings: terminalSettings.settings,
                                    theme: theme,
                                    osc52Allowed: vm.osc52Allowed,
@@ -108,7 +106,7 @@ struct SessionView: View {
                                    keybarSettings: AppStores.shared.keybarSettings,
                                    hardwareKeyboardConnected: hardwareKeyboard.isConnected,
                                    keyboardFocusRequestToken: vm.keyboardFocusRequestToken)
-                        // Connecting overlay (in-band tmux launch over Mosh/ET): hides the
+                        // Connecting overlay (in-band tmux launch over Mosh): hides the
                         // login shell, the typed launch and the tmux spawn stall until tmux
                         // paints. Drawn ABOVE the still-mounted terminal (which keeps
                         // receiving output, sizing and first responder) and BELOW the
@@ -175,7 +173,7 @@ struct SessionView: View {
                 // `statusView`, which wraps a NavigationStack + toolbar) so no second
                 // "screen" paints for the frame(s) between `.idle` and the cover
                 // finishing its dismiss animation. Device build 118: users saw a blank
-                // nav-bar screen flash on ET/raw exit; `statusView`'s own `.idle` ->
+                // nav-bar screen flash on raw exit; `statusView`'s own `.idle` ->
                 // `Color.clear` case still painted the surrounding NavigationStack chrome.
                 Color.clear
             } else if resolving {
@@ -189,7 +187,7 @@ struct SessionView: View {
                 statusView
             }
         }
-        // Resume-failure banner (cold Mosh/ET reattach failed): mirrors CrashBanner.
+        // Resume-failure banner (cold Mosh reattach failed): mirrors CrashBanner.
         // Shown regardless of session state (it appears with .idle, no live shell).
         .overlay(alignment: .top) {
             if let label = vm.resumeFailure {
@@ -468,17 +466,11 @@ struct SessionView: View {
 
         // Launch-resume: if this session was opened by the resume flow with a concrete
         // action, execute it (cold Mosh reattach or the raw-SSH prompt) instead of a
-        // fresh connect. `executeResume` returns false when the caller should run its
-        // NORMAL fresh-connect path instead: ET cold-resume re-bootstraps via a fresh
-        // connect (it can't cold-reattach with a stored credential), so it must go
-        // through the normal credential resolution below (key / stored-password / prompt)
-        // rather than a direct reattach. `.none` also returns false and falls through.
+        // fresh connect. `executeResume` returns false only for `.none`, which falls
+        // through to the normal credential resolution below.
         if let resume, resume != .none {
             DebugLog.shared.log(.connect, "session:resume execute host=\(logHost(host.label))")
             if vm.executeResume(resume, host: host) { return }
-            // Fell through: run the normal fresh-connect path (ET re-bootstrap). The
-            // tmux session name resolves the same as any fresh connect, so `new-session
-            // -A -s <name>` reattaches the persisted ET/tmux session and restores the work.
         }
 
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()

@@ -7,11 +7,10 @@ final class TransportCodableTests: XCTestCase {
     func testRawValues() {
         XCTAssertEqual(Transport.ssh.rawValue, "ssh")
         XCTAssertEqual(Transport.mosh.rawValue, "mosh")
-        XCTAssertEqual(Transport.et.rawValue, "et")
     }
 
     func testAllCases() {
-        XCTAssertEqual(Transport.allCases, [.ssh, .mosh, .et])
+        XCTAssertEqual(Transport.allCases, [.ssh, .mosh])
     }
 
     func testRoundTrips() throws {
@@ -24,7 +23,6 @@ final class TransportCodableTests: XCTestCase {
     func testDisplayNames() {
         XCTAssertEqual(Transport.ssh.displayName, "SSH")
         XCTAssertEqual(Transport.mosh.displayName, "Mosh")
-        XCTAssertEqual(Transport.et.displayName, "Eternal Terminal")
     }
 
     // M-20: exact summaries. Gesture tmux runs on every transport, so none of them
@@ -33,8 +31,6 @@ final class TransportCodableTests: XCTestCase {
         XCTAssertEqual(Transport.ssh.summary, "Works with any server. Drops when your network changes.")
         XCTAssertEqual(Transport.mosh.summary,
                        "Stays connected when your network changes or the phone sleeps. Needs mosh-server and open UDP ports.")
-        XCTAssertEqual(Transport.et.summary,
-                       "Stays connected when your network changes. Needs etserver on the server (TCP 2022).")
         for t in Transport.allCases {
             XCTAssertFalse(t.summary.contains("panes"), "\(t) summary still mentions panes")
         }
@@ -66,9 +62,47 @@ final class TransportCodableTests: XCTestCase {
 
     // A Host with an explicit transport round-trips.
     func testHostTransportRoundTrips() throws {
-        var h = Host(id: UUID(), label: "et-host", hostName: "h")
-        h.transport = .explicit(.et)
+        var h = Host(id: UUID(), label: "mosh-host", hostName: "h")
+        h.transport = .explicit(.mosh)
         let back = try JSONDecoder().decode(Host.self, from: JSONEncoder().encode(h))
-        XCTAssertEqual(back.transport, .explicit(.et))
+        XCTAssertEqual(back.transport, .explicit(.mosh))
+    }
+
+    // Eternal Terminal was removed (2026-12). A stored "et" (every ET host also ran
+    // sshd, since ET bootstrapped over SSH) and any other unknown value decode as SSH
+    // instead of throwing, so saved hosts and Defaults keep loading.
+    func testLegacyETDecodesAsSSH() throws {
+        XCTAssertEqual(try JSONDecoder().decode(Transport.self, from: Data(#""et""#.utf8)), .ssh)
+    }
+
+    func testUnknownValueDecodesAsSSH() throws {
+        XCTAssertEqual(try JSONDecoder().decode(Transport.self, from: Data(#""telnet""#.utf8)), .ssh)
+        XCTAssertEqual(try JSONDecoder().decode(Transport.self, from: Data(#""""#.utf8)), .ssh)
+    }
+
+    func testKnownValuesDecodeExactly() throws {
+        XCTAssertEqual(try JSONDecoder().decode(Transport.self, from: Data(#""mosh""#.utf8)), .mosh)
+        XCTAssertEqual(try JSONDecoder().decode(Transport.self, from: Data(#""ssh""#.utf8)), .ssh)
+    }
+
+    func testNonStringStillThrows() {
+        XCTAssertThrowsError(try JSONDecoder().decode(Transport.self, from: Data("7".utf8))) { error in
+            guard case DecodingError.typeMismatch = error else {
+                return XCTFail("expected typeMismatch, got \(error)")
+            }
+        }
+    }
+
+    func testHostSavedAsETLoadsAsExplicitSSH() throws {
+        // Encode a Mosh host, then swap the stored value for the legacy "et".
+        var h = Host(id: UUID(), label: "et-host", hostName: "h.example")
+        h.transport = .explicit(.mosh)
+        let json = String(decoding: try JSONEncoder().encode(h), as: UTF8.self)
+        let stored = #"{"_0":"mosh"}"#
+        XCTAssertTrue(json.contains(stored))
+        let legacy = Data(json.replacingOccurrences(of: stored, with: #"{"_0":"et"}"#).utf8)
+        let back = try JSONDecoder().decode(Host.self, from: legacy)
+        XCTAssertEqual(back.transport, .explicit(.ssh))
+        XCTAssertEqual(back.hostName, "h.example")
     }
 }

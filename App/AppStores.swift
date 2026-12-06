@@ -127,7 +127,7 @@ final class AppStores: ObservableObject {
         // still-initializing `self`) so the closure never captures a partially-built
         // instance; by the time `reconcile()` runs, `shared` is fully assigned.
         // Resume reconnect secrets get a SEPARATE, NON-synchronizable Keychain store:
-        // the spec ("Two-tier storage") requires the ephemeral per-session Mosh/ET
+        // the spec ("Two-tier storage") requires the ephemeral per-session Mosh
         // reattach key to be `AfterFirstUnlock` AND NOT iCloud-synced (it is device-
         // local roaming state, not a credential to fan out across the user's devices).
         // The main `secrets` store stays synchronizable (identities/hosts/passwords ride

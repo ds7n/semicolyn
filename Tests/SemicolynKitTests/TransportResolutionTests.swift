@@ -11,14 +11,14 @@ final class TransportResolutionTests: XCTestCase {
         return h
     }
 
-    func testHostExplicitETWins() {
-        XCTAssertEqual(resolveTransport(host: host { $0.transport = .explicit(.et) }, defaults: Defaults()), .et)
+    func testHostExplicitMoshWins() {
+        XCTAssertEqual(resolveTransport(host: host { $0.transport = .explicit(.mosh) }, defaults: Defaults()), .mosh)
     }
 
     func testHostExplicitSSHWins() {
         // host beats defaults
         let h = host { $0.transport = .explicit(.ssh) }
-        var d = Defaults(); d.transport = .explicit(.et)
+        var d = Defaults(); d.transport = .explicit(.mosh)
         XCTAssertEqual(resolveTransport(host: h, defaults: d), .ssh)
     }
 
@@ -65,11 +65,11 @@ final class TransportResolutionTests: XCTestCase {
     }
 
     // D-5: Defaults Mosh config does not override an explicit Defaults transport.
-    func testDefaultsMoshConfigWithDefaultsTransportETStaysET() {
+    func testDefaultsMoshConfigWithDefaultsTransportSSHStaysSSH() {
         var d = Defaults()
-        d.transport = .explicit(.et)
+        d.transport = .explicit(.ssh)
         d.mosh = .explicit(MoshConfig(enabled: true))
-        XCTAssertEqual(resolveTransport(host: host(), defaults: d), .et)
+        XCTAssertEqual(resolveTransport(host: host(), defaults: d), .ssh)
     }
 
     // A host's own mosh config with enabled=false is not a legacy Mosh host.
