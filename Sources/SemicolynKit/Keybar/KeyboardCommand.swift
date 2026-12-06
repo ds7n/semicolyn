@@ -102,6 +102,14 @@ public enum KeyboardCommandCatalog {
         return entries
     }()
 
+    /// The entries the App registers as its own shortcuts: everything except `⌘C` and
+    /// `⌘V`. Those stay with UIKit's standard `copy:`/`paste:` on the terminal view, and
+    /// a system paste reads the clipboard without iOS's "Allow Paste" prompt, which an
+    /// app shortcut reading `UIPasteboard` itself triggers. The full `all` list still
+    /// feeds the Tips and Settings shortcut tables.
+    public static let appRegistered: [KeyboardCommandSpec] =
+        all.filter { $0.command != .copy && $0.command != .paste }
+
     /// Resolves an incoming chord to its action, or nil if unbound.
     public static func command(for chord: KeyboardChord) -> KeyboardCommand? {
         all.first { $0.chord == chord }?.command
