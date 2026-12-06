@@ -32,7 +32,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "semicolyn"), expected)
     }
 
-    /// The command is TYPED into an interactive shell on Mosh/ET; macOS canonical-mode
+    /// The command is TYPED into an interactive shell on Mosh; macOS canonical-mode
     /// lines cap at 1024 bytes (MAX_CANON). Length is 994 + name, so the built-in name
     /// gives 1003 and a 1-char name gives 995.
     func testLaunchCommandLengthIsFixedOverheadPlusName() {
@@ -131,7 +131,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertTrue(cmd.hasPrefix("sh -c 'S=work-1;printf "))
     }
 
-    /// On Mosh/ET the shell ECHOES the typed command. The echo must never look like the
+    /// On Mosh the shell ECHOES the typed command. The echo must never look like the
     /// executed sentinel, or a dead server's echo could pass the reattach liveness check.
     func testEchoedLaunchCommandDoesNotContainSentinel() {
         XCTAssertFalse(containsPlainTmuxLaunchSentinel(plainTmuxLaunchCommand(sessionName: "semicolyn")))

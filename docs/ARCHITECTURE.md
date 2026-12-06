@@ -7,7 +7,7 @@ The high-level overview of the system. For the full decision log see [docs/brain
 
 ## What it is
 
-semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: terminal work that feels native on a phone, with a context-aware key bar, a snippet launcher, **gesture-driven plain tmux** (windows and panes on SSH, Mosh and Eternal Terminal), an **on-device predictor** that learns your vocabulary, and security-first credential handling with end-to-end-encrypted sync. Open-source (GPL-3.0) with a cosmetic-only one-time Pro.
+semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: terminal work that feels native on a phone, with a context-aware key bar, a snippet launcher, **gesture-driven plain tmux** (windows and panes on SSH and Mosh), an **on-device predictor** that learns your vocabulary, and security-first credential handling with end-to-end-encrypted sync. Open-source (GPL-3.0) with a cosmetic-only one-time Pro.
 
 ## Layering
 

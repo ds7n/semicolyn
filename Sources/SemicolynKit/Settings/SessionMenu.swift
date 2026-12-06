@@ -30,10 +30,8 @@ public func sessionMenuTitle(hostLabel: String, transport: Transport) -> String 
     "\(hostLabel) · \(transport.displayName)"
 }
 
-/// The transport carrying the live session, from which transport handle is active.
-/// ET wins over Mosh (they are never both live); neither means SSH.
-public func activeSessionTransport(moshActive: Bool, etActive: Bool) -> Transport {
-    if etActive { return .et }
-    if moshActive { return .mosh }
-    return .ssh
+/// The transport carrying the live session: Mosh while a Mosh session is live,
+/// otherwise SSH.
+public func activeSessionTransport(moshActive: Bool) -> Transport {
+    moshActive ? .mosh : .ssh
 }

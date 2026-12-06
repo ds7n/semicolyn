@@ -23,12 +23,35 @@ final class AcknowledgementsTests: XCTestCase {
 
     func testCreditsTheVendoredLibrariesAndFonts() {
         let names = Set(all.map(\.name))
-        for required in ["SwiftTerm", "Mosh", "Eternal Terminal", "russh", "Nerd Fonts", "SCOWL",
+        for required in ["SwiftTerm", "Mosh", "russh", "Nerd Fonts", "SCOWL",
                          "Hack", "JetBrains Mono", "tldr-pages", "Fig autocomplete", "wordfreq",
                          "Google Books Ngram Viewer", "Wikipedia page titles", "words/cuss"] {
             XCTAssertTrue(names.contains(required), required)
         }
         XCTAssertEqual(names.count, all.count, "duplicate acknowledgement names")
+    }
+
+    /// Eternal Terminal was removed (2026-12), and with it every library only it used.
+    func testCreditsNothingOnlyEternalTerminalUsed() {
+        let names = Set(all.map(\.name))
+        for removed in ["Eternal Terminal", "Easylogging++", "PlatformFolders", "UniversalStacktrace",
+                        "base64 (C++)", "ThreadPool", "sole", "libsodium"] {
+            XCTAssertFalse(names.contains(removed), removed)
+        }
+        for item in all {
+            XCTAssertFalse(item.usedFor.contains("Eternal Terminal"), item.name)
+        }
+        XCTAssertEqual(all.first { $0.name == "Protocol Buffers" }?.usedFor, "Mosh messages")
+    }
+
+    /// No licence text ships unless an entry (or semicolyn itself) names it.
+    func testEveryBundledLicenceFileIsReferenced() throws {
+        let dir = repoRoot.appendingPathComponent("App/Resources/Licenses")
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            .filter { !$0.hasPrefix(".") && !$0.hasSuffix(".license") }
+        XCTAssertGreaterThan(files.count, 20, "App/Resources/Licenses not found at \(dir.path)")
+        let referenced = Set(all.flatMap(\.licenseFiles) + About.licenseFiles)
+        XCTAssertEqual(Set(files).subtracting(referenced), [])
     }
 
     /// CC BY and CC BY-SA require attribution, a licence link and a note of changes.

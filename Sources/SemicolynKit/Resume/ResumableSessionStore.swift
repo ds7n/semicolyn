@@ -51,14 +51,14 @@ public struct ResumableSessionStore {
     }
 
     /// The reconnect secret for `sessionID`, or nil (absent or unreadable). Read by
-    /// the cold-reattach executor to rebuild the Mosh/ET transport. The reconnect
+    /// the cold-reattach executor to rebuild the Mosh transport. The reconnect
     /// logic gets the secret ONLY through this chokepoint, never from Keychain APIs.
     public func secret(sessionID: UUID) -> Data? {
         (try? secrets.getSecret(.resumeSecret(sessionID: sessionID))) ?? nil
     }
 
-    /// Prune orphans: a record whose transport needs a secret but has none, OR whose
-    /// hostID no longer resolves. Returns the pruned sessionIDs. Also deletes any
+    /// Prune orphans: a record whose transport needs a secret but has none, whose
+    /// hostID no longer resolves, or that is retired (`ResumableSession.isRetired`). Returns the pruned sessionIDs. Also deletes any
     /// secret slot and Mosh state belonging to a pruned record (via `remove`), then
     /// sweeps Mosh state left with no session record at all (written by builds before
     /// `remove` cleared it, privacy audit P-M2).
@@ -73,9 +73,9 @@ public struct ResumableSessionStore {
         do {
             for record in try all() {
                 let deadHost = !hostExists(record.hostID)
-                let needsSecret = record.transport == .mosh || record.transport == .et
+                let needsSecret = record.transport == .mosh
                 let missingSecret = needsSecret && !hasSecret(sessionID: record.sessionID)
-                guard deadHost || missingSecret else { continue }
+                guard deadHost || missingSecret || record.isRetired else { continue }
                 try remove(sessionID: record.sessionID)
                 pruned.append(record.sessionID)
             }

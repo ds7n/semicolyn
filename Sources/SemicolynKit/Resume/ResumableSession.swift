@@ -3,7 +3,7 @@
 import Foundation
 
 /// A session that was connected when the app left, enough to restore it. The
-/// reconnect SECRET (Mosh MOSH_KEY / ET IDPASSKEY) is NOT here: it lives in the
+/// reconnect SECRET (Mosh MOSH_KEY) is NOT here: it lives in the
 /// Keychain-backed `SecretStore` under `SecretRef.resumeSecret(sessionID:)`, so
 /// this metadata record can be stored/logged without exposing it. Raw SSH records
 /// carry no secret (raw always reconnects fresh after a prompt).
@@ -11,7 +11,7 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     public let sessionID: UUID
     public let hostID: UUID
     public let transport: Transport
-    /// The reattach endpoint (Mosh server port, ET server host/port).
+    /// The reattach endpoint (Mosh server host and port).
     public let host: String
     public let port: Int
     /// The tmux session name if the session ran plain tmux, so a reconnect relaunches
@@ -20,6 +20,11 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     /// Timestamp for most-recent ordering. NOT used for expiry (records clear on
     /// failure, not on a timer).
     public let lastConnectedAt: Date
+    /// True for a record saved by a transport this build no longer has (Eternal
+    /// Terminal, removed 2026-12; `transport` then reads `.ssh`). It is never resumed
+    /// (`resumeDecision`) and `ResumableSessionStore.reconcile` prunes it with its
+    /// secret. Not stored: derived from the raw transport on decode.
+    public let isRetired: Bool
 
     public init(sessionID: UUID, hostID: UUID, transport: Transport, host: String,
                 port: Int, tmuxSessionName: String?, lastConnectedAt: Date) {
@@ -30,5 +35,23 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         self.port = port
         self.tmuxSessionName = tmuxSessionName
         self.lastConnectedAt = lastConnectedAt
+        self.isRetired = false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionID, hostID, transport, host, port, tmuxSessionName, lastConnectedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try c.decode(UUID.self, forKey: .sessionID)
+        hostID = try c.decode(UUID.self, forKey: .hostID)
+        let rawTransport = try c.decode(String.self, forKey: .transport)
+        transport = Transport(rawValue: rawTransport) ?? .ssh
+        isRetired = Transport(rawValue: rawTransport) == nil
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decode(Int.self, forKey: .port)
+        tmuxSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxSessionName)
+        lastConnectedAt = try c.decode(Date.self, forKey: .lastConnectedAt)
     }
 }

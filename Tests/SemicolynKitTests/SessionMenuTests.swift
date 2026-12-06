@@ -41,13 +41,11 @@ final class SessionMenuTests: XCTestCase {
 
     func testSessionTitle() {
         XCTAssertEqual(sessionMenuTitle(hostLabel: "prod-web", transport: .mosh), "prod-web · Mosh")
-        XCTAssertEqual(sessionMenuTitle(hostLabel: "nas", transport: .et), "nas · Eternal Terminal")
         XCTAssertEqual(sessionMenuTitle(hostLabel: "pi", transport: .ssh), "pi · SSH")
     }
 
     func testActiveSessionTransport() {
-        XCTAssertEqual(activeSessionTransport(moshActive: false, etActive: false), .ssh)
-        XCTAssertEqual(activeSessionTransport(moshActive: true, etActive: false), .mosh)
-        XCTAssertEqual(activeSessionTransport(moshActive: false, etActive: true), .et)
+        XCTAssertEqual(activeSessionTransport(moshActive: false), .ssh)
+        XCTAssertEqual(activeSessionTransport(moshActive: true), .mosh)
     }
 }

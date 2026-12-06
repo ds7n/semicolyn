@@ -4,7 +4,7 @@
 // Commit-time echo check: at Enter, the rendered text just before the cursor must
 // end with what was typed, or the line is not learned. A password typed at a
 // non-echoing (or masking) prompt never appears on screen, so it fails here on
-// every transport (SSH, plain tmux, Mosh, ET), with no per-keystroke settle timer.
+// every transport (SSH, plain tmux, Mosh), with no per-keystroke settle timer.
 
 /// The commit-row check for a line split by Tab completions. After a Tab the
 /// tracker's line restarts at the post-Tab text, so each typed segment is checked

@@ -36,7 +36,7 @@ enum LogCategory: String, CaseIterable, Sendable {
         case .keybar:    return "Accessory sizing, macro resolution, live-edit apply. Verbose."
         case .seed:      return "Predictor vocabulary seeding and terminal scroll setup."
         case .geometry:  return "Container bounds, cell metrics, grid, pane frames, and view identity across connects."
-        case .transport: return "Raw transport handshake structure (Eternal Terminal IDPASSKEY, Mosh connect). Credential values are masked. Verbose, off by default."
+        case .transport: return "Raw transport handshake structure (Mosh connect). Credential values are masked. Verbose, off by default."
         }
     }
 

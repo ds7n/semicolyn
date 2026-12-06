@@ -8,7 +8,7 @@ import SemicolynKit
 /// root-table bindings on made-up escape sequences (`ESC [ 9900 ~` ...); each gesture
 /// writes its action's `gestureSequence` in ONE write and tmux runs the bound command.
 /// No prefix, no keybinding discovery, and nothing read back over the transport, so it
-/// works the same on SSH, Mosh (frame-diffed output) and ET. See spec
+/// works the same on SSH and Mosh (frame-diffed output). See spec
 /// 2026-09-25-tmux-private-gesture-bindings-design.
 @MainActor
 final class PlainTmuxController {

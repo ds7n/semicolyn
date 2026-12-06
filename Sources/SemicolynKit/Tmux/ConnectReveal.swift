@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// When a fresh connect launches tmux IN-BAND (Mosh/ET type the launch into the login
+/// When a fresh connect launches tmux IN-BAND (Mosh types the launch into the login
 /// shell), the App covers the terminal with a "Connecting to <host>..." overlay so the
 /// user never sees the login shell, the typed launch command or the tmux spawn stall.
 /// This pure decider says when to take the overlay down. It masks the delay; it does not
