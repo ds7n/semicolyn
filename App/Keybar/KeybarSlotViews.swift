@@ -70,10 +70,15 @@ struct SymbolSlotView: View {
 }
 
 /// Tab slot.
+/// Tab: tap = Tab, swipes = the user's secondaries, long press = the tmux pane menu
+/// (a plain Tab outside tmux; Kit `tabLongPressAction`). The long press wins over
+/// the tap, so a held Tab never also sends Tab in tmux (the custom-key pattern).
 struct TabSlotView: View {
     let vm: ConnectionViewModel
     let keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
+    @State private var showPaneMenu = false
+
     var body: some View {
         let secondaries = resolveSecondaries(for: .tab,
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
@@ -81,8 +86,61 @@ struct TabSlotView: View {
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
             Text("⇥").foregroundStyle(Color(theme.text.primary))
         }
+        .onInputClickTap { vm.keybar.tapTab() }
+        .onLongPressGesture(minimumDuration: 0.4) { longPress() }
         .fixedKeySwipes(secondaries) { v in vm.keybar.emitSecondary(v) }
-        .keyTap { vm.keybar.tapTab() }
+        .keyPressFeedback()
+        .paneMenu(isPresented: $showPaneMenu, vm: vm)
+    }
+
+    private func longPress() {
+        let action = tabLongPressAction(inTmux: vm.plainTmux != nil)
+        DebugLog.shared.log(.keybar, "keybar:tab longPress -> \(action)")
+        switch action {
+        case .paneMenu:
+            InputClickFeedback.play()
+            showPaneMenu = true
+        case .tab:
+            InputClickFeedback.play()
+            vm.keybar.tapTab()
+        }
+    }
+}
+
+extension View {
+    /// The tmux pane menu (Split Right, Split Down, New Window, Zoom, Close Pane with
+    /// a second confirmation), shown while `isPresented`. Shared by Tab's and the
+    /// pad's long press.
+    func paneMenu(isPresented: Binding<Bool>, vm: ConnectionViewModel) -> some View {
+        modifier(PaneMenuModifier(isPresented: isPresented, vm: vm))
+    }
+}
+
+private struct PaneMenuModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let vm: ConnectionViewModel
+    /// Second step of "Close Pane": closing stops whatever runs in the pane (D-10).
+    @State private var confirmingClosePane = false
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Pane", isPresented: $isPresented, titleVisibility: .visible) {
+                Button("Split Right") { vm.windowAction(.splitHorizontal) }
+                Button("Split Down") { vm.windowAction(.splitVertical) }
+                Button("New Window") { vm.windowAction(.newWindow) }
+                // tmux zoom is a toggle and the app does not track the zoom state, so the
+                // label names both directions.
+                Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
+                Button("Close Pane", role: .destructive) { confirmingClosePane = true }
+                Button("Cancel", role: .cancel) { }
+            }
+            .confirmationDialog("Close this pane?", isPresented: $confirmingClosePane,
+                                titleVisibility: .visible) {
+                Button("Close Pane", role: .destructive) { vm.windowAction(.closePane) }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Anything running in it will stop.")
+            }
     }
 }
 
@@ -615,8 +673,6 @@ struct PadView: View {
     @State private var lastTranslation: CGSize = .zero  // latest dx/dy, updated every onChanged
     @State private var repeatTimer: Timer?
     @State private var showWindowMenu = false
-    /// Second step of "Close Pane": closing stops whatever runs in the pane (D-10).
-    @State private var confirmingClosePane = false
 
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
@@ -644,23 +700,7 @@ struct PadView: View {
                     showWindowMenu = true
                 }
         )
-        .confirmationDialog("Pane", isPresented: $showWindowMenu, titleVisibility: .visible) {
-            Button("Split Right") { vm.windowAction(.splitHorizontal) }
-            Button("Split Down") { vm.windowAction(.splitVertical) }
-            Button("New Window") { vm.windowAction(.newWindow) }
-            // tmux zoom is a toggle and the app does not track the zoom state, so the
-            // label names both directions.
-            Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
-            Button("Close Pane", role: .destructive) { confirmingClosePane = true }
-            Button("Cancel", role: .cancel) { }
-        }
-        .confirmationDialog("Close this pane?", isPresented: $confirmingClosePane,
-                            titleVisibility: .visible) {
-            Button("Close Pane", role: .destructive) { vm.windowAction(.closePane) }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Anything running in it will stop.")
-        }
+        .paneMenu(isPresented: $showWindowMenu, vm: vm)
     }
 
     /// Fire the arrow for the current thumb direction, with the keyboard click on every
