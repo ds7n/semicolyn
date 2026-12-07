@@ -92,6 +92,10 @@ struct TerminalScreen: UIViewRepresentable {
         // audio-feedback context, so `playInputClick()` fires). This replaces both
         // SwiftTerm's built-in bar and the old `.safeAreaInset` keybar mount.
         terminal.inputAccessoryView = context.coordinator.keybarAccessory
+        // Space-bar trackpad: our tuned mapping replaces SwiftTerm's one-cell-per-5pt.
+        let trackpad = TrackpadCursorController()
+        context.coordinator.trackpad = trackpad
+        terminal.floatingCursorStepper = trackpad
 
         // Apply terminal rendering preferences from settings.
         let s = context.coordinator.settings
@@ -270,6 +274,8 @@ struct TerminalScreen: UIViewRepresentable {
         var keybarAccessory: KeybarInputAccessory?
         /// Bell halo overlay installed into the TerminalView in makeUIView.
         let halo: BellHaloView
+        /// The space-bar trackpad mapping, retained here because the view holds it weakly.
+        var trackpad: TrackpadCursorController?
         private var bellMachine: BellStateMachine = BellStateMachine()
         /// Whether OSC 52 clipboard writes are permitted for this session.
         private let osc52Allowed: Bool
