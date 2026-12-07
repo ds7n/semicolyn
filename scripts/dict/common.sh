@@ -28,7 +28,7 @@ need() {
   done
 }
 
-# dictbuild_bin: build the release semicolyn-dictbuild tool (inside the dev container) and
+# dictbuild_bin: build the release semicolyn-dictbuild tool (dev container, or any shell with the Swift toolchain on PATH) and
 # print its absolute path on stdout. Build chatter goes to stderr.
 dictbuild_bin() {
   need swift

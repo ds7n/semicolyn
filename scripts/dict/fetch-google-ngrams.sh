@@ -8,7 +8,7 @@
 # is streamed `curl | gzip -dc | semicolyn-dictbuild ngram-filter` into <shard>.tsv.part,
 # renamed to <shard>.tsv and stamped <shard>.done on success. The raw download is never
 # stored. Shards with a .done stamp are skipped, so an interrupted run resumes by rerunning
-# the same command. Per-shard logs: <out>/logs/<shard>.log. Run inside the dev container:
+# the same command. Per-shard logs: <out>/logs/<shard>.log. Run inside the dev container (or any shell with the Swift toolchain on PATH):
 #
 #   docker compose run --rm dev scripts/dict/fetch-google-ngrams.sh -n 1 -o data/dict-build/ngrams/1
 set -euo pipefail
@@ -22,9 +22,9 @@ INDEX_BASE="https://storage.googleapis.com/books/ngrams/books/20200217/eng"
 
 usage() {
   cat << 'EOF'
-usage: scripts/dict/fetch-google-ngrams.sh -n|--order 1|2 -o|--out <dir> [options]
+usage: scripts/dict/fetch-google-ngrams.sh -n|--order 1|2|3 -o|--out <dir> [options]
 
-  -n, --order 1|2        n-gram order to fetch (eng-<order>-ngrams export)
+  -n, --order 1|2|3      n-gram order to fetch (eng-<order>-ngrams export)
   -o, --out <dir>        output directory for <shard>.tsv / <shard>.done
   -j, --jobs <n>         parallel shard streams (default 4)
   -c, --min-count <n>    drop n-grams whose summed count is below n (default 40)
@@ -80,7 +80,7 @@ while [ $# -gt 0 ]; do
     *) usage >&2; die "unknown option: $1" ;;
   esac
 done
-case "$order" in 1 | 2) ;; *) usage >&2; die "--order must be 1 or 2" ;; esac
+case "$order" in 1 | 2 | 3) ;; *) usage >&2; die "--order must be 1, 2 or 3" ;; esac
 [ -n "$out" ] || { usage >&2; die "--out is required"; }
 for n in "$jobs" "$min_count" "$min_year" "$limit"; do
   [[ "$n" =~ ^[0-9]+$ ]] || die "not a non-negative integer: $n"

@@ -2209,7 +2209,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             learned: learned,
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
-            filter: AppStores.shared.predictorTokenFilter()))
+            filter: AppStores.shared.predictorTokenFilter(),
+            englishTrigrams: AppStores.shared.englishTrigrams()))
         // Register as the session a Settings-triggered panic-purge should reset.
         AppStores.shared.activePredictorSession = self
     }
@@ -2226,7 +2227,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
             filter: AppStores.shared.predictorTokenFilter(),
-            learns: false))
+            learns: false,
+            englishTrigrams: AppStores.shared.englishTrigrams()))
         if AppStores.shared.activePredictorSession === self {
             AppStores.shared.activePredictorSession = nil
         }
