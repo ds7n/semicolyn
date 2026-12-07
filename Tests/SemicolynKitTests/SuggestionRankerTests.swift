@@ -106,8 +106,13 @@ final class SuggestionRankerTests: XCTestCase {
     func testLearnedMixedCaseFound() throws {
         var e = try RankFixture.engine()
         for prev in ["a", "b", "c"] { e.record("GitHub", after: prev) }
-        // "git" is the edit-distance-1 correction of "gith": 0.7 * 1/255, below GitHub's learned 2/log2(65).
-        XCTAssertEqual(texts(e, "gith"), ["GitHub", "git"])
+        let s = e.suggestions(line: "gith", lineOptedOut: false)
+        XCTAssertEqual(s.filter { $0.kind == .completion }.map(\.text), ["GitHub"])
+        // "git" is also the tool one deletion away from "gith": a correction at 0.7 * 255/255.
+        XCTAssertEqual(s.map(\.text), ["git", "GitHub"])
+        XCTAssertEqual(s[0].kind, .correction)
+        XCTAssertEqual(s[0].score, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(s[1].score, 2 / saturationLog, accuracy: 1e-9)
     }
 
     func testLearnedCaseConflictNotOffered() throws {
@@ -131,7 +136,8 @@ final class SuggestionRankerTests: XCTestCase {
     func testScreenWordsDecayByRecency() throws {
         var e = try RankFixture.engine()
         e.harvest(output: "thermal thermos\n")
-        let s = e.suggestions(line: "so so therm", lineOptedOut: false)
+        // Fuzzy-prefix chips (a different kind) may follow; this test is about completions.
+        let s = e.suggestions(line: "so so therm", lineOptedOut: false).filter { $0.kind == .completion }
         XCTAssertEqual(s.map(\.text), ["thermos", "thermal"])
         XCTAssertEqual(s[0].score, 0.6, accuracy: 1e-9)
         XCTAssertEqual(s[1].score, 0.3, accuracy: 1e-9)
@@ -140,7 +146,8 @@ final class SuggestionRankerTests: XCTestCase {
     func testScreenWordsMatchCaseInsensitively() throws {
         var e = try RankFixture.engine()
         e.harvest(output: "README.md\n")
-        XCTAssertEqual(texts(e, "so so rea"), ["README.md"])
+        let s = e.suggestions(line: "so so rea", lineOptedOut: false).filter { $0.kind == .completion }
+        XCTAssertEqual(s.map(\.text), ["README.md"])
     }
 
     func testNoSourcesYieldsNothing() {

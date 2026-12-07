@@ -110,7 +110,7 @@ final class InputTokenTrackerLineEditTests: XCTestCase {
         XCTAssertEqual(t.observe(bytes("\r")), [
             CommittedToken(token: "git", previous: nil),
             CommittedToken(token: "checkout", previous: "git"),
-            CommittedToken(token: "main", previous: "checkout"),
+            CommittedToken(token: "main", previous: "checkout", previous2: "git"),
         ])
     }
 
@@ -196,7 +196,7 @@ final class InputTokenTrackerLineEditTests: XCTestCase {
         XCTAssertEqual(committed, [
             CommittedToken(token: "git", previous: nil),
             CommittedToken(token: "status", previous: "git"),
-            CommittedToken(token: "--long", previous: "status"),
+            CommittedToken(token: "--long", previous: "status", previous2: "git"),
         ])
     }
 

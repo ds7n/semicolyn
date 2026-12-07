@@ -142,6 +142,14 @@ public struct WordDictionary: Sendable {
         return Array(list.prefix(limit))
     }
 
+    /// True when any stored word's fold starts with `prefix.lowercased()`: a cheap
+    /// O(log n) probe that avoids scanning the matching run.
+    public func hasWord(withFoldedPrefix prefix: String) -> Bool {
+        let key = Array(prefix.lowercased().utf8)
+        let i = lowerBound(key)
+        return i < words.count && folded[i].starts(with: key)
+    }
+
     /// True when any stored form folds to `word.lowercased()`.
     public func containsFolded(_ word: String) -> Bool {
         score(ofFolded: word) != nil

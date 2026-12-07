@@ -11,10 +11,15 @@ public enum LearnConfidence: Sendable, Equatable { case high, low }
 public struct GraduatedOccurrence: Equatable, Hashable, Sendable {
     public let token: String
     public let previous: String?
+    /// The token before `previous` (trigram context); `nil` when there is none, and
+    /// always `nil` when `previous` is.
+    public let previous2: String?
     public let count: UInt32
     public let confidence: LearnConfidence
-    public init(token: String, previous: String?, count: UInt32, confidence: LearnConfidence) {
-        self.token = token; self.previous = previous; self.count = count; self.confidence = confidence
+    public init(token: String, previous: String?, previous2: String? = nil, count: UInt32,
+                confidence: LearnConfidence) {
+        self.token = token; self.previous = previous; self.previous2 = previous2
+        self.count = count; self.confidence = confidence
     }
 }
 
@@ -34,14 +39,22 @@ public struct GraduationTier: Equatable, Sendable {
     /// One recorded admit within the current line, the unit `forgetLastLine` reverses.
     private struct LineEntry: Equatable, Sendable {
         let token: String
-        let previous: String?
+        let context: Context
         let count: UInt32
+    }
+
+    /// The preceding tokens an occurrence was seen after. Graduation counts DISTINCT
+    /// `previous` values only, so a varying `previous2` never counts as a new context
+    /// (a secret typed after one fixed word cannot graduate by varying the word before).
+    private struct Context: Hashable, Sendable {
+        let previous: String?
+        let previous2: String?
     }
 
     /// Tokens that have crossed the threshold, record directly, no deferral.
     private var graduated: Set<String> = []
-    /// Un-graduated tokens → their distinct `previous` contexts → accumulated count.
-    private var pending: [String: [String?: UInt32]] = [:]
+    /// Un-graduated tokens → their contexts → accumulated count.
+    private var pending: [String: [Context: UInt32]] = [:]
     /// Insertion order of pending token keys, for oldest-first eviction.
     private var pendingOrder: [String] = []
     /// Tokens admitted since the last `beginLine()`, newest line only, the unit
@@ -63,31 +76,38 @@ public struct GraduationTier: Equatable, Sendable {
     /// `requiredContexts` overrides the tier threshold for this call (`nil` keeps the
     /// threshold; values below 1 are clamped to 1). The caller picks it from how
     /// trustworthy the word is (tapped, already learned, dictionary word, known tool).
-    public mutating func admit(token: String, previous: String?, count: UInt32,
+    /// `previous2` is the trigram context carried through to the occurrences; it never
+    /// affects when a token graduates.
+    public mutating func admit(token: String, previous: String?, previous2: String? = nil, count: UInt32,
                                confidence: LearnConfidence,
                                requiredContexts: Int? = nil) -> [GraduatedOccurrence] {
+        let context = Context(previous: previous, previous2: previous == nil ? nil : previous2)
         if graduated.contains(token) {
-            return [GraduatedOccurrence(token: token, previous: previous, count: count, confidence: confidence)]
+            return [GraduatedOccurrence(token: token, previous: context.previous, previous2: context.previous2,
+                                        count: count, confidence: confidence)]
         }
         if pending[token] == nil {
             evictIfNeeded()
             pending[token] = [:]
             pendingOrder.append(token)
         }
-        pending[token]![previous, default: 0] += count
-        lastLineTokens.append(LineEntry(token: token, previous: previous, count: count))
+        pending[token]![context, default: 0] += count
+        lastLineTokens.append(LineEntry(token: token, context: context, count: count))
 
         let contexts = pending[token]!
+        let distinctPrevious = Set(contexts.keys.map(\.previous)).count
+        let startOfLine = contexts.filter { $0.key.previous == nil }.values.reduce(0, +)
         let required = max(1, requiredContexts ?? threshold)
         // Combined predicate: ≥N distinct preceding tokens, OR ≥N start-of-line
         // (nil) occurrences. A bare command repeated at the prompt graduates via the
         // nil count; a prompt-secret (non-nil preceding word) needs N distinct
         // contexts and so a once/few-typed password never graduates.
-        let graduates = contexts.count >= required || (contexts[nil] ?? 0) >= UInt32(required)
+        let graduates = distinctPrevious >= required || startOfLine >= UInt32(required)
         guard graduates else { return [] }
         // Graduate: flush the backfill, promote, drop from pending.
         let flushed = contexts.map {
-            GraduatedOccurrence(token: token, previous: $0.key, count: $0.value, confidence: confidence)
+            GraduatedOccurrence(token: token, previous: $0.key.previous, previous2: $0.key.previous2,
+                                count: $0.value, confidence: confidence)
         }
         graduated.insert(token)
         pending[token] = nil
@@ -106,9 +126,9 @@ public struct GraduationTier: Equatable, Sendable {
     public mutating func forgetLastLine() {
         for entry in lastLineTokens {
             guard var contexts = pending[entry.token] else { continue }  // graduated/evicted → skip
-            let cur = contexts[entry.previous] ?? 0
+            let cur = contexts[entry.context] ?? 0
             let reduced = cur - min(cur, entry.count)
-            if reduced == 0 { contexts[entry.previous] = nil } else { contexts[entry.previous] = reduced }
+            if reduced == 0 { contexts[entry.context] = nil } else { contexts[entry.context] = reduced }
             if contexts.isEmpty {
                 pending[entry.token] = nil
                 pendingOrder.removeAll { $0 == entry.token }

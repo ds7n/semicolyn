@@ -7,7 +7,7 @@ import CryptoKit
 import Crypto   // Apple's swift-crypto, API-compatible on Linux
 #endif
 
-/// The user's learned vocabulary: the unigram and next-token bigram stores. A value type the app records into, flushes via ``LearnedStore``,
+/// The user's learned vocabulary: the unigram, next-token bigram and trigram stores. A value type the app records into, flushes via ``LearnedStore``,
 /// and restores at launch.
 public struct LearnedState: Equatable, Sendable {
     /// Learned words between fade steps.
@@ -16,19 +16,23 @@ public struct LearnedState: Equatable, Sendable {
     public static let fadeFactor: Float = pow(2, -1.0 / 25)
     /// Literals whose estimate falls below this after a fade step are dropped.
     public static let pruneThreshold: Float = 0.1
-    /// Maximum literals per store (unigram and bigram separately).
+    /// Maximum literals per store (unigram, bigram and trigram separately).
     public static let literalCap = 20_000
     /// Literal count a store is pruned down to when it exceeds ``literalCap``.
     public static let literalCapTarget = 18_000
 
     public var unigram: LearnedVocabulary
     public var bigram: LearnedBigramVocabulary
+    /// `(first, second) -> next` adjacencies, empty for a store saved before trigrams.
+    public var trigram: LearnedTrigramVocabulary
     /// Learned words since the last fade step (always below ``fadeStepWords``).
     public var wordsSinceFade: Int
 
-    public init(unigram: LearnedVocabulary, bigram: LearnedBigramVocabulary, wordsSinceFade: Int = 0) {
+    public init(unigram: LearnedVocabulary, bigram: LearnedBigramVocabulary,
+                trigram: LearnedTrigramVocabulary = LearnedTrigramVocabulary(), wordsSinceFade: Int = 0) {
         self.unigram = unigram
         self.bigram = bigram
+        self.trigram = trigram
         self.wordsSinceFade = wordsSinceFade
     }
 
@@ -50,8 +54,10 @@ public struct LearnedState: Equatable, Sendable {
         for _ in 0..<steps {
             unigram.scale(by: Self.fadeFactor)
             bigram.scale(by: Self.fadeFactor)
+            trigram.scale(by: Self.fadeFactor)
             unigram.pruneLiterals(below: Self.pruneThreshold)
             bigram.pruneLiterals(below: Self.pruneThreshold)
+            trigram.pruneLiterals(below: Self.pruneThreshold)
         }
     }
 
@@ -60,11 +66,13 @@ public struct LearnedState: Equatable, Sendable {
     public mutating func enforceCap() {
         unigram.capLiterals(max: Self.literalCap, target: Self.literalCapTarget)
         bigram.capLiterals(max: Self.literalCap, target: Self.literalCapTarget)
+        trigram.capLiterals(max: Self.literalCap, target: Self.literalCapTarget)
     }
 
-    /// True when either store holds more than ``literalCap`` literals (O(1)).
+    /// True when any store holds more than ``literalCap`` literals (O(1)).
     var exceedsCap: Bool {
         unigram.literalCount > Self.literalCap || bigram.literalCount > Self.literalCap
+            || trigram.literalCount > Self.literalCap
     }
 }
 
@@ -82,10 +90,11 @@ public enum LearnedLoad: Equatable, Sendable {
 
 /// Persists the learned state under a caller-provided `directory` (the app passes
 /// the predictor dir; tests pass a temp dir) as `learned.sealed`: AES-GCM with the
-/// record key over `"GLFD" | version 1 | wordsSinceFade LE32 | unigram sub-blob |
-/// bigram sub-blob` (sub-blobs LE32 length-prefixed). One atomically-written file,
-/// so a thrown or interrupted save never pairs a fresh unigram store with a stale
-/// bigram one. An old plaintext `learned.sketch` (GLRN v1) migrates once on load.
+/// record key over `"GLFD" | version 2 | wordsSinceFade LE32 | unigram sub-blob |
+/// bigram sub-blob | trigram sub-blob` (sub-blobs LE32 length-prefixed). A version 1
+/// file (no trigram sub-blob) still loads, with an empty trigram store. One
+/// atomically-written file, so a thrown or interrupted save never pairs a fresh
+/// unigram store with a stale bigram one. An old plaintext `learned.sketch` (GLRN v1) migrates once on load.
 /// See `2026-11-08-predictor-learned-fade-design`.
 public struct LearnedStore {
     private let directory: URL
@@ -98,7 +107,9 @@ public struct LearnedStore {
     private var legacyURL: URL { directory.appendingPathComponent("learned.sketch") }
 
     private static let magic: [UInt8] = [0x47, 0x4c, 0x46, 0x44]  // "GLFD"
-    private static let formatVersion: UInt8 = 1
+    private static let formatVersion: UInt8 = 2
+    /// The first sealed format, without the trigram sub-blob; still readable.
+    private static let versionWithoutTrigrams: UInt8 = 1
     private static let headerSize = 9  // magic(4) + version(1) + wordsSinceFade(4)
 
     /// A store under `directory`, sealed with `key` (the record key).
@@ -177,7 +188,7 @@ public struct LearnedStore {
         }
     }
 
-    /// The sealed plaintext: `magic | version | wordsSinceFade | unigram | bigram`.
+    /// The sealed plaintext: `magic | version | wordsSinceFade | unigram | bigram | trigram`.
     /// The fade clock is normalized below ``LearnedState/fadeStepWords`` so a valid
     /// state never writes a value ``deserialize(_:)`` rejects.
     private static func serialize(_ state: LearnedState) -> [UInt8] {
@@ -187,24 +198,33 @@ public struct LearnedStore {
         appendLE32(&out, UInt32(clamping: state.wordsSinceFade % LearnedState.fadeStepWords))
         appendSubBlob(&out, state.unigram.serialize())
         appendSubBlob(&out, state.bigram.serialize())
+        appendSubBlob(&out, state.trigram.serialize())
         return out
     }
 
-    /// Parse the sealed plaintext. Fails closed (`nil`) on wrong magic/version, a
+    /// Parse the sealed plaintext (version 1 or 2; a version 1 file yields an empty
+    /// trigram store). Fails closed (`nil`) on wrong magic/version, a
     /// fade clock at or past ``LearnedState/fadeStepWords``, a rejected or
     /// wrong-dimension sub-blob, or trailing slack.
     private static func deserialize(_ bytes: [UInt8]) -> LearnedState? {
         guard bytes.count >= headerSize,
               Array(bytes[0..<4]) == magic,
-              bytes[4] == formatVersion,
+              bytes[4] == formatVersion || bytes[4] == versionWithoutTrigrams,
               let rawWords = readLE32(bytes, 5),
               rawWords < LearnedState.fadeStepWords else { return nil }
         var p = headerSize
         guard let unigramBlob = readLengthPrefixed(bytes, &p),
-              let bigramBlob = readLengthPrefixed(bytes, &p),
-              p == bytes.count,                                   // no trailing slack
+              let bigramBlob = readLengthPrefixed(bytes, &p) else { return nil }
+        var trigram = LearnedTrigramVocabulary()
+        if bytes[4] == formatVersion {
+            guard let trigramBlob = readLengthPrefixed(bytes, &p),
+                  let parsed = LearnedTrigramVocabulary(deserializing: trigramBlob) else { return nil }
+            trigram = parsed
+        }
+        guard p == bytes.count,                                   // no trailing slack
               let unigram = LearnedVocabulary(deserializing: unigramBlob),
               let bigram = LearnedBigramVocabulary(deserializing: bigramBlob) else { return nil }
-        return LearnedState(unigram: unigram, bigram: bigram, wordsSinceFade: Int(rawWords))
+        return LearnedState(unigram: unigram, bigram: bigram, trigram: trigram,
+                            wordsSinceFade: Int(rawWords))
     }
 }
