@@ -84,7 +84,13 @@ struct TabSlotView: View {
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            Text("⇥").foregroundStyle(Color(theme.text.primary))
+            // The dim corner ≡ marks a long-press action, as on Esc and custom keys.
+            ZStack(alignment: .topTrailing) {
+                Text("⇥").foregroundStyle(Color(theme.text.primary))
+                Text("≡").font(.system(size: 8))
+                    .foregroundStyle(Color(theme.text.secondary))
+                    .offset(x: 6, y: -3)
+            }
         }
         .onInputClickTap { vm.keybar.tapTab() }
         .onLongPressGesture(minimumDuration: 0.4) { longPress() }
@@ -676,7 +682,13 @@ struct PadView: View {
 
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
+            // The dim corner ≡ marks the long-press pane menu, as on Esc and Tab.
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
+                Text("≡").font(.system(size: 8))
+                    .foregroundStyle(Color(theme.text.secondary))
+                    .offset(x: 6, y: -3)
+            }
         }
         .gesture(
             DragGesture(minimumDistance: 16)
