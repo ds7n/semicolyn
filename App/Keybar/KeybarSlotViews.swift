@@ -70,19 +70,87 @@ struct SymbolSlotView: View {
 }
 
 /// Tab slot.
+/// Tab: tap = Tab, swipes = the user's secondaries, long press = the tmux pane menu
+/// (a plain Tab outside tmux; Kit `tabLongPressAction`). The long press wins over
+/// the tap, so a held Tab never also sends Tab in tmux (the custom-key pattern).
 struct TabSlotView: View {
     let vm: ConnectionViewModel
     let keybarSettings: KeybarSettingsStore
+    /// The session runs plain tmux (published by the VM): shows the long-press marker.
+    let inTmux: Bool
     @Environment(\.theme) private var theme
+    @State private var showPaneMenu = false
+
     var body: some View {
         let secondaries = resolveSecondaries(for: .tab,
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            Text("⇥").foregroundStyle(Color(theme.text.primary))
+            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc.
+            ZStack(alignment: .topTrailing) {
+                Text("⇥").foregroundStyle(Color(theme.text.primary))
+                if tabLongPressAction(inTmux: inTmux) == .paneMenu {
+                    Text("≡").font(.system(size: 8))
+                        .foregroundStyle(Color(theme.text.secondary))
+                        .offset(x: 6, y: -3)
+                }
+            }
         }
+        .onInputClickTap { vm.keybar.tapTab() }
+        .onLongPressGesture(minimumDuration: 0.4) { longPress() }
         .fixedKeySwipes(secondaries) { v in vm.keybar.emitSecondary(v) }
-        .keyTap { vm.keybar.tapTab() }
+        .keyPressFeedback()
+        .paneMenu(isPresented: $showPaneMenu, vm: vm)
+    }
+
+    private func longPress() {
+        let action = tabLongPressAction(inTmux: vm.plainTmux != nil)
+        DebugLog.shared.log(.keybar, "keybar:tab longPress -> \(action)")
+        switch action {
+        case .paneMenu:
+            InputClickFeedback.play()
+            showPaneMenu = true
+        case .tab:
+            InputClickFeedback.play()
+            vm.keybar.tapTab()
+        }
+    }
+}
+
+extension View {
+    /// The tmux pane menu (Split Right, Split Down, New Window, Zoom, Close Pane with
+    /// a second confirmation), shown while `isPresented`. Shared by Tab's and the
+    /// pad's long press.
+    func paneMenu(isPresented: Binding<Bool>, vm: ConnectionViewModel) -> some View {
+        modifier(PaneMenuModifier(isPresented: isPresented, vm: vm))
+    }
+}
+
+private struct PaneMenuModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let vm: ConnectionViewModel
+    /// Second step of "Close Pane": closing stops whatever runs in the pane (D-10).
+    @State private var confirmingClosePane = false
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("Pane", isPresented: $isPresented, titleVisibility: .visible) {
+                Button("Split Right") { vm.windowAction(.splitHorizontal) }
+                Button("Split Down") { vm.windowAction(.splitVertical) }
+                Button("New Window") { vm.windowAction(.newWindow) }
+                // tmux zoom is a toggle and the app does not track the zoom state, so the
+                // label names both directions.
+                Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
+                Button("Close Pane", role: .destructive) { confirmingClosePane = true }
+                Button("Cancel", role: .cancel) { }
+            }
+            .confirmationDialog("Close this pane?", isPresented: $confirmingClosePane,
+                                titleVisibility: .visible) {
+                Button("Close Pane", role: .destructive) { vm.windowAction(.closePane) }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Anything running in it will stop.")
+            }
     }
 }
 
@@ -609,18 +677,26 @@ struct MissingSlotView: View {
 /// zoomed a pane instead). Zoom lives on the long-press-pane gesture elsewhere.
 struct PadView: View {
     let vm: ConnectionViewModel
+    /// The session runs plain tmux (published by the VM): shows the long-press marker.
+    let inTmux: Bool
     @Environment(\.theme) private var theme
 
     @State private var heldSince: Date?                 // set on the first crossing; nil = not held
     @State private var lastTranslation: CGSize = .zero  // latest dx/dy, updated every onChanged
     @State private var repeatTimer: Timer?
     @State private var showWindowMenu = false
-    /// Second step of "Close Pane": closing stops whatever runs in the pane (D-10).
-    @State private var confirmingClosePane = false
 
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
+            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc and Tab.
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
+                if inTmux {
+                    Text("≡").font(.system(size: 8))
+                        .foregroundStyle(Color(theme.text.secondary))
+                        .offset(x: 6, y: -3)
+                }
+            }
         }
         .gesture(
             DragGesture(minimumDistance: 16)
@@ -644,23 +720,7 @@ struct PadView: View {
                     showWindowMenu = true
                 }
         )
-        .confirmationDialog("Pane", isPresented: $showWindowMenu, titleVisibility: .visible) {
-            Button("Split Right") { vm.windowAction(.splitHorizontal) }
-            Button("Split Down") { vm.windowAction(.splitVertical) }
-            Button("New Window") { vm.windowAction(.newWindow) }
-            // tmux zoom is a toggle and the app does not track the zoom state, so the
-            // label names both directions.
-            Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
-            Button("Close Pane", role: .destructive) { confirmingClosePane = true }
-            Button("Cancel", role: .cancel) { }
-        }
-        .confirmationDialog("Close this pane?", isPresented: $confirmingClosePane,
-                            titleVisibility: .visible) {
-            Button("Close Pane", role: .destructive) { vm.windowAction(.closePane) }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Anything running in it will stop.")
-        }
+        .paneMenu(isPresented: $showWindowMenu, vm: vm)
     }
 
     /// Fire the arrow for the current thumb direction, with the keyboard click on every

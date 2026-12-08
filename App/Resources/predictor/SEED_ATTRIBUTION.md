@@ -38,7 +38,8 @@ Neither contains verbatim source text. Build details and source hashes are in
 https://storage.googleapis.com/books/ngrams/books/20200217/eng/ ("Google Books Ngram
 Viewer", http://books.google.com/ngrams). Licensed under the Creative Commons Attribution
 3.0 Unported License (https://creativecommons.org/licenses/by/3.0/). Changes were made:
-1-gram and 2-gram counts from 1990 onward were filtered and reduced to 1-byte scores.
+1-gram and 2-gram counts from 1990 onward were filtered and reduced to 1-byte scores. The
+same dataset's 3-gram counts (1990 onward) were reduced to the English trigram table below.
 
 ## wordfreq (Robyn Speer and contributors): CC-BY-SA-4.0
 https://github.com/rspeer/wordfreq, version 3.1.1 data. Licensed under the Creative
@@ -64,3 +65,10 @@ ships verbatim as `SCOWL_COPYRIGHT.txt`.
 `commands_v2.bin` takes its structure from Fig autocomplete specs (MIT, notice above and
 in `commands_v2.bin.license`) and its ranking from tldr-pages examples (CC-BY-4.0, above).
 Changes were made: reduced to command, subcommand and flag frequency scores.
+
+## English trigram table
+`english_trigrams_v1.bin` (GTRI, `english_trigrams_v1.provenance.txt`) maps common word pairs
+to their likeliest next words, as folded words with 1-byte scores. It is derived only from
+the Google Books Ngram Viewer 3-gram counts above (CC-BY-3.0, Google LLC), restricted to the
+`english_v2` vocabulary and the profanity blocklist; it contains no verbatim source text.
+Changes were made: reduced to word-pair to next-word frequency scores.

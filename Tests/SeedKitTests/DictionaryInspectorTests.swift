@@ -31,6 +31,29 @@ final class DictionaryInspectorTests: XCTestCase {
         ])
     }
 
+    func testTrigramRoundTripReport() throws {
+        let blob = try EnglishTrigramTable(successors: [
+            TrigramPair("of", "the"): [ScoredWord(text: "end", score: 255), ScoredWord(text: "first", score: 90)],
+            TrigramPair("thank", "you"): [ScoredWord(text: "for", score: 255)],
+        ]).serialize()
+        let report = try inspectDictionary(blob)
+        XCTAssertEqual(report.split(separator: "\n").map(String.init), [
+            "format: GTRI english trigrams",
+            "bytes: \(blob.count)",
+            "words: 7",
+            "pairs: 2",
+            "after of the: end:255 first:90",
+            "after i want: (none)",
+            "after thank you: for:255",
+            "after going to: (none)",
+        ])
+        var corrupt = blob
+        corrupt.append(0)
+        XCTAssertThrowsError(try inspectDictionary(corrupt)) {
+            XCTAssertEqual($0 as? DictionaryInspectError, .corrupt("GTRI"))
+        }
+    }
+
     func testCommandRoundTripReport() throws {
         let commit = CommandNode(name: "commit", score: 200, children: [], flags: [ScoredWord(text: "-m", score: 9)])
         let git = CommandNode(name: "git", score: 255, children: [commit], flags: [])

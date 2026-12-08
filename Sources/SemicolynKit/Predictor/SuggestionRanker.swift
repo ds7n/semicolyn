@@ -48,6 +48,19 @@ public struct RankingWeights: Equatable, Sendable {
     public var nextWordAfterWord: Double = 0.45
     /// Bigram-context bonus weight for a completion that follows the previous word.
     public var context: Double = 0.5
+    /// Multiplier on the next-word term of a trigram successor (a word that follows the
+    /// last TWO words), added on top of any bigram term for the same word. Trigram
+    /// evidence is more specific than bigram evidence, so it counts double: a word that
+    /// is both a bigram and a trigram successor scores 3x its bigram term, and a
+    /// trigram-only successor outranks a bigram-only one of equal strength.
+    public var trigramNextWord: Double = 2.0
+    /// Trigram-context bonus weight for a completion that follows the last two words,
+    /// twice the bigram `context` weight for the same reason.
+    public var trigramContext: Double = 1.0
+    /// Fuzzy-prefix weight: a completion of a prefix one edit away from what was typed
+    /// (`porgr` finds `program`). Below `correction` (0.7, a whole-word fix) and well
+    /// below a plain completion, since the typed prefix may simply be a rare word.
+    public var fuzzyPrefix: Double = 0.35
 
     public init() {}
 }
@@ -55,6 +68,7 @@ public struct RankingWeights: Equatable, Sendable {
 /// The read-only sources one ranking pass consults, snapshotted from the engine.
 struct RankingSources {
     let english: WordDictionary?
+    let englishTrigrams: (any TrigramSuccessorSource)?
     let commands: CommandTree?
     let learned: LearnedState
     let screen: OutputHarvest
@@ -91,10 +105,10 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
         guard !lineOptedOut else { return [] }
         ranked = nextWordSuggestions(ctx: ctx, weight: sources.weights.nextWord, sources: sources)
     } else {
-        ranked = completionSuggestions(typed: typed, ctx: ctx, sources: sources)
         // Never predict past a secret value: the typed token follows a secret flag or
         // header, or embeds one (`--password=value`, `user:pass@host`).
         let typedIsSecret = isSecretValueToken(ctx.currentToken, precededBy: ctx.previousWord)
+        ranked = completionSuggestions(typed: typed, ctx: ctx, sources: sources, typedIsSecret: typedIsSecret)
         if !lineOptedOut, !typedIsSecret, isFinishedWord(typed, sources: sources) {
             // The context the next word would be typed in: the same line after a space.
             let nextCtx = lineContext(line: line + " ", isKnownTool: isKnownTool)
@@ -112,7 +126,7 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
 
 /// True when `typed` is a whole word worth predicting a successor for: an English
 /// word (any stored case), a known tool, or a learned literal (as typed or lowercased).
-private func isFinishedWord(_ typed: String, sources: RankingSources) -> Bool {
+func isFinishedWord(_ typed: String, sources: RankingSources) -> Bool {
     if sources.english?.bestStoredForm(ofFolded: typed) != nil { return true }
     if sources.commands?.isKnownTool(typed) ?? false { return true }
     let unigram = sources.learned.unigram
@@ -157,6 +171,7 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
         for (text, count) in best {
             scores[text, default: 0] += weight * learnedTerm(count: count, saturation: w.learnedSaturation)
         }
+        addTrigramNextWord(ctx: ctx, previous: previous, weight: weight, sources: sources, to: &scores)
     }
     return scores.compactMap { text, score in
         sources.filter.excludes(text) ? nil : Suggestion(text: text, kind: .nextWord, score: score)
@@ -164,18 +179,43 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
 }
 
 /// Completion-mode chips for `typed`: summed completion terms (minus the exact typed
-/// word) and spelling corrections, read-time filtered, unsorted.
-private func completionSuggestions(typed: String, ctx: LineContext, sources: RankingSources) -> [Suggestion] {
+/// word), then the best 2 whole-word corrections (English spelling, tool names in
+/// command position, learned literals), then, when fewer than
+/// ``FuzzyPrefix/triggerBelow`` completions were found and the typed token is not itself
+/// a finished word, fuzzy-prefix completions;
+/// read-time filtered, unsorted. A secret value being typed gets English spelling
+/// fixes only: tool, learned and fuzzy sources never look near it.
+private func completionSuggestions(typed: String, ctx: LineContext, sources: RankingSources,
+                                   typedIsSecret: Bool) -> [Suggestion] {
     var scores = completionScores(typed: typed, ctx: ctx, sources: sources)
     scores[typed] = nil
     var ranked: [Suggestion] = scores.compactMap { text, score in
         sources.filter.excludes(text) ? nil : Suggestion(text: text, kind: .completion, score: score)
     }
+    let completionCount = ranked.count
+    var fixes: [String: Double] = [:]
     if let english = sources.english {
         for fix in spellingCorrections(for: typed, in: english, limit: 2) {
-            guard scores[fix.text] == nil, fix.text != typed, !sources.filter.excludes(fix.text) else { continue }
-            let score = sources.weights.correction * Double(fix.score) / 255
-            ranked.append(Suggestion(text: fix.text, kind: .correction, score: score))
+            fixes[fix.text] = sources.weights.correction * Double(fix.score) / 255
+        }
+    }
+    if !typedIsSecret {
+        for (text, score) in extraCorrections(typed: typed, ctx: ctx, sources: sources) {
+            fixes[text] = max(fixes[text] ?? 0, score)
+        }
+    }
+    let topFixes = fixes
+        .filter { scores[$0.key] == nil && $0.key != typed && !sources.filter.excludes($0.key) }
+        .sorted { a, b in
+            a.value != b.value ? a.value > b.value : a.key.utf8.lexicographicallyPrecedes(b.key.utf8)
+        }
+        .prefix(2)
+    for (text, score) in topFixes { ranked.append(Suggestion(text: text, kind: .correction, score: score)) }
+    if !typedIsSecret, completionCount < FuzzyPrefix.triggerBelow, !isFinishedWord(typed, sources: sources) {
+        let taken = Set(ranked.map(\.text))
+        for fuzzy in fuzzyPrefixCandidates(typed: typed, ctx: ctx, sources: sources, taken: taken)
+        where !sources.filter.excludes(fuzzy.text) {
+            ranked.append(Suggestion(text: fuzzy.text, kind: .correction, score: fuzzy.score))
         }
     }
     return ranked
@@ -208,6 +248,7 @@ private func completionScores(typed: String, ctx: LineContext, sources: RankingS
     }
     if let previous = ctx.previousWord, !previous.isEmpty {
         addContext(previous: previous, typed: typed, sources: sources, to: &scores)
+        addTrigramContext(ctx: ctx, previous: previous, typed: typed, sources: sources, to: &scores)
     }
     return scores
 }
@@ -273,5 +314,66 @@ private func addContext(previous: String, typed: String, sources: RankingSources
     }
     for (display, count) in best {
         scores[display, default: 0] += w.context * learnedTerm(count: count, saturation: w.learnedSaturation)
+    }
+}
+
+/// The two folded context words a trigram lookup uses (`first`, `second`), or `nil`
+/// when no trigram may be consulted: there is no second-previous word, either word is
+/// empty, or the previous word is itself a secret value (it follows a secret flag or
+/// header), which must never seed a prediction.
+private func trigramContextWords(ctx: LineContext, previous: String) -> (first: String, second: String)? {
+    guard let first = ctx.previousWord2, !first.isEmpty, !previous.isEmpty else { return nil }
+    guard !isSecretValueToken(previous, precededBy: first) else { return nil }
+    return (first.lowercased(), previous.lowercased())
+}
+
+/// Adds trigram successors of the last two words to next-word `scores`: English
+/// trigram terms (`weight * s/255 * kindWeight * trigramNextWord`) and learned trigram
+/// terms (`weight * learnedTerm * trigramNextWord`), summed with the bigram terms.
+private func addTrigramNextWord(ctx: LineContext, previous: String, weight: Double,
+                                sources: RankingSources, to scores: inout [String: Double]) {
+    guard let words = trigramContextWords(ctx: ctx, previous: previous) else { return }
+    let w = sources.weights
+    if let table = sources.englishTrigrams {
+        let kindWeight = ctx.kind == .command ? w.englishInCommand : w.english
+        for next in table.successors(of: words.first, words.second, limit: 20) {
+            scores[next.text, default: 0] += weight * (Double(next.score) / 255) * kindWeight * w.trigramNextWord
+        }
+    }
+    var best: [String: UInt32] = [:]
+    for entry in sources.learned.trigram.candidates(after: words.first, words.second) where entry.count > 0 {
+        best[entry.token] = max(best[entry.token] ?? 0, entry.count)
+    }
+    for (text, count) in best {
+        scores[text, default: 0] += weight * learnedTerm(count: count, saturation: w.learnedSaturation)
+            * w.trigramNextWord
+    }
+}
+
+/// Adds the trigram-context bonus to candidates already in `scores` that are known
+/// successors of the last two words (shipped English trigrams and learned trigrams).
+/// Nothing is added when the token being typed is a secret value.
+private func addTrigramContext(ctx: LineContext, previous: String, typed: String, sources: RankingSources,
+                               to scores: inout [String: Double]) {
+    guard !isSecretValueToken(ctx.currentToken, precededBy: ctx.previousWord),
+          let words = trigramContextWords(ctx: ctx, previous: previous) else { return }
+    let w = sources.weights
+    if let table = sources.englishTrigrams {
+        for next in table.successors(of: words.first, words.second, limit: 64) {
+            guard let display = caseMatchedForm(typed: typed, candidate: next.text), scores[display] != nil else {
+                continue
+            }
+            scores[display, default: 0] += w.trigramContext * Double(next.score) / 255
+        }
+    }
+    var best: [String: UInt32] = [:]
+    for entry in sources.learned.trigram.candidates(after: words.first, words.second) where entry.count > 0 {
+        guard let display = caseMatchedForm(typed: typed, candidate: entry.token), scores[display] != nil else {
+            continue
+        }
+        best[display] = max(best[display] ?? 0, entry.count)
+    }
+    for (display, count) in best {
+        scores[display, default: 0] += w.trigramContext * learnedTerm(count: count, saturation: w.learnedSaturation)
     }
 }

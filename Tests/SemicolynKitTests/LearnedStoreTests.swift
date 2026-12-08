@@ -51,6 +51,14 @@ final class LearnedStoreTests: XCTestCase {
         return LearnedState(unigram: uni, bigram: bi, wordsSinceFade: 437)
     }
 
+    /// As ``sampleState()`` plus a trigram (`git status --short`, 1.5 after one halving).
+    private func sampleStateWithTrigram() -> LearnedState {
+        var state = sampleState()
+        state.trigram.record(first: "git", second: "status", next: "--short", count: 3)
+        state.trigram.scale(by: 0.5)
+        return state
+    }
+
     private func found(_ load: LearnedLoad, file: StaticString = #filePath,
                        line: UInt = #line) -> LearnedState? {
         guard case let .found(state) = load else {
@@ -126,16 +134,19 @@ final class LearnedStoreTests: XCTestCase {
 
     // MARK: - Malformed sealed plaintext (validly sealed, fails closed)
 
-    /// The GLFD v1 plaintext, hand-built so each field can be broken independently.
-    private func plaintext(magic: [UInt8] = Array("GLFD".utf8), version: UInt8 = 1,
+    /// The GLFD plaintext (v1 stops after the bigram; v2 adds the trigram sub-blob),
+    /// hand-built so each field can be broken independently.
+    private func plaintext(magic: [UInt8] = Array("GLFD".utf8), version: UInt8 = 2,
                            wordsSinceFade: UInt32 = 437,
-                           unigram: [UInt8]? = nil, bigram: [UInt8]? = nil) -> [UInt8] {
-        let state = sampleState()
+                           unigram: [UInt8]? = nil, bigram: [UInt8]? = nil,
+                           trigram: [UInt8]? = nil) -> [UInt8] {
+        let state = sampleStateWithTrigram()
         var out = magic
         out.append(version)
         appendLE32(&out, wordsSinceFade)
         appendSubBlob(&out, unigram ?? state.unigram.serialize())
         appendSubBlob(&out, bigram ?? state.bigram.serialize())
+        if version >= 2 { appendSubBlob(&out, trigram ?? state.trigram.serialize()) }
         return out
     }
 
@@ -148,7 +159,68 @@ final class LearnedStoreTests: XCTestCase {
     func testHandBuiltPlaintextLoads() throws {
         // Control for the malformed cases below: the unbroken helper output is valid.
         try writeSealed(plaintext())
-        XCTAssertEqual(store().load(), .found(sampleState()))
+        XCTAssertEqual(store().load(), .found(sampleStateWithTrigram()))
+    }
+
+    func testTrigramsSurviveASealedRoundTrip() throws {
+        let state = sampleStateWithTrigram()
+        XCTAssertEqual(state.trigram.candidates(after: "git", "status"),
+                       [TokenCount(token: "--short", count: 2)], "precondition: 1.5 rounds up to 2")
+        try store().save(state)
+        let loaded = try XCTUnwrap(found(store().load()))
+        XCTAssertEqual(loaded, state)
+        XCTAssertEqual(loaded.trigram.candidates(after: "git", "status"),
+                       [TokenCount(token: "--short", count: 2)])
+    }
+
+    // MARK: - Migration from GLFD v1 (no trigram sub-blob)
+
+    func testVersionOneFileLoadsWithEmptyTrigramStore() throws {
+        try writeSealed(plaintext(version: 1))
+        let loaded = try XCTUnwrap(found(store().load()))
+        XCTAssertEqual(loaded, sampleState(), "unigram, bigram and fade clock carry over unchanged")
+        XCTAssertEqual(loaded.trigram, LearnedTrigramVocabulary())
+        XCTAssertEqual(loaded.trigram.literalCount, 0)
+    }
+
+    func testVersionOneFileIsResavedAsVersionTwo() throws {
+        try writeSealed(plaintext(version: 1))
+        let migrated = try XCTUnwrap(found(store().load()))
+        try store().save(migrated)
+        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: sealedURL))
+        let plain = [UInt8](try AES.GCM.open(box, using: key))
+        XCTAssertEqual(plain[4], 2)
+        XCTAssertEqual(store().load(), .found(migrated))
+    }
+
+    func testVersionOneFileWithATrigramBlobIsAbsent() throws {
+        // A v1 file never carries a trigram sub-blob: the extra bytes are trailing slack.
+        var bytes = plaintext(version: 1)
+        appendSubBlob(&bytes, sampleStateWithTrigram().trigram.serialize())
+        try writeSealed(bytes)
+        XCTAssertEqual(store().load(), .absent)
+    }
+
+    func testVersionTwoMissingTrigramBlobIsAbsent() throws {
+        var bytes = plaintext(version: 1)
+        bytes[4] = 2
+        try writeSealed(bytes)
+        XCTAssertEqual(store().load(), .absent)
+    }
+
+    func testVersionTwoTrailingByteIsAbsent() throws {
+        try writeSealed(plaintext() + [0x00])
+        XCTAssertEqual(store().load(), .absent)
+    }
+
+    func testWrongDimensionTrigramBlobIsAbsent() throws {
+        try writeSealed(plaintext(trigram: LearnedTrigramVocabulary(depth: 4, width: 1 << 14).serialize()))
+        XCTAssertEqual(store().load(), .absent)
+    }
+
+    func testBigramBlobInTheTrigramSlotIsAbsent() throws {
+        try writeSealed(plaintext(trigram: sampleState().bigram.serialize()))
+        XCTAssertEqual(store().load(), .absent)
     }
 
     func testBadMagicIsAbsent() throws {
@@ -157,7 +229,9 @@ final class LearnedStoreTests: XCTestCase {
     }
 
     func testUnknownVersionIsAbsent() throws {
-        try writeSealed(plaintext(version: 2))
+        try writeSealed(plaintext(version: 3))
+        XCTAssertEqual(store().load(), .absent)
+        try writeSealed(plaintext(version: 0))
         XCTAssertEqual(store().load(), .absent)
     }
 

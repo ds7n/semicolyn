@@ -132,9 +132,9 @@ struct KeybarView: View {
     @ViewBuilder private func slotView(_ slot: KeybarSlot) -> some View {
         switch slot {
         case .escPill:        EscPillView(vm: vm, onOpenSettings: { showingSettings = true })
-        case .pad:            PadView(vm: vm)
+        case .pad:            PadView(vm: vm, inTmux: vm.plainTmuxActive)
         case .modifier:       ModifierSlotView(ctrl: vm.keybar.modifiers.ctrl, vm: vm)
-        case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings)
+        case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.plainTmuxActive)
         case .fn:             FnSlotView(mode: vm.fnState.mode, vm: vm)
         case .symbol(let s):  SymbolSlotView(symbol: s, vm: vm, keybarSettings: keybarSettings)
         case .pinnedMacro(let id):

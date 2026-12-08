@@ -473,10 +473,25 @@ extension TerminalView: UITextInput {
     public func beginFloatingCursor(at point: CGPoint)
     {
         lastFloatingCursorLocation = point
+        floatingCursorStepper?.floatingCursorBegan(at: point)
     }
 
     public func updateFloatingCursor(at point: CGPoint)
     {
+        // semicolyn: a stepper owns the point-to-step mapping when one is installed.
+        if let stepper = floatingCursorStepper {
+            let steps = stepper.floatingCursorMoved(to: point, allowsVertical: terminal.isCurrentBufferAlternate)
+            for _ in 0..<abs(steps.cols) { sendFloatingCursorColumnStep(right: steps.cols > 0) }
+            if steps.rows != 0 {
+                let up = steps.rows < 0
+                let data: [UInt8] = up
+                    ? (terminal.applicationCursor ? EscapeSequences.moveUpApp : EscapeSequences.moveUpNormal)
+                    : (terminal.applicationCursor ? EscapeSequences.moveDownApp : EscapeSequences.moveDownNormal)
+                for _ in 0..<abs(steps.rows) { send(data) }
+            }
+            if steps.cols != 0 || steps.rows != 0 { stepper.floatingCursorDidStep() }
+            return
+        }
         //uitiLog("updateFloatingCursor(at: \(point)) lastFloatingCursorLocation: \(lastFloatingCursorLocation)")
         guard let lastPosition = lastFloatingCursorLocation else {
             return
@@ -523,7 +538,40 @@ extension TerminalView: UITextInput {
     public func endFloatingCursor()
     {
         lastFloatingCursorLocation = nil
+        floatingCursorStepper?.floatingCursorEnded()
     }
+
+    /// semicolyn: one Left/Right arrow for the stepper path, keeping the text-input
+    /// caret in step (as the built-in path does) so deleteBackward stays correct.
+    private func sendFloatingCursorColumnStep(right: Bool)
+    {
+        let data: [UInt8]
+        let newOffset: Int
+        if right {
+            data = terminal.applicationCursor ? EscapeSequences.moveRightApp : EscapeSequences.moveRightNormal
+            newOffset = textInputStorage.textInputOffset(_selectedTextRange.startPosition.offset, advancedByUTF16Distance: 1)
+        } else {
+            data = terminal.applicationCursor ? EscapeSequences.moveLeftApp : EscapeSequences.moveLeftNormal
+            newOffset = textInputStorage.textInputOffset(_selectedTextRange.startPosition.offset, advancedByUTF16Distance: -1)
+        }
+        selectedTextRange = TextRange(from: TextPosition(offset: newOffset), to: TextPosition(offset: newOffset))
+        send(data)
+    }
+}
+
+/// semicolyn: replaces SwiftTerm's space-bar trackpad mapping. The view reports the
+/// floating-cursor points; the stepper answers how many cells/rows to move.
+@MainActor
+public protocol TerminalFloatingCursorStepper: AnyObject {
+    /// The trackpad started at `point` (view coordinates).
+    func floatingCursorBegan(at point: CGPoint)
+    /// Signed steps for the trackpad now at `point`: +cols Right, -cols Left, +rows
+    /// Down, -rows Up. `allowsVertical` is true on the alternate screen only.
+    func floatingCursorMoved(to point: CGPoint, allowsVertical: Bool) -> (cols: Int, rows: Int)
+    /// Called once after an update that sent at least one arrow (for feedback).
+    func floatingCursorDidStep()
+    /// The trackpad ended.
+    func floatingCursorEnded()
 }
 
 #endif

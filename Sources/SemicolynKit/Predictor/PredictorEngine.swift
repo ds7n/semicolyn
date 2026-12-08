@@ -28,6 +28,8 @@ public struct PredictorEngine: Sendable {
     private let english: WordDictionary?
     /// Shipped command tree; `nil` adds nothing.
     private let commands: CommandTree?
+    /// Shipped English trigram table; `nil` adds nothing.
+    private let englishTrigrams: (any TrigramSuccessorSource)?
     /// Single-ranker weights.
     public var weights: RankingWeights
     /// `false` for a private ("Don't learn from my typing") session: ``record`` and
@@ -44,10 +46,12 @@ public struct PredictorEngine: Sendable {
     /// An engine for the single ranker (``suggestions(line:lineOptedOut:limit:)``),
     /// reading the shipped English dictionary and command tree. Either may be `nil`
     /// (that source then adds nothing). `learns: false` makes a private engine
-    /// (see ``learns``).
+    /// (see ``learns``). `englishTrigrams` is an optional shipped two-word successor
+    /// table (default none).
     public init(learned: LearnedState, english: WordDictionary?, commands: CommandTree?,
                 filter: TokenFilter = .init(), weights: RankingWeights = .init(),
-                learns: Bool = true) {
+                learns: Bool = true, englishTrigrams: (any TrigramSuccessorSource)? = nil) {
+        self.englishTrigrams = englishTrigrams
         self.learns = learns
         self.learned = learned
         self.output = OutputHarvest(capacity: 512)
@@ -77,6 +81,11 @@ public struct PredictorEngine: Sendable {
     /// token that is only punctuation is not recorded), and the bigram is keyed on
     /// the previous token's lookup word lowercased, the key every bigram read uses.
     ///
+    /// Trigrams: `secondPrevious` is the token before `previous`. A trigram is learned
+    /// only when both context tokens are word-like (a pipe or other punctuation-only
+    /// token on either side ends the chain, as it does for bigrams), neither is
+    /// excluded, and it graduates with its token exactly as the bigram does.
+    ///
     /// L6: tokens are deferred until they recur across N distinct contexts; see
     /// ``GraduationTier``.
     ///
@@ -84,7 +93,7 @@ public struct PredictorEngine: Sendable {
     /// A token with `.low` confidence graduates count-only (no stored literal) so it
     /// never surfaces as a completion, the core secret-exclusion invariant.
     public mutating func record(_ token: String, count: UInt32 = 1, after previous: String? = nil,
-                                echoConfirmed: Bool = true, optedOut: Bool = false,
+                                secondPrevious: String? = nil, echoConfirmed: Bool = true, optedOut: Bool = false,
                                 accepted: Bool = false) {
         guard learns, !learningPaused else { return }
         // Normalize: learn the lookup word (surrounding punctuation trimmed; paths and
@@ -102,14 +111,23 @@ public struct PredictorEngine: Sendable {
         // returns the occurrences to persist now (empty while deferred; the full
         // backfill on graduation; just this one once already graduated).
         let context = previous.flatMap(bigramContext(forPrevious:))
+        // A trigram needs both context tokens; without the first there is no chain.
+        let context2 = context == nil ? nil : secondPrevious.flatMap(bigramContext(forPrevious:))
+        let chained = !(previous.map(Self.endsShellSegment) ?? false)
+            && !(secondPrevious.map(Self.endsShellSegment) ?? false)
         let required = requiredContexts(forWord: word, accepted: accepted)
-        for occ in graduation.admit(token: word, previous: context, count: count, confidence: confidence,
-                                    requiredContexts: required) {
+        for occ in graduation.admit(token: word, previous: context, previous2: chained ? context2 : nil,
+                                    count: count,
+                                    confidence: confidence, requiredContexts: required) {
             let storeLiteral = (occ.confidence == .high)
             learned.unigram.record(occ.token, count: occ.count, storeLiteral: storeLiteral)
             if let prev = occ.previous, !filter.excludes(prev) {
                 learned.bigram.record(previous: prev, next: occ.token, count: occ.count,
                                       storeLiteral: storeLiteral)
+                if let prev2 = occ.previous2, !filter.excludes(prev2) {
+                    learned.trigram.record(first: prev2, second: prev, next: occ.token, count: occ.count,
+                                           storeLiteral: storeLiteral)
+                }
             }
             learned.noteLearned(words: Int(occ.count))
         }
@@ -144,6 +162,14 @@ public struct PredictorEngine: Sendable {
         guard !word.isEmpty else { return nil }
         if filter.excludes(word) { return word }
         return word.lowercased()
+    }
+
+    /// True when `raw` is a shell separator (`|`, `&&`, `;`, ...) or ends with one
+    /// (`foo;`): the next token starts a new command segment, so no trigram may span
+    /// it. The ranker reads context per segment, so a spanning key could never be hit.
+    private static func endsShellSegment(_ raw: String) -> Bool {
+        guard let last = raw.last else { return false }
+        return last == ";" || last == "|" || last == "&" && !raw.contains(">") && !raw.contains("<")
     }
 
     /// Clear the ephemeral graduation tier (context/host switch / incognito). The
@@ -256,8 +282,8 @@ public struct PredictorEngine: Sendable {
     /// opted-out line.
     public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12) -> [Suggestion] {
         let sources = RankingSources(
-            english: english, commands: commands, learned: learned, screen: output,
-            filter: filter, weights: weights)
+            english: english, englishTrigrams: englishTrigrams, commands: commands, learned: learned,
+            screen: output, filter: filter, weights: weights)
         return rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit)
     }
 }

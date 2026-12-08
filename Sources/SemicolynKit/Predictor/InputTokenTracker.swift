@@ -6,7 +6,12 @@
 public struct CommittedToken: Equatable, Sendable {
     public let token: String
     public let previous: String?
-    public init(token: String, previous: String?) { self.token = token; self.previous = previous }
+    /// The token before `previous` on the same line (the trigram context), nil when
+    /// `previous` is nil or is the first token.
+    public let previous2: String?
+    public init(token: String, previous: String?, previous2: String? = nil) {
+        self.token = token; self.previous = previous; self.previous2 = previous2
+    }
 }
 
 /// Reconstructs the current partial token + the previous token from the raw bytes
@@ -31,6 +36,9 @@ public struct InputTokenTracker: Equatable, Sendable {
     /// The last committed (non-dropped) token on this line, the bigram predecessor
     /// recorded in `CommittedToken.previous` and surfaced for prefix-suggestion.
     public private(set) var previous: String?
+    /// The committed token before `previous`, the trigram context. Cleared with
+    /// `previous` and skipped over dropped secrets the same way.
+    public private(set) var previous2: String?
     /// The most-recently-seen token (including dropped secrets) used only for the
     /// `isSecretValueToken` predicate. Advancing this past a dropped secret prevents
     /// the token AFTER the secret from being cascadingly dropped. NOT advanced on
@@ -258,6 +266,7 @@ public struct InputTokenTracker: Equatable, Sendable {
             current = ""
             line = ""
             previous = nil
+            previous2 = nil
             secretCheckPrev = nil
             lineOptedOut = false
             sawLineStart = false
@@ -587,7 +596,8 @@ public struct InputTokenTracker: Equatable, Sendable {
             droppedAsSecret += 1   // privacy-safe tally (count, not text) for the App drop-gate log
             return
         }
-        committed.append(CommittedToken(token: current, previous: previous))
+        committed.append(CommittedToken(token: current, previous: previous, previous2: previous2))
+        previous2 = previous
         previous = current
         secretCheckPrev = current
         current = ""
@@ -607,6 +617,7 @@ public struct InputTokenTracker: Equatable, Sendable {
         current = ""
         line = ""
         previous = nil
+        previous2 = nil
     }
 
     /// The Tab-completed word ended (space or Enter). It is never learned, nor used
@@ -630,6 +641,7 @@ public struct InputTokenTracker: Equatable, Sendable {
         completedWordHadTypedText = false
         current = ""
         previous = nil
+        previous2 = nil
         if hadTypedText { secretCheckPrev = nil }
     }
 
@@ -651,6 +663,7 @@ public struct InputTokenTracker: Equatable, Sendable {
         current = ""
         line = ""
         previous = nil
+        previous2 = nil
         lineOptedOut = false
         sawLineStart = false
         clearCompletionState()
@@ -658,7 +671,7 @@ public struct InputTokenTracker: Equatable, Sendable {
 
     /// Clear all context (e.g. a context/host switch).
     public mutating func reset() {
-        current = ""; line = ""; previous = nil; secretCheckPrev = nil; credentialFollowsScheme = false
+        current = ""; line = ""; previous = nil; previous2 = nil; secretCheckPrev = nil; credentialFollowsScheme = false
         withinPaste = false
         parseState = .ground
         sequenceLength = 0

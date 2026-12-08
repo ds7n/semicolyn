@@ -1,0 +1,7 @@
+SPDX-FileCopyrightText: 2026 True Positive LLC
+SPDX-FileCopyrightText: Google Books Ngram Viewer data (Google LLC), CC BY 3.0
+SPDX-License-Identifier: CC-BY-3.0
+
+Derived English word-pair to next-word frequency scores (GTRI). Changes were made: reduced to
+folded word-pair to next-word frequency scores. See english_trigrams_v1.provenance.txt and
+SEED_ATTRIBUTION.md.

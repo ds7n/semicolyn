@@ -1,0 +1,16 @@
+english_trigrams_v1 provenance (GTRI v1, built by scripts/build-english-trigrams.sh)
+built from semicolyn: fd79be0
+built at: 2026-12-07T22:57:49Z
+sources:
+  google books ngram v3 eng 20200217 (CC BY 3.0), https://storage.googleapis.com/books/ngrams/books/20200217/eng/
+    3-grams: 6881 of 6881 shards (order=3 min_year=1990 min_count=200 vocab_sha256=c5c6731dac32a5ccddc7610a8a2d60a094772f22efadaa71ae2ff777ef633230)
+  blocklist: App/Resources/predictor/profanity_blocklist.txt (sha256 4f8f6cb31683ed1c9049fa73510cfdad0e28af10434b33166620e14147c6b5f2)
+config: min_year=1990 min_count=200 max_pairs=60000 successors_per_pair=8
+vocabulary: 147313 folded words (sha256 c5c6731dac32a5ccddc7610a8a2d60a094772f22efadaa71ae2ff777ef633230), the english_v2 vocabulary
+build output:
+  side files: vocab 147313, blocklist 1198
+  trigrams: parsed 132433547, skipped 0, dropped 0
+  triples: 117973778
+  pairs: 60000
+changes: reduced to folded word-pair to next-word frequency scores
+size: 3060165 bytes raw, 1494585 bytes gzip -9

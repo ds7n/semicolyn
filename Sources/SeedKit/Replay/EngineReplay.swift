@@ -28,7 +28,8 @@ public struct EngineReplay: ReplayPredictor {
         let optedOut = tracker.lastCommittedLineOptedOut
         engine.beginLine()
         for token in committed {
-            engine.record(token.token, after: token.previous, echoConfirmed: true, optedOut: optedOut)
+            engine.record(token.token, after: token.previous, secondPrevious: token.previous2,
+                          echoConfirmed: true, optedOut: optedOut)
         }
     }
 }

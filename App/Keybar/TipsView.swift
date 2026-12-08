@@ -20,7 +20,9 @@ struct TipsView: View {
                 tip("Paste", "Touch and hold the terminal until the menu appears, then tap Paste.")
                 tip("Zoom a pane", "Touch and hold in tmux until the menu appears, then tap Zoom Pane; do it again to unzoom.")
                 tip("Panes and windows",
-                    "Long-press the arrow pad for Split Right, Split Down, New Window, Zoom and Close Pane.")
+                    "Long-press Tab or the arrow pad for Split Right, Split Down, New Window, Zoom and Close Pane.")
+                tip("Move the cursor",
+                    "Touch and hold the space bar, then slide. Slide slowly for single characters, faster to travel further.")
                 tip("Select text", "Double-tap a word or triple-tap a line, then drag the handles.")
                 tip("Bring the keyboard back", "Tap the terminal.")
                 tip("Settings and the session menu",
