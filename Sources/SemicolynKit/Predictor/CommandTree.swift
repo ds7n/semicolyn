@@ -30,10 +30,15 @@ public struct CommandTree: Sendable {
 
     private let tools: [CommandNode]
     private let pipeTargets: [ScoredWord]
+    /// Tool name -> score (first tool wins a duplicate name), for O(1) lookups.
+    private let toolScores: [String: UInt8]
 
     public init(tools: [CommandNode], pipeTargets: [ScoredWord]) {
         self.tools = tools
         self.pipeTargets = pipeTargets
+        var scores: [String: UInt8] = [:]
+        for tool in tools where scores[tool.name] == nil { scores[tool.name] = tool.score }
+        self.toolScores = scores
     }
 
     /// Number of top-level tools (for the App's load log).
@@ -41,7 +46,12 @@ public struct CommandTree: Sendable {
 
     /// Exact, case-sensitive tool-name lookup.
     public func isKnownTool(_ word: String) -> Bool {
-        tools.contains { $0.name == word }
+        toolScores[word] != nil
+    }
+
+    /// The score of the tool named exactly `name` (case-sensitive), or nil.
+    public func toolScore(named name: String) -> UInt8? {
+        toolScores[name]
     }
 
     /// Context-aware candidates for `typed`, given the words already in the current

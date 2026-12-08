@@ -323,7 +323,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// per-host/default by `resolveUseTmux`. The byte stream rides the same raw
     /// single-terminal path as `rawWriter` (`output.onBytes`/`terminal.feed`);
     /// this only holds the gesture-command controller.
-    private(set) var plainTmux: PlainTmuxController?
+    private(set) var plainTmux: PlainTmuxController? {
+        didSet {
+            let active = plainTmux != nil
+            if active != plainTmuxActive { plainTmuxActive = active }
+        }
+    }
+    /// Published mirror of `plainTmux != nil`, so the keybar can show the Tab and pad
+    /// long-press marker only while the pane menu is available.
+    @Published private(set) var plainTmuxActive = false
     /// True once the plain-tmux in-band launch (attach-or-create) has
     /// been sent for the current Mosh session (idempotency guard: `onFirstFrame`
     /// is documented once-only per `MoshSession`, but this flag makes the send
@@ -2209,7 +2217,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             learned: learned,
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
-            filter: AppStores.shared.predictorTokenFilter()))
+            filter: AppStores.shared.predictorTokenFilter(),
+            englishTrigrams: AppStores.shared.englishTrigrams()))
         // Register as the session a Settings-triggered panic-purge should reset.
         AppStores.shared.activePredictorSession = self
     }
@@ -2226,7 +2235,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
             filter: AppStores.shared.predictorTokenFilter(),
-            learns: false))
+            learns: false,
+            englishTrigrams: AppStores.shared.englishTrigrams()))
         if AppStores.shared.activePredictorSession === self {
             AppStores.shared.activePredictorSession = nil
         }

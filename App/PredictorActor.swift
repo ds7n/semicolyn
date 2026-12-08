@@ -42,7 +42,7 @@ actor PredictorActor {
         for c in tokens {
             let tapped = accepted.contains(c.token)
                 || accepted.contains(lookupWord(fromToken: c.token).word)
-            engine.record(c.token, after: c.previous,
+            engine.record(c.token, after: c.previous, secondPrevious: c.previous2,
                           echoConfirmed: echoConfirmed, optedOut: optedOut, accepted: tapped)
         }
     }

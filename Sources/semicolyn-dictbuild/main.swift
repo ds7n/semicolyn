@@ -8,6 +8,7 @@ import SemicolynKit
 ///
 ///     semicolyn-dictbuild ngram-filter -y 1990 -c N [-v vocab.txt] < ngrams > out.tsv
 ///     semicolyn-dictbuild english -u unigrams/ -b bigrams/ -w wordfreq.tsv -s scowl.txt -t titles.txt -l block.txt -o out.gdic
+///     semicolyn-dictbuild trigrams -v vocab.txt -g trigrams/ -l block.txt -o out.gtri
 ///     semicolyn-dictbuild commands -t tldr/pages -f autocomplete/src -o out.gcmt
 ///     semicolyn-dictbuild inspect out.gdic
 
@@ -24,11 +25,16 @@ usage:
   semicolyn-dictbuild english --vocab-out <file> -u ... -w ... -s ... -t ... -l ...
       Vocabulary pass: writes the sorted folded forms of the admitted words (one per line, the
       input for ngram-filter --vocab) instead of a blob; --bigrams and --out are not needed.
+  semicolyn-dictbuild trigrams -v|--vocab <file> -g|--trigrams <dir> -l|--blocklist <file> -o|--out <file>
+      [-n|--max-pairs <n>] [-k|--successors-per-pair <n>]
+      Reads 3-gram ngram-filter output (*.tsv in the dir), the folded vocabulary (one word per
+      line) and the folded blocklist; writes an EnglishTrigramTable (GTRI) blob. Defaults: 60000
+      pairs, 8 successors per pair.
   semicolyn-dictbuild commands -t|--tldr <pages dir> -f|--fig <src dir> -o|--out <file>
       Reads tldr pages (common, linux, osx; held-out pages skipped) and top-level Fig specs
       (<src dir>/*.ts); writes a CommandTree blob. Exits nonzero if no pages or no specs parse.
   semicolyn-dictbuild inspect <file>
-      Detects GDIC / GCMT by magic and prints counts plus fixed completion/candidate probes.
+      Detects GDIC / GTRI / GCMT by magic and prints counts plus fixed completion/candidate probes.
   -h, --help   show this help
 """
 
@@ -258,6 +264,73 @@ func runEnglish(_ args: [String]) {
     print("words: \(entries.count)\npairs: \(packed.count)\nsuccessor keys: \(successors.count)\nbytes: \(blob.count)")
 }
 
+func runTrigrams(_ args: [String]) {
+    let aliases = ["-v": "vocab", "--vocab": "vocab", "-g": "trigrams", "--trigrams": "trigrams",
+                   "-l": "blocklist", "--blocklist": "blocklist", "-o": "out", "--out": "out",
+                   "-n": "max-pairs", "--max-pairs": "max-pairs",
+                   "-k": "successors-per-pair", "--successors-per-pair": "successors-per-pair"]
+    if args.contains("-h") || args.contains("--help") {
+        print(usage)
+        exit(0)
+    }
+    var values: [String: String] = [:]
+    var i = 0
+    while i < args.count {
+        guard let name = aliases[args[i]], i + 1 < args.count else {
+            fail("unknown or incomplete option: \(args[i])\n\(usage)")
+        }
+        values[name] = args[i + 1]
+        i += 2
+    }
+    func required(_ name: String) -> String {
+        guard let value = values[name] else { fail("missing --\(name)\n\(usage)") }
+        return value
+    }
+    var config = TrigramBuildConfig()
+    for (name, apply) in [("max-pairs", { config.maxPairs = $0 }),
+                          ("successors-per-pair", { config.successorsPerPair = $0 })] as [(String, (Int) -> Void)] {
+        guard let text = values[name] else { continue }
+        guard let n = Int(text), n > 0 else { fail("invalid --\(name): \(text)") }
+        apply(n)
+    }
+
+    var vocabulary: [String] = []
+    streamLines(required("vocab")) { vocabulary.append(String($0)) }
+    guard !vocabulary.isEmpty else { fail("vocabulary is empty: \(required("vocab"))") }
+    var blocklist = Set<String>()
+    streamLines(required("blocklist")) { blocklist.insert(String($0).lowercased()) }
+    FileHandle.standardError.write(Data("side files: vocab \(vocabulary.count), blocklist \(blocklist.count)\n".utf8))
+
+    var stats = InputStats(kind: "trigrams")
+    var accumulator = TrigramAccumulator(vocabulary: vocabulary, blocklist: blocklist)
+    for file in tsvFiles(in: required("trigrams")) {
+        streamLines(file) { line in
+            guard let (gram, count) = splitTSV(line), let n = UInt64(count) else { stats.skipped += 1; return }
+            let tokens = gram.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            guard tokens.count == 3 else { stats.skipped += 1; return }
+            stats.parsed += 1
+            let before = accumulator.admitted
+            accumulator.add(tokens: tokens, count: n)
+            if accumulator.admitted == before { stats.dropped += 1 }
+        }
+    }
+    stats.report()
+    stats.requireParsed()
+
+    let successors = accumulator.successors(config: config)
+    let blob: [UInt8]
+    do {
+        blob = try EnglishTrigramTable(successors: successors).serialize()
+    } catch {
+        fail("cannot build trigram table: \(error)")
+    }
+    let outPath = required("out")
+    guard FileManager.default.createFile(atPath: outPath, contents: Data(blob)) else {
+        fail("cannot write file: \(outPath)")
+    }
+    print("triples: \(accumulator.tripleCount)\npairs: \(successors.count)\nbytes: \(blob.count)")
+}
+
 func runCommands(_ args: [String]) {
     let aliases = ["-t": "tldr", "--tldr": "tldr", "-f": "fig", "--fig": "fig", "-o": "out", "--out": "out"]
     if args.contains("-h") || args.contains("--help") {
@@ -361,6 +434,8 @@ case "ngram-filter":
     runNgramFilter(Array(args.dropFirst()))
 case "english":
     runEnglish(Array(args.dropFirst()))
+case "trigrams":
+    runTrigrams(Array(args.dropFirst()))
 case "commands":
     runCommands(Array(args.dropFirst()))
 case "inspect":

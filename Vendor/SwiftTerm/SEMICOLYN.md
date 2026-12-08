@@ -24,7 +24,11 @@ Patches are offered under the upstream MIT licence.
    two-space placeholder that edits never remove; a Backspace at the placeholder sends
    DEL and leaves the document unchanged, so the key keeps repeating. Same approach as
    xterm.dart's `deleteDetection`.
-4. `Sources/SwiftTerm/Apple/PowerlineRenderer.swift`: `thinFlamePath` wraps
+4. `Sources/SwiftTerm/iOS/`: space-bar trackpad hook. `TerminalView.floatingCursorStepper`
+   (protocol `TerminalFloatingCursorStepper`) lets the app replace the built-in
+   one-cell-per-5pt floating-cursor mapping; the view sends the arrows the stepper asks
+   for and keeps the text-input caret in step. With no stepper the upstream mapping runs.
+5. `Sources/SwiftTerm/Apple/PowerlineRenderer.swift`: `thinFlamePath` wraps
    `dropFirst()` in `Array(...)`; Xcode 26.3's type checker rejects the upstream
    expression.
 

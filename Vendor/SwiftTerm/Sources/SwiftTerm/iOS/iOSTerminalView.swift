@@ -448,6 +448,10 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 
     // Used for the keyboard long-press gesture that works as a cursor
     var lastFloatingCursorLocation: CGPoint?
+
+    /// semicolyn: when set, replaces the built-in space-bar trackpad mapping (one cell
+    /// per 5pt). Held weakly; the owner keeps it alive for the view's lifetime.
+    public weak var floatingCursorStepper: TerminalFloatingCursorStepper?
     
     var fontSet: FontSet
 

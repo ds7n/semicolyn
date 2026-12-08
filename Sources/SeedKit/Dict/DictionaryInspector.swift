@@ -4,7 +4,7 @@ import SemicolynKit
 
 /// Why ``inspectDictionary(_:)`` could not report on a blob.
 public enum DictionaryInspectError: Error, Equatable {
-    /// The first four bytes are neither `GDIC` nor `GCMT`.
+    /// The first four bytes are neither `GDIC`, `GTRI` nor `GCMT`.
     case unknownFormat
     /// The magic matched but the reader rejected the blob; the payload names the format.
     case corrupt(String)
@@ -12,6 +12,7 @@ public enum DictionaryInspectError: Error, Equatable {
 
 /// Human-readable probe report for a built dictionary blob, detected by magic.
 ///
+/// `GTRI` (English trigrams): word and pair counts plus top 10 successors of fixed pairs.
 /// `GDIC` (English): word count, top 10 completions for fixed prefixes, and top 10
 /// successors of fixed words. `GCMT` (commands): top-level tool count and top 10
 /// candidates for fixed command-line positions. Each probe prints `text:score` pairs.
@@ -26,6 +27,14 @@ public func inspectDictionary(_ bytes: [UInt8]) throws -> String {
         }
         for word in ["the", "I", "to"] {
             lines.append("after \(word): " + formatProbe(dict.successors(of: word, limit: 10)))
+        }
+        return lines.joined(separator: "\n")
+    case "GTRI":
+        guard let table = EnglishTrigramTable(deserializing: bytes) else { throw DictionaryInspectError.corrupt("GTRI") }
+        var lines = ["format: GTRI english trigrams", "bytes: \(bytes.count)", "words: \(table.wordCount)",
+                     "pairs: \(table.pairCount)"]
+        for (first, second) in [("of", "the"), ("i", "want"), ("thank", "you"), ("going", "to")] {
+            lines.append("after \(first) \(second): " + formatProbe(table.successors(of: first, second, limit: 10)))
         }
         return lines.joined(separator: "\n")
     case "GCMT":

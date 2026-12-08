@@ -303,6 +303,25 @@ final class AppStores: ObservableObject {
         return dict
     }()
 
+    /// The shipped English trigram table (`english_trigrams_v1.bin`) adapted for the
+    /// ranker, loaded once and cached. Nil when the resource is absent (builds without
+    /// the table) or fails to parse; two-word English context then comes only from
+    /// learned trigrams.
+    func englishTrigrams() -> (any TrigramSuccessorSource)? { cachedTrigrams }
+
+    private lazy var cachedTrigrams: (any TrigramSuccessorSource)? = {
+        guard let data = AppStores.mappedResource("english_trigrams_v1", "bin") else {
+            DebugLog.shared.log(.seed, "dict:load trigrams skipped=no-resource")
+            return nil
+        }
+        guard let table = EnglishTrigramTable(deserializing: [UInt8](data)) else {
+            DebugLog.shared.log(.seed, "dict:load trigrams skipped=unparseable bytes=\(data.count)")
+            return nil
+        }
+        DebugLog.shared.log(.seed, "dict:load trigrams pairs=\(table.pairCount) bytes=\(data.count)")
+        return EnglishTrigramSuccessors(table: table, english: self.cachedEnglish)
+    }()
+
     private lazy var cachedCommands: CommandTree? = {
         guard let data = AppStores.mappedResource("commands_v2", "bin") else {
             DebugLog.shared.log(.seed, "dict:load commands skipped=no-resource")

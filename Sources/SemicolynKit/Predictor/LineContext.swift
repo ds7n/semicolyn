@@ -29,18 +29,24 @@ public struct LineContext: Equatable, Sendable {
     public let currentToken: String
     /// Lookup form of the last completed word in the last segment, nil at segment start.
     public let previousWord: String?
+    /// Lookup form of the word before ``previousWord`` in the same segment (a separator
+    /// ends the chain, so it is never a word of an earlier segment), nil when the
+    /// segment holds fewer than two completed words. Wrappers are not stripped, to
+    /// match the raw tokens trigrams are learned from.
+    public let previousWord2: String?
     /// True when a quote is left open at the end of the line.
     public let inQuotes: Bool
 
     public init(
         kind: LineKind, segmentWords: [String], afterPipe: Bool, currentToken: String,
-        previousWord: String?, inQuotes: Bool
+        previousWord: String?, previousWord2: String? = nil, inQuotes: Bool
     ) {
         self.kind = kind
         self.segmentWords = segmentWords
         self.afterPipe = afterPipe
         self.currentToken = currentToken
         self.previousWord = previousWord
+        self.previousWord2 = previousWord2
         self.inQuotes = inQuotes
     }
 }
@@ -210,6 +216,7 @@ public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineCont
 
     let segmentWords = strippingWrappers(completed)
     let previousWord = completed.last.map { lookupWord(fromToken: $0).word }
+    let previousWord2 = completed.count >= 2 ? lookupWord(fromToken: completed[completed.count - 2]).word : nil
 
     let kind: LineKind
     if scan.inQuotes {
@@ -226,5 +233,6 @@ public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineCont
 
     return LineContext(
         kind: kind, segmentWords: segmentWords, afterPipe: last.afterPipe,
-        currentToken: currentToken, previousWord: previousWord, inQuotes: scan.inQuotes)
+        currentToken: currentToken, previousWord: previousWord, previousWord2: previousWord2,
+        inQuotes: scan.inQuotes)
 }
