@@ -76,6 +76,8 @@ struct SymbolSlotView: View {
 struct TabSlotView: View {
     let vm: ConnectionViewModel
     let keybarSettings: KeybarSettingsStore
+    /// The session runs plain tmux (published by the VM): shows the long-press marker.
+    let inTmux: Bool
     @Environment(\.theme) private var theme
     @State private var showPaneMenu = false
 
@@ -84,12 +86,14 @@ struct TabSlotView: View {
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            // The dim corner ≡ marks a long-press action, as on Esc and custom keys.
+            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc.
             ZStack(alignment: .topTrailing) {
                 Text("⇥").foregroundStyle(Color(theme.text.primary))
-                Text("≡").font(.system(size: 8))
-                    .foregroundStyle(Color(theme.text.secondary))
-                    .offset(x: 6, y: -3)
+                if tabLongPressAction(inTmux: inTmux) == .paneMenu {
+                    Text("≡").font(.system(size: 8))
+                        .foregroundStyle(Color(theme.text.secondary))
+                        .offset(x: 6, y: -3)
+                }
             }
         }
         .onInputClickTap { vm.keybar.tapTab() }
@@ -673,6 +677,8 @@ struct MissingSlotView: View {
 /// zoomed a pane instead). Zoom lives on the long-press-pane gesture elsewhere.
 struct PadView: View {
     let vm: ConnectionViewModel
+    /// The session runs plain tmux (published by the VM): shows the long-press marker.
+    let inTmux: Bool
     @Environment(\.theme) private var theme
 
     @State private var heldSince: Date?                 // set on the first crossing; nil = not held
@@ -682,12 +688,14 @@ struct PadView: View {
 
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            // The dim corner ≡ marks the long-press pane menu, as on Esc and Tab.
+            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc and Tab.
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
-                Text("≡").font(.system(size: 8))
-                    .foregroundStyle(Color(theme.text.secondary))
-                    .offset(x: 6, y: -3)
+                if inTmux {
+                    Text("≡").font(.system(size: 8))
+                        .foregroundStyle(Color(theme.text.secondary))
+                        .offset(x: 6, y: -3)
+                }
             }
         }
         .gesture(
