@@ -40,6 +40,23 @@ final class TmuxSessionNameTests: XCTestCase {
         XCTAssertTrue(isValidTmuxSessionName("  " + String(repeating: "a", count: 29) + "  "))
     }
 
+    // Editor override check: unset/blank inherits (no error); set-but-invalid is an error.
+    func testOverrideNilIsNotInvalid() { XCTAssertFalse(isInvalidTmuxSessionNameOverride(nil)) }
+    func testOverrideEmptyIsNotInvalid() { XCTAssertFalse(isInvalidTmuxSessionNameOverride("")) }
+    func testOverrideWhitespaceOnlyIsNotInvalid() { XCTAssertFalse(isInvalidTmuxSessionNameOverride("   ")) }
+    func testOverrideValidNameIsNotInvalid() { XCTAssertFalse(isInvalidTmuxSessionNameOverride("work")) }
+    func testOverrideTwentyNineCharactersIsNotInvalid() {
+        XCTAssertFalse(isInvalidTmuxSessionNameOverride(String(repeating: "a", count: 29)))
+    }
+    func testOverrideThirtyCharactersIsInvalid() {
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride(String(repeating: "a", count: 30)))
+    }
+    func testOverrideForbiddenCharacterIsInvalid() {
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride("a.b"))
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride("a b"))
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride("a;rm -rf"))
+    }
+
     func testBuiltinDefaultIsSemicolyn() { XCTAssertEqual(builtInTmuxSessionName, "semicolyn") }
     func testBuiltinDefaultIsItselfValid() { XCTAssertTrue(isValidTmuxSessionName(builtInTmuxSessionName)) }
 }

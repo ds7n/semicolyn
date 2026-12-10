@@ -526,6 +526,13 @@ struct DefaultsEditorView: View {
                         .foregroundStyle(Color(theme.text.primary))
                 }
                 caption(tmuxSessionNameCaption)
+                // Live apply has no Save to block, so warn inline: a host that inherits
+                // an invalid name connects without tmux.
+                if isInvalidTmuxSessionNameOverride(vm.defaults.semicolyn.value?.tmux?.sessionName) {
+                    Text(tmuxSessionNameRule)
+                        .font(.caption)
+                        .foregroundStyle(Color(theme.state.broken))
+                }
             }
             .swipeActions {
                 if vm.defaults.semicolyn.value?.tmux?.sessionName != nil {
@@ -605,6 +612,10 @@ let useTmuxCaption = "Opens (or creates) a tmux session when you connect, so you
 
 /// tmux session name caption, shared by both editors.
 let tmuxSessionNameCaption = "Hosts with the same name share one session. Leave blank to use “semicolyn”."
+
+/// The rule shown in red under an invalid tmux session name, shared by both editors.
+let tmuxSessionNameRule =
+    "Up to \(maxTmuxSessionNameLength) letters, digits, - and _ (no spaces, dots, or colons)."
 
 /// The private-mode toggle label, shared by the host editor and Suggestions & Privacy.
 let privateModeLabel = "Don't learn from my typing"

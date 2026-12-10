@@ -110,9 +110,7 @@ public func validateHostForm(
     // --- Hard: tmux session name, if set, must be command-safe ---
     // A blank/whitespace name means "inherit" (normalizedTmuxSessionName → nil) and
     // is NOT an error; only a set-but-invalid name blocks Save.
-    if let raw = host.semicolyn.value?.tmux?.sessionName,
-       normalizedTmuxSessionName(raw) != nil,           // not blank
-       !isValidTmuxSessionName(raw) {
+    if isInvalidTmuxSessionNameOverride(host.semicolyn.value?.tmux?.sessionName) {
         issues.append(ValidationIssue(kind: .invalidTmuxSessionName, severity: .hardBlock))
     }
 

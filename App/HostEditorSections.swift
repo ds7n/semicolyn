@@ -638,7 +638,7 @@ extension HostEditorView {
                 .foregroundStyle(Color(theme.text.secondary))
 
             if vm.issues.contains(where: { $0.kind == .invalidTmuxSessionName }) {
-                Text("Up to \(maxTmuxSessionNameLength) letters, digits, - and _ (no spaces, dots, or colons).")
+                Text(tmuxSessionNameRule)
                     .font(.caption)
                     .foregroundStyle(Color(theme.state.broken))
             }

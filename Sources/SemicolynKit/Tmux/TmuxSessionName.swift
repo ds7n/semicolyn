@@ -17,6 +17,14 @@ public func normalizedTmuxSessionName(_ raw: String) -> String? {
     return trimmed.isEmpty ? nil : trimmed
 }
 
+/// Whether an editor's session-name override is an error: set (not blank, since blank
+/// means "inherit") but not a valid name. Shared by the host editor's Save gate and the
+/// Connection Defaults inline warning.
+public func isInvalidTmuxSessionNameOverride(_ raw: String?) -> Bool {
+    guard let raw, normalizedTmuxSessionName(raw) != nil else { return false }
+    return !isValidTmuxSessionName(raw)
+}
+
 /// A tmux session name is valid iff, after trimming, it is non-empty, at most
 /// `maxTmuxSessionNameLength` characters, and every character is an ASCII letter,
 /// digit, hyphen, or underscore. This rejects
