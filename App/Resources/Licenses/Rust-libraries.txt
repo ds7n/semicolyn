@@ -49,7 +49,7 @@ data-encoding 2.11.0: MIT
 delegate 0.13.5: MIT OR Apache-2.0
 der 0.8.1: Apache-2.0 OR MIT
 digest 0.11.3: MIT OR Apache-2.0
-ecdsa 0.17.0: Apache-2.0 OR MIT
+ecdsa 0.17.1: Apache-2.0 OR MIT
 ed25519 3.0.0: Apache-2.0 OR MIT
 ed25519-dalek 3.0.0: BSD-3-Clause
 elliptic-curve 0.14.3: Apache-2.0 OR MIT
@@ -1467,7 +1467,7 @@ limitations under the License.
 ==============================================================================
 Apache License 2.0 (Apache-2.0)
 Used by:
-  ecdsa 0.17.0
+  ecdsa 0.17.1
   ed25519 3.0.0
   rfc6979 0.6.0
 ==============================================================================
