@@ -34,7 +34,7 @@ jobs:
     # from April 2027 (ITMS-90725). Switch to macos-26/macos-latest once Xcode 27 is there.
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       # Only the submodules the build compiles.
       - name: Check out build submodules
         run: bash scripts/ci-submodules.sh
@@ -139,7 +139,7 @@ jobs:
       # Keep the signed build downloadable even if the upload step needs a tweak,
       # you can hand it to Transporter as a fallback.
       - name: Upload .ipa artifact (fallback)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Semicolyn-ipa
           path: build/export/*.ipa
