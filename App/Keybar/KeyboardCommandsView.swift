@@ -23,14 +23,13 @@ extension KeyboardChord {
 /// An invisible overlay that registers every hardware-keyboard Cmd-shortcut as a
 /// SwiftUI `.keyboardShortcut`, routing each to `vm.perform`. iOS surfaces these
 /// in the ⌘-hold discoverability HUD using each button's title (external-keyboard
-/// spec "Cmd-shortcut map"). `⌘C` is left to SwiftTerm's native copy and `⌘F`
-/// (find-in-scrollback) is deferred to its own slice, so neither is registered.
+/// spec "Cmd-shortcut map"). `⌘C` and `⌘V` are left to the terminal's standard
+/// `copy:`/`paste:` (see `KeyboardCommandCatalog.appRegistered`) and `⌘F`
+/// (find-in-scrollback) is deferred to its own slice, so none of them is registered.
 struct KeyboardCommandsView: View {
     @ObservedObject var vm: ConnectionViewModel
 
-    private var registered: [KeyboardCommandSpec] {
-        KeyboardCommandCatalog.all.filter { $0.command != .copy }
-    }
+    private var registered: [KeyboardCommandSpec] { KeyboardCommandCatalog.appRegistered }
 
     var body: some View {
         ZStack {
