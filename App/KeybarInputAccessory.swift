@@ -41,10 +41,6 @@ struct KeybarAccessoryRoot: View {
         .environment(\.theme, theme)
         .tint(Color(theme.accent.primary))
         .background(Color(theme.surface.panel))
-        // The suggestion setting decides learning too: tell the session when it flips.
-        .onChange(of: keybarSettings.settings.showSuggestions) { _, _ in
-            vm.suggestionsSettingChanged()
-        }
     }
 }
 

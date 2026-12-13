@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
+import Combine
 import SwiftUI
 import SwiftTerm
 import UIKit
@@ -2620,9 +2621,28 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         AppStores.shared.keybarSettings.settings.showSuggestions
     }
 
-    /// The "Show suggestions" setting changed (reported by the keybar accessory root).
-    /// Applies the learning pause at once and, when turned off, drops any chips on screen.
-    func suggestionsSettingChanged() {
+    /// Watches the "Show suggestions" setting for the life of this view model. Driven by the
+    /// store itself, not by a view, so turning suggestions off in Settings stops learning at
+    /// once even while the keyboard (and so the keybar's views) is hidden.
+    private var suggestionsObserver: AnyCancellable?
+
+    private func observeSuggestionsSetting() {
+        guard suggestionsObserver == nil else { return }
+        suggestionsObserver = AppStores.shared.keybarSettings.$settings
+            .map(\.showSuggestions)
+            .removeDuplicates()
+            .dropFirst()
+            // `@Published` emits before the value is stored; hop to the next main-queue turn
+            // so `suggestionsShown` reads the new value.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.suggestionsSettingChanged() }
+            }
+    }
+
+    /// The "Show suggestions" setting changed. Applies the learning pause at once and,
+    /// when turned off, drops any chips on screen.
+    private func suggestionsSettingChanged() {
         DebugLog.shared.log(.predictor, "predictor:suggestions shown=\(suggestionsShown)")
         updateLearningPause()
         if suggestionsShown {
@@ -2808,6 +2828,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// private mode ("Don't learn from my typing") is on for this host.
     private func startPredictor(host: Host, defaults: Defaults, entry: String) {
         predictorMissingLogged = false
+        observeSuggestionsSetting()
         // Whichever predictor this builds starts unpaused: bring it to the current pause
         // (e.g. a resume that lands inside a full-screen program).
         defer {
