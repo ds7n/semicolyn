@@ -334,7 +334,7 @@ async fn interactive_keyboard_auth_fails_with_a_wrong_answer() {
 }
 
 #[tokio::test]
-async fn interactive_keyboard_auth_cancel_is_a_clean_failure() {
+async fn interactive_keyboard_auth_cancel_is_cancelled_not_rejected() {
     let Some(addr) = sshd_addr() else {
         eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
         return;
@@ -348,7 +348,7 @@ async fn interactive_keyboard_auth_cancel_is_a_clean_failure() {
         .authenticate_keyboard_interactive_with("tester".into(), responder.clone())
         .await
         .expect("auth call");
-    assert_eq!(outcome, AuthOutcome::Failure);
+    assert_eq!(outcome, AuthOutcome::Cancelled);
     assert_eq!(responder.seen.lock().unwrap().len(), 1);
 }
 

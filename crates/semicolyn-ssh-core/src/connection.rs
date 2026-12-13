@@ -67,6 +67,12 @@ pub enum AuthOutcome {
     PartialSuccess,
     /// Authentication failed.
     Failure,
+    /// The user dismissed the keyboard-interactive prompts. Not a rejection: the
+    /// server was never given an answer it could refuse.
+    Cancelled,
+    /// The connection dropped while the keyboard-interactive prompts waited for
+    /// the user (the server ended the sign-in).
+    Disconnected,
 }
 
 /// Wire names ("password", "keyboard-interactive", ...) of the methods a server
@@ -149,6 +155,124 @@ pub struct ShellExit {
 /// The most keyboard-interactive rounds one attempt may run.
 const KEYBOARD_INTERACTIVE_MAX_ROUNDS: usize = 10;
 
+/// One server reply during a keyboard-interactive exchange.
+pub(crate) enum KbdReply {
+    Success,
+    Failure {
+        partial: bool,
+        methods: Vec<String>,
+    },
+    /// A round of prompts (possibly none: an informational banner).
+    Info(KeyboardInteractiveRequest),
+}
+
+fn kbd_reply(reply: russh::client::KeyboardInteractiveAuthResponse) -> KbdReply {
+    use russh::client::KeyboardInteractiveAuthResponse as Kir;
+    match reply {
+        Kir::Success => KbdReply::Success,
+        Kir::Failure {
+            partial_success,
+            remaining_methods,
+        } => KbdReply::Failure {
+            partial: partial_success,
+            methods: method_names(&remaining_methods),
+        },
+        Kir::InfoRequest {
+            name,
+            instructions,
+            prompts,
+        } => KbdReply::Info(KeyboardInteractiveRequest {
+            name,
+            instructions,
+            prompts: prompts
+                .into_iter()
+                .map(|p| KeyboardInteractivePrompt {
+                    prompt: p.prompt,
+                    echo: p.echo,
+                })
+                .collect(),
+        }),
+    }
+}
+
+/// The transport side of a keyboard-interactive exchange, so the round logic in
+/// [`drive_keyboard_interactive`] can be tested without a server.
+pub(crate) trait KbdSession {
+    /// Sends one round's answers and returns the server's next reply.
+    async fn respond(&mut self, answers: Vec<String>) -> Result<KbdReply, ConnectError>;
+    /// Resolves once the transport is gone.
+    async fn closed(&self);
+}
+
+struct RusshKbd<'a> {
+    handle: &'a mut client::Handle<ClientHandler>,
+}
+
+impl KbdSession for RusshKbd<'_> {
+    async fn respond(&mut self, answers: Vec<String>) -> Result<KbdReply, ConnectError> {
+        Ok(kbd_reply(
+            self.handle
+                .authenticate_keyboard_interactive_respond(answers)
+                .await?,
+        ))
+    }
+
+    async fn closed(&self) {
+        while !self.handle.is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    }
+}
+
+/// Runs a keyboard-interactive exchange from the server's `first` reply. Returns the
+/// outcome and the methods the server listed afterwards (empty on success, cancel,
+/// disconnect or the round bound).
+pub(crate) async fn drive_keyboard_interactive<S: KbdSession>(
+    session: &mut S,
+    first: KbdReply,
+    responder: &dyn KeyboardInteractiveResponder,
+    max_rounds: usize,
+) -> Result<(AuthOutcome, Vec<String>), ConnectError> {
+    let mut reply = first;
+    let mut rounds = 0;
+    loop {
+        match reply {
+            KbdReply::Success => return Ok((AuthOutcome::Success, Vec::new())),
+            KbdReply::Failure { partial, methods } => {
+                let outcome = if partial {
+                    AuthOutcome::PartialSuccess
+                } else {
+                    AuthOutcome::Failure
+                };
+                return Ok((outcome, methods));
+            }
+            KbdReply::Info(request) => {
+                // Every reply is examined above; only a further round past the
+                // bound is refused.
+                if rounds >= max_rounds {
+                    return Ok((AuthOutcome::Failure, Vec::new()));
+                }
+                rounds += 1;
+                let count = request.prompts.len();
+                let answers = if count == 0 {
+                    Vec::new()
+                } else {
+                    tokio::select! {
+                        answered = responder.respond(request) => match answered {
+                            Some(answers) => fit_answers(answers, count),
+                            None => return Ok((AuthOutcome::Cancelled, Vec::new())),
+                        },
+                        () = session.closed() => {
+                            return Ok((AuthOutcome::Disconnected, Vec::new()));
+                        }
+                    }
+                };
+                reply = session.respond(answers).await?;
+            }
+        }
+    }
+}
+
 /// Commands the `ShellSession` sends to its owning pump task.
 enum ShellCommand {
     Write(Vec<u8>),
@@ -224,7 +348,9 @@ impl client::Handler for ClientHandler {
             let _paused = self.gate.pause();
             self.verifier.verify(info).await
         };
-        if !trusted {
+        if trusted {
+            self.gate.mark_accepted();
+        } else {
             self.rejected.store(true, Ordering::SeqCst);
         }
         Ok(trusted)
@@ -309,6 +435,9 @@ pub struct Connection {
     /// The methods the server listed after the most recent failed or partial
     /// authentication attempt (empty before any, and after a success).
     auth_methods: Mutex<Vec<String>>,
+    /// True when the first connect failed after the user accepted the host key and
+    /// this connection is the silent second attempt (see `retry_after_accepted_prompt`).
+    retried_after_prompt: bool,
 }
 
 impl Connection {
@@ -357,6 +486,13 @@ impl Connection {
     /// different method".
     pub fn remaining_auth_methods(&self) -> Vec<String> {
         self.auth_methods.lock().unwrap().clone()
+    }
+
+    /// True when this connection came from a silent second attempt: the first one
+    /// failed after the user accepted the host key (a long wait at the prompt let
+    /// the server or a timer end it). For the app's log.
+    pub fn retried_after_host_key_prompt(&self) -> bool {
+        self.retried_after_prompt
     }
 }
 
@@ -516,68 +652,36 @@ impl Connection {
     /// that offer no other method). Each server round is handed to `responder`
     /// and its answers are sent back, for as many rounds as the server asks.
     /// A zero-prompt round (an informational banner) is acknowledged without
-    /// asking. If the responder returns `None` (the user cancelled) the attempt
-    /// stops with `AuthOutcome::Failure`. Bounded to avoid a server that
-    /// prompts forever.
+    /// asking. Empty answers are sent as given (RFC 4256 allows them).
+    ///
+    /// Ends with `Cancelled` when the responder returns `None` (the user
+    /// dismissed the prompts; not a rejection), `Disconnected` when the connection
+    /// drops while waiting for the user, and `Failure` when the server rejects the
+    /// answers or keeps asking past [`KEYBOARD_INTERACTIVE_MAX_ROUNDS`] (the reply
+    /// to the last round is still examined first).
     pub async fn authenticate_keyboard_interactive_with(
         &self,
         user: String,
         responder: Arc<dyn KeyboardInteractiveResponder>,
     ) -> Result<AuthOutcome, ConnectError> {
-        use russh::client::KeyboardInteractiveAuthResponse as Kir;
         let mut handle = self.handle.lock().await;
-        let mut reply = handle
-            .authenticate_keyboard_interactive_start(user, None)
-            .await?;
-        for _ in 0..KEYBOARD_INTERACTIVE_MAX_ROUNDS {
-            match reply {
-                Kir::Success => {
-                    self.auth_methods.lock().unwrap().clear();
-                    return Ok(AuthOutcome::Success);
-                }
-                Kir::Failure {
-                    partial_success,
-                    remaining_methods,
-                } => {
-                    *self.auth_methods.lock().unwrap() = method_names(&remaining_methods);
-                    return Ok(if partial_success {
-                        AuthOutcome::PartialSuccess
-                    } else {
-                        AuthOutcome::Failure
-                    });
-                }
-                Kir::InfoRequest {
-                    name,
-                    instructions,
-                    prompts,
-                } => {
-                    let count = prompts.len();
-                    let answers = if count == 0 {
-                        Vec::new()
-                    } else {
-                        let request = KeyboardInteractiveRequest {
-                            name,
-                            instructions,
-                            prompts: prompts
-                                .into_iter()
-                                .map(|p| KeyboardInteractivePrompt {
-                                    prompt: p.prompt,
-                                    echo: p.echo,
-                                })
-                                .collect(),
-                        };
-                        match responder.respond(request).await {
-                            Some(answers) => fit_answers(answers, count),
-                            None => return Ok(AuthOutcome::Failure),
-                        }
-                    };
-                    reply = handle
-                        .authenticate_keyboard_interactive_respond(answers)
-                        .await?;
-                }
-            }
-        }
-        Ok(AuthOutcome::Failure)
+        let first = kbd_reply(
+            handle
+                .authenticate_keyboard_interactive_start(user, None)
+                .await?,
+        );
+        let mut session = RusshKbd {
+            handle: &mut handle,
+        };
+        let (outcome, methods) = drive_keyboard_interactive(
+            &mut session,
+            first,
+            responder.as_ref(),
+            KEYBOARD_INTERACTIVE_MAX_ROUNDS,
+        )
+        .await?;
+        *self.auth_methods.lock().unwrap() = methods;
+        Ok(outcome)
     }
 
     /// Open a local (direct-tcpip) port forward: bind `local_host:local_port`
@@ -713,37 +817,50 @@ impl Connection {
         verifier: Arc<dyn HostKeyVerifier>,
     ) -> Result<Arc<Connection>, ConnectError> {
         let host_label = format!("{target_host}:{target_port}");
-        let (config, handler, tier3_in_use, rejected, forwards, gate) = prepare(
-            host_label,
-            allow_legacy,
-            allow_deprecated,
-            keepalive,
-            verifier,
-        );
 
-        // Open a direct-tcpip channel to the next hop on the current transport,
-        // then run the target's SSH handshake over that channel's byte stream.
-        // The handle lock is released at the block's end, before connect_stream.
-        let stream = {
-            let h = self.handle.lock().await;
-            h.channel_open_direct_tcpip(target_host, target_port as u32, "127.0.0.1", 0)
-                .await?
-        }
-        .into_stream();
-
-        // Same handshake bound as the direct path (see `connect_core`).
-        let connect_fut = client::connect_stream(config, stream, handler);
-        let handle = match with_pausable_timeout(
-            HANDSHAKE_TIMEOUT,
-            HOST_KEY_DECISION_TIMEOUT,
-            gate.subscribe(),
-            connect_fut,
-        )
-        .await
-        {
-            Some(result) => map_handshake(result, &rejected)?,
-            None => return Err(ConnectError::Timeout),
+        // One attempt: open a direct-tcpip channel to the next hop on the current
+        // transport, then run the target's SSH handshake over that channel's byte
+        // stream. The handle lock is released at the end of the inner block. The
+        // handshake gets the same bound as the direct path (see `connect_core`).
+        let attempt = || {
+            let host_label = host_label.clone();
+            let target_host = target_host.clone();
+            let verifier = verifier.clone();
+            async move {
+                let (config, handler, tier3_in_use, rejected, forwards, gate) = prepare(
+                    host_label,
+                    allow_legacy,
+                    allow_deprecated,
+                    keepalive,
+                    verifier,
+                );
+                let result = async {
+                    let stream = {
+                        let h = self.handle.lock().await;
+                        h.channel_open_direct_tcpip(target_host, target_port as u32, "127.0.0.1", 0)
+                            .await?
+                    }
+                    .into_stream();
+                    let connect_fut = client::connect_stream(config, stream, handler);
+                    match with_pausable_timeout(
+                        HANDSHAKE_TIMEOUT,
+                        HOST_KEY_DECISION_TIMEOUT,
+                        gate.subscribe(),
+                        connect_fut,
+                    )
+                    .await
+                    {
+                        Some(result) => map_handshake(result, &rejected),
+                        None => Err(ConnectError::Timeout),
+                    }
+                }
+                .await
+                .map(|handle| (handle, tier3_in_use, forwards));
+                (result, gate.was_accepted())
+            }
         };
+        let ((handle, tier3_in_use, forwards), retried) =
+            retry_after_accepted_prompt(attempt).await?;
 
         // Keep every hop closer to the device alive: their transports carry ours.
         let mut parents = self.parents.clone();
@@ -756,6 +873,7 @@ impl Connection {
             parents,
             peer_ip: None,
             auth_methods: Mutex::new(Vec::new()),
+            retried_after_prompt: retried,
         }))
     }
 }
@@ -935,19 +1053,65 @@ const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20
 /// The longest the handshake deadline stays paused while the user decides on a
 /// host key. Generous (a person compares a fingerprint against another device),
 /// but bounded so an abandoned prompt cannot hold a half-open connection forever.
-const HOST_KEY_DECISION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+/// Five minutes is well past a server's login grace time (OpenSSH defaults to 120 s),
+/// so a decision this slow usually finds the server has hung up. That is handled by
+/// `retry_after_accepted_prompt`: once the user has accepted the key, one silent
+/// reconnect follows (and does not prompt, the key being trusted by then).
+const HOST_KEY_DECISION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Whether a failed connect attempt should be repeated once: the user accepted a
+/// host key during it and the failure is a transport one or a timeout (the server
+/// or a timer ended a session that sat at the prompt). A rejected key, a bad
+/// certificate or a failure with no accepted key are final.
+fn should_retry_after_prompt(err: &ConnectError, accepted: bool) -> bool {
+    accepted && matches!(err, ConnectError::Transport { .. } | ConnectError::Timeout)
+}
+
+/// Runs `attempt` (which reports whether the user accepted a host key during it);
+/// when it fails per [`should_retry_after_prompt`], runs it once more. Returns the
+/// value and whether the retry produced it.
+async fn retry_after_accepted_prompt<T, F, Fut>(mut attempt: F) -> Result<(T, bool), ConnectError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = (Result<T, ConnectError>, bool)>,
+{
+    let (first, accepted) = attempt().await;
+    match first {
+        Ok(value) => Ok((value, false)),
+        Err(e) if should_retry_after_prompt(&e, accepted) => {
+            let (second, _) = attempt().await;
+            second.map(|value| (value, true))
+        }
+        Err(e) => Err(e),
+    }
+}
 
 /// Lets the host-key verifier pause the handshake deadline while a person decides.
 /// The paused flag is a watch channel so `with_pausable_timeout` wakes on changes.
+///
+/// It also records that the user accepted a host key, so a connect that then fails
+/// (the long wait let the server's login grace time or an idle timer end the
+/// session) can be retried once, silently: the key is trusted by then, so the retry
+/// does not prompt again.
 pub(crate) struct PauseGate {
     paused: tokio::sync::watch::Sender<bool>,
+    accepted: AtomicBool,
 }
 
 impl PauseGate {
     fn new() -> Self {
         PauseGate {
             paused: tokio::sync::watch::Sender::new(false),
+            accepted: AtomicBool::new(false),
         }
+    }
+
+    fn mark_accepted(&self) {
+        self.accepted.store(true, Ordering::SeqCst);
+    }
+
+    fn was_accepted(&self) -> bool {
+        self.accepted.load(Ordering::SeqCst)
     }
 
     /// Pauses the deadline until the returned guard is dropped (also on cancel).
@@ -1135,6 +1299,30 @@ async fn connect_core_with_timeout(
     handshake_timeout: std::time::Duration,
     verifier: Arc<dyn HostKeyVerifier>,
 ) -> Result<Connection, ConnectError> {
+    let (mut connection, retried) = retry_after_accepted_prompt(|| {
+        connect_once(
+            addr.clone(),
+            allow_legacy,
+            allow_deprecated,
+            keepalive,
+            handshake_timeout,
+            verifier.clone(),
+        )
+    })
+    .await?;
+    connection.retried_after_prompt = retried;
+    Ok(connection)
+}
+
+/// One connect attempt, plus whether the user accepted a host key during it.
+async fn connect_once(
+    addr: String,
+    allow_legacy: bool,
+    allow_deprecated: bool,
+    keepalive: KeepaliveConfig,
+    handshake_timeout: std::time::Duration,
+    verifier: Arc<dyn HostKeyVerifier>,
+) -> (Result<Connection, ConnectError>, bool) {
     let (config, handler, tier3_in_use, rejected, forwards, gate) = prepare(
         addr.clone(),
         allow_legacy,
@@ -1162,7 +1350,7 @@ async fn connect_core_with_timeout(
         )?;
         Ok::<_, ConnectError>((handle, peer_ip))
     };
-    let (handle, peer_ip) = match with_pausable_timeout(
+    let result = match with_pausable_timeout(
         handshake_timeout,
         HOST_KEY_DECISION_TIMEOUT,
         gate.subscribe(),
@@ -1170,18 +1358,19 @@ async fn connect_core_with_timeout(
     )
     .await
     {
-        Some(result) => result?,
-        None => return Err(ConnectError::Timeout),
-    };
-
-    Ok(Connection {
+        Some(result) => result,
+        None => Err(ConnectError::Timeout),
+    }
+    .map(|(handle, peer_ip)| Connection {
         handle: std::sync::Arc::new(tokio::sync::Mutex::new(handle)),
         tier3_in_use,
         forwards,
         parents: Vec::new(),
         peer_ip,
         auth_methods: Mutex::new(Vec::new()),
-    })
+        retried_after_prompt: false,
+    });
+    (result, gate.was_accepted())
 }
 
 /// UniFFI entry point: connect to `addr` ("host:port"), delegating host-key
@@ -1458,6 +1647,7 @@ mod tests {
     #[tokio::test]
     async fn a_decision_longer_than_the_budget_does_not_time_out() {
         let gate = Arc::new(PauseGate::new());
+        let started = tokio::time::Instant::now();
         let out = with_pausable_timeout(
             Duration::from_millis(150),
             Duration::from_secs(5),
@@ -1471,11 +1661,14 @@ mod tests {
         )
         .await;
         assert_eq!(out, Some("done"));
+        // It really waited out the 600ms decision rather than returning early.
+        assert!(started.elapsed() >= Duration::from_millis(600));
     }
 
     #[tokio::test]
     async fn slow_network_work_outside_the_decision_still_times_out() {
         let gate = Arc::new(PauseGate::new());
+        let started = tokio::time::Instant::now();
         let out = with_pausable_timeout(
             Duration::from_millis(150),
             Duration::from_secs(5),
@@ -1491,6 +1684,8 @@ mod tests {
         )
         .await;
         assert_eq!(out, None);
+        // Fired only after the 150ms of unpaused budget ran out, not at once.
+        assert!(started.elapsed() >= Duration::from_millis(150));
     }
 
     #[tokio::test]
@@ -1505,6 +1700,7 @@ mod tests {
         )
         .await;
         assert_eq!(out, None);
+        assert!(started.elapsed() >= Duration::from_millis(100));
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
@@ -1525,6 +1721,7 @@ mod tests {
         )
         .await;
         assert_eq!(out, None);
+        assert!(started.elapsed() >= Duration::from_millis(150));
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "must stop at the 150ms pause bound, took {:?}",
@@ -1533,9 +1730,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelling_a_paused_decision_resumes_the_deadline() {
-        // The guard resumes on drop, so a verifier cancelled mid-decision cannot
-        // leave the deadline paused forever.
+    async fn pause_guard_resumes_the_deadline_when_dropped() {
         let gate = PauseGate::new();
         let rx = gate.subscribe();
         {
@@ -1543,6 +1738,354 @@ mod tests {
             assert!(*rx.borrow());
         }
         assert!(!*rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_paused_decision_future_resumes_the_deadline() {
+        // A verifier future dropped mid-decision (cancelled) must not leave the
+        // deadline paused forever.
+        let gate = PauseGate::new();
+        let rx = gate.subscribe();
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), async {
+            let _paused = gate.pause();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        })
+        .await;
+        assert!(cancelled.is_err(), "the decision was cut short");
+        assert!(!*rx.borrow(), "dropping the future resumed the deadline");
+    }
+
+    // --- retry after an accepted host-key prompt -------------------------------
+
+    fn transport() -> ConnectError {
+        ConnectError::Transport {
+            message: "connection closed".into(),
+        }
+    }
+
+    #[test]
+    fn retry_decision_partitions() {
+        assert!(should_retry_after_prompt(&transport(), true));
+        assert!(should_retry_after_prompt(&ConnectError::Timeout, true));
+        // No accepted key: the failure is about the network, not the long prompt.
+        assert!(!should_retry_after_prompt(&transport(), false));
+        assert!(!should_retry_after_prompt(&ConnectError::Timeout, false));
+        // Final answers are never retried.
+        assert!(!should_retry_after_prompt(
+            &ConnectError::HostKeyRejected,
+            true
+        ));
+        assert!(!should_retry_after_prompt(
+            &ConnectError::CertificateInvalid {
+                message: "x".into()
+            },
+            true
+        ));
+    }
+
+    /// Runs `retry_after_accepted_prompt` over scripted attempts; returns the result
+    /// and how many attempts ran.
+    async fn run_attempts(
+        script: Vec<(Result<&'static str, ConnectError>, bool)>,
+    ) -> (Result<(&'static str, bool), ConnectError>, usize) {
+        let script = std::sync::Mutex::new(script.into_iter());
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let result = retry_after_accepted_prompt(|| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let next = script.lock().unwrap().next().expect("no more attempts");
+            async move { next }
+        })
+        .await;
+        (result, calls.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_failure_after_an_accepted_key_is_retried_once_and_can_succeed() {
+        let (result, calls) =
+            run_attempts(vec![(Err(transport()), true), (Ok("conn"), false)]).await;
+        assert_eq!(calls, 2);
+        assert_eq!(result.unwrap(), ("conn", true));
+    }
+
+    #[tokio::test]
+    async fn a_second_failure_is_returned_not_retried_again() {
+        let second = ConnectError::Transport {
+            message: "second".into(),
+        };
+        let (result, calls) =
+            run_attempts(vec![(Err(transport()), true), (Err(second), true)]).await;
+        assert_eq!(calls, 2);
+        match result {
+            Err(ConnectError::Transport { message }) => assert_eq!(message, "second"),
+            other => panic!("expected the second transport error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn success_and_unaccepted_failures_do_not_retry() {
+        let (ok, calls) = run_attempts(vec![(Ok("conn"), true)]).await;
+        assert_eq!((calls, ok.unwrap()), (1, ("conn", false)));
+        let (failed, calls) = run_attempts(vec![(Err(transport()), false)]).await;
+        assert_eq!(calls, 1);
+        assert!(matches!(failed, Err(ConnectError::Transport { .. })));
+        let (rejected, calls) =
+            run_attempts(vec![(Err(ConnectError::HostKeyRejected), true)]).await;
+        assert_eq!(calls, 1);
+        assert!(matches!(rejected, Err(ConnectError::HostKeyRejected)));
+    }
+
+    /// Verifier that trusts once it has been shown the key (like the app's store).
+    struct RememberingTrust(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl HostKeyVerifier for RememberingTrust {
+        async fn verify(&self, _info: HostKeyInfo) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn real_connect_without_a_failure_is_not_marked_retried() {
+        let Ok(addr) = std::env::var("SEMICOLYN_TEST_SSHD") else {
+            eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+            return;
+        };
+        let verifier = Arc::new(RememberingTrust(std::sync::atomic::AtomicUsize::new(0)));
+        let conn = connect_core_with_timeout(
+            addr,
+            false,
+            false,
+            KeepaliveConfig::default(),
+            Duration::from_secs(5),
+            verifier.clone(),
+        )
+        .await
+        .expect("connect");
+        assert!(!conn.retried_after_host_key_prompt());
+        assert_eq!(verifier.0.load(Ordering::SeqCst), 1);
+    }
+
+    // --- drive_keyboard_interactive --------------------------------------------
+
+    fn round(prompts: &[&str]) -> KbdReply {
+        KbdReply::Info(KeyboardInteractiveRequest {
+            name: "n".into(),
+            instructions: "i".into(),
+            prompts: prompts
+                .iter()
+                .map(|p| KeyboardInteractivePrompt {
+                    prompt: (*p).into(),
+                    echo: false,
+                })
+                .collect(),
+        })
+    }
+
+    /// Replays scripted server replies and records the answers it was sent.
+    struct FakeKbd {
+        replies: std::collections::VecDeque<KbdReply>,
+        sent: Vec<Vec<String>>,
+        /// When set, the transport reports closed after this long.
+        close_after: Option<Duration>,
+    }
+
+    impl FakeKbd {
+        fn new(replies: Vec<KbdReply>) -> Self {
+            FakeKbd {
+                replies: replies.into(),
+                sent: Vec::new(),
+                close_after: None,
+            }
+        }
+    }
+
+    impl KbdSession for FakeKbd {
+        async fn respond(&mut self, answers: Vec<String>) -> Result<KbdReply, ConnectError> {
+            self.sent.push(answers);
+            Ok(self
+                .replies
+                .pop_front()
+                .expect("server had no more replies"))
+        }
+
+        async fn closed(&self) {
+            match self.close_after {
+                Some(after) => tokio::time::sleep(after).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// Answers each round from a script (None = cancel) and records what it was asked.
+    struct Scripted {
+        answers: std::sync::Mutex<std::collections::VecDeque<Option<Vec<String>>>>,
+        asked: std::sync::Mutex<Vec<KeyboardInteractiveRequest>>,
+        /// Sleep before answering (simulates a user who takes a while).
+        delay: Duration,
+    }
+
+    impl Scripted {
+        fn new(answers: Vec<Option<Vec<&str>>>) -> Self {
+            Scripted {
+                answers: std::sync::Mutex::new(
+                    answers
+                        .into_iter()
+                        .map(|a| a.map(|v| v.into_iter().map(String::from).collect()))
+                        .collect(),
+                ),
+                asked: std::sync::Mutex::new(Vec::new()),
+                delay: Duration::ZERO,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl KeyboardInteractiveResponder for Scripted {
+        async fn respond(&self, request: KeyboardInteractiveRequest) -> Option<Vec<String>> {
+            self.asked.lock().unwrap().push(request);
+            tokio::time::sleep(self.delay).await;
+            self.answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("asked more than scripted")
+        }
+    }
+
+    fn failure(partial: bool, methods: &[&str]) -> KbdReply {
+        KbdReply::Failure {
+            partial,
+            methods: methods.iter().map(|m| (*m).to_string()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn two_rounds_are_answered_in_order_then_succeed() {
+        let mut session = FakeKbd::new(vec![round(&["Code:"]), KbdReply::Success]);
+        let responder = Scripted::new(vec![Some(vec!["pw"]), Some(vec!["123456"])]);
+        let (outcome, methods) =
+            drive_keyboard_interactive(&mut session, round(&["Password:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Success);
+        assert!(methods.is_empty());
+        assert_eq!(session.sent, vec![vec!["pw"], vec!["123456"]]);
+        let asked = responder.asked.lock().unwrap();
+        assert_eq!(asked[0].prompts[0].prompt, "Password:");
+        assert_eq!(asked[1].prompts[0].prompt, "Code:");
+    }
+
+    #[tokio::test]
+    async fn a_zero_prompt_round_is_acknowledged_without_asking() {
+        let mut session = FakeKbd::new(vec![KbdReply::Success]);
+        let responder = Scripted::new(vec![]);
+        let (outcome, _) = drive_keyboard_interactive(&mut session, round(&[]), &responder, 10)
+            .await
+            .unwrap();
+        assert_eq!(outcome, AuthOutcome::Success);
+        assert_eq!(session.sent, vec![Vec::<String>::new()]);
+        assert!(responder.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_answers_are_sent_as_given() {
+        let mut session = FakeKbd::new(vec![KbdReply::Success]);
+        let responder = Scripted::new(vec![Some(vec![""])]);
+        let (outcome, _) =
+            drive_keyboard_interactive(&mut session, round(&["PIN:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Success);
+        assert_eq!(session.sent, vec![vec![""]]);
+    }
+
+    #[tokio::test]
+    async fn cancel_is_not_a_rejection_and_sends_nothing() {
+        let mut session = FakeKbd::new(vec![]);
+        let responder = Scripted::new(vec![None]);
+        let (outcome, methods) =
+            drive_keyboard_interactive(&mut session, round(&["Password:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Cancelled);
+        assert!(methods.is_empty());
+        assert!(session.sent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_rejection_is_failure_with_its_remaining_methods() {
+        let mut session = FakeKbd::new(vec![failure(false, &["keyboard-interactive"])]);
+        let responder = Scripted::new(vec![Some(vec!["wrong"])]);
+        let (outcome, methods) =
+            drive_keyboard_interactive(&mut session, round(&["Password:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Failure);
+        assert_eq!(methods, vec!["keyboard-interactive"]);
+    }
+
+    #[tokio::test]
+    async fn a_partial_success_is_reported_as_such() {
+        let mut session = FakeKbd::new(vec![failure(true, &["password"])]);
+        let responder = Scripted::new(vec![Some(vec!["x"])]);
+        let (outcome, methods) =
+            drive_keyboard_interactive(&mut session, round(&["Code:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::PartialSuccess);
+        assert_eq!(methods, vec!["password"]);
+    }
+
+    #[tokio::test]
+    async fn the_reply_to_the_last_allowed_round_is_still_examined() {
+        // Bound 2: rounds 1 and 2 are answered, and the server's reply to round 2 is
+        // a Success, which must win over the bound.
+        let mut session = FakeKbd::new(vec![round(&["b"]), KbdReply::Success]);
+        let responder = Scripted::new(vec![Some(vec!["1"]), Some(vec!["2"])]);
+        let (outcome, _) = drive_keyboard_interactive(&mut session, round(&["a"]), &responder, 2)
+            .await
+            .unwrap();
+        assert_eq!(outcome, AuthOutcome::Success);
+        assert_eq!(session.sent.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_further_round_past_the_bound_is_a_failure_and_is_not_answered() {
+        let mut session = FakeKbd::new(vec![round(&["b"]), round(&["c"])]);
+        let responder = Scripted::new(vec![Some(vec!["1"]), Some(vec!["2"])]);
+        let (outcome, methods) =
+            drive_keyboard_interactive(&mut session, round(&["a"]), &responder, 2)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Failure);
+        assert!(methods.is_empty());
+        assert_eq!(session.sent.len(), 2, "the third round got no answer");
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_while_waiting_for_the_user_is_disconnected() {
+        let mut session = FakeKbd::new(vec![]);
+        session.close_after = Some(Duration::from_millis(50));
+        let mut responder = Scripted::new(vec![Some(vec!["late"])]);
+        responder.delay = Duration::from_secs(30);
+        let started = tokio::time::Instant::now();
+        let (outcome, _) =
+            drive_keyboard_interactive(&mut session, round(&["Password:"]), &responder, 10)
+                .await
+                .unwrap();
+        assert_eq!(outcome, AuthOutcome::Disconnected);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(session.sent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn too_few_answers_are_padded_to_the_prompt_count() {
+        let mut session = FakeKbd::new(vec![KbdReply::Success]);
+        let responder = Scripted::new(vec![Some(vec!["only"])]);
+        drive_keyboard_interactive(&mut session, round(&["a", "b"]), &responder, 10)
+            .await
+            .unwrap();
+        assert_eq!(session.sent, vec![vec!["only", ""]]);
     }
 
     /// Verifier that decides only after `delay` (a person comparing fingerprints).
