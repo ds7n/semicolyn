@@ -19,6 +19,7 @@ struct AppearanceSettingsView: View {
             AppIconSection()
             fontSection
             cursorSection
+            SupporterPreviewSection()
         }
         .navigationTitle("Appearance")
         // A Supporter-theme preview never outlives this screen: back to the saved theme.

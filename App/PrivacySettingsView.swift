@@ -21,6 +21,7 @@ struct PrivacySettingsView: View {
     @StateObject private var defaultsVM = DefaultsEditorViewModel()
     @State private var confirming = false
     @State private var purged = false
+    @State private var purgeFailed = false
     /// The "Learned words" row: nil until the first read finishes.
     @State private var learnedWords: LearnedWordsValue?
 
@@ -37,7 +38,6 @@ struct PrivacySettingsView: View {
     @AppStorage(PrivacyPreferences.Key.allowThirdPartyKeyboards)
     private var allowThirdPartyKeyboards = PrivacyPreferences.Default.allowThirdPartyKeyboards
 
-    /// For `openSessions`: Erase All Data is only offered with no session open.
     @ObservedObject private var stores = AppStores.shared
 
     var body: some View {
@@ -70,16 +70,7 @@ struct PrivacySettingsView: View {
                                     isPresented: $confirming, titleVisibility: .visible) {
                     Button("Clear", role: .destructive) {
                         InputClickFeedback.play()
-                        Task {
-                            do {
-                                // Resets the live engine, waits for it, then deletes the file.
-                                try await AppStores.shared.purgePredictorLearned()
-                                learnedWords = .count(0)
-                            } catch {
-                                await refreshLearnedWords()
-                            }
-                            purged = true
-                        }
+                        Task { await purgeLearned() }
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -130,25 +121,17 @@ struct PrivacySettingsView: View {
             } footer: {
                 Text("Change it in Diagnostics.")
             }
-
-            Section {
-                NavigationLink {
-                    EraseAllDataView()
-                } label: {
-                    Label("Erase All Data", systemImage: "trash")
-                        .foregroundStyle(stores.openSessions == 0 ? Color.red : Color.secondary)
-                }
-                .disabled(stores.openSessions > 0)
-            } footer: {
-                Text(stores.openSessions == 0
-                     ? "Removes everything Semicolyn stores on this device."
-                     : "Close your open sessions first.")
-            }
         }
         .navigationTitle("Suggestions & Privacy")
         .task { await refreshLearnedWords() }
         .alert("Learned suggestions cleared", isPresented: $purged) {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
+        }
+        .alert("Couldn't clear learned suggestions", isPresented: $purgeFailed) {
+            Button("Try Again") { InputClickFeedback.play(); Task { await purgeLearned() } }
+            Button("Cancel", role: .cancel) { InputClickFeedback.play() }
+        } message: {
+            Text("Something went wrong removing them. Try again.")
         }
         .alert("Couldn't save", isPresented: Binding(
             get: { defaultsVM.saveError != nil },
@@ -157,6 +140,19 @@ struct PrivacySettingsView: View {
             Button("OK", role: .cancel) { InputClickFeedback.play(); defaultsVM.saveError = nil }
         } message: {
             Text(defaultsVM.saveError ?? "")
+        }
+    }
+
+    /// Clears the learned words; reports success only when the purge succeeded.
+    private func purgeLearned() async {
+        do {
+            // Resets the live engine, waits for it, then deletes the file.
+            try await AppStores.shared.purgePredictorLearned()
+            learnedWords = .count(0)
+            purged = true
+        } catch {
+            await refreshLearnedWords()
+            purgeFailed = true
         }
     }
 

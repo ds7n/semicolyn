@@ -16,6 +16,19 @@ struct SessionSettingsControls {
     let onDisconnect: () -> Void
 }
 
+private struct DismissSettingsKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    /// Closes the whole Settings sheet (not just the pushed screen), for flows that
+    /// change what every Settings screen shows, such as Erase All Data.
+    var dismissSettings: () -> Void {
+        get { self[DismissSettingsKey.self] }
+        set { self[DismissSettingsKey.self] = newValue }
+    }
+}
+
 /// The single unified Settings screen. Reached from the host-list gear, and in a
 /// session from long-press-Esc, `⌘,` or the "≡" corner button (with a Session
 /// section on top). Rows follow `SettingsLayout`; all of them work before connecting
@@ -43,6 +56,7 @@ struct SettingsView: View {
                         ForEach(group.sections, id: \.self) { section in
                             NavigationLink { destination(section) } label: {
                                 Label(section.title, systemImage: section.symbol)
+                                    .foregroundStyle(section == .eraseAllData ? Color.red : Color.primary)
                             }
                         }
                     } header: {
@@ -51,6 +65,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .environment(\.dismissSettings) { dismiss() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { InputClickFeedback.play(); dismiss() }
@@ -116,6 +131,7 @@ struct SettingsView: View {
         case .tips:        TipsView(showsDoneButton: false, tmuxOnScreen: session?.tmuxOnScreen)
         case .diagnostics: DiagnosticsSettingsView()
         case .about:       AboutView()
+        case .eraseAllData: EraseAllDataView()
         }
     }
 }
