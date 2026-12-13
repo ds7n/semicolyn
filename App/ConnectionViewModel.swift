@@ -460,7 +460,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Shows one round of the server's sign-in prompts and suspends until the user
     /// answers or cancels. The answers pass straight through: never logged or stored.
     func presentKeyboardInteractive(_ round: KeyboardInteractiveRound) async -> [String]? {
-        await withCheckedContinuation { cont in
+        if !keyboardInteractiveActive {
+            // The host-key sheet may still be animating out; presenting over it is dropped.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+        }
+        return await withCheckedContinuation { cont in
             keyboardInteractiveContinuation?.resume(returning: nil)
             keyboardInteractiveContinuation = cont
             keyboardInteractiveRoundID += 1
@@ -675,14 +679,26 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             let failure = ConnectFailure(
                 cause: .passwordNeeded, title: "Password needed",
                 message: "Enter the password for \(host.label) to connect.")
+            // Nothing is connecting, so a stale resume record must not survive a Cancel
+            // of the form (it would repeat on every cold launch).
+            teardown()
             connectFailure = failure
             state = .failed(failure.summary)
         }
     }
 
-    /// The host's non-empty stored password, or nil (absent, unreadable, or empty).
+    /// Hosts whose stored password the server rejected during this launch. While a host is
+    /// listed its stored password counts as absent (so it is not sent again and the
+    /// password form shows instead); a typed password that then succeeds replaces the
+    /// stored one. Memory only: nothing is deleted, and a relaunch tries the stored one
+    /// again (the server may simply have changed back).
+    private static var rejectedStoredPasswordHosts: Set<UUID> = []
+
+    /// The host's non-empty stored password, or nil (absent, unreadable, empty, or rejected
+    /// by the server earlier in this launch).
     static func storedPassword(for host: Host) -> String? {
-        guard let passwordID = host.passwordRef.value,
+        guard !rejectedStoredPasswordHosts.contains(host.id),
+              let passwordID = host.passwordRef.value,
               let data = try? AppStores.shared.secrets.getSecret(.password(id: passwordID))
         else { return nil }
         let stored = String(decoding: data, as: UTF8.self)
@@ -953,7 +969,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// `.shell`); false if there was nothing to resume. SessionView uses the return to
     /// decide whether to dismiss a suspended-but-not-resumed cover.
     @discardableResult
-    func resumeMoshOnForegroundIfNeeded() -> Bool {
+    func resumeMoshOnForegroundIfNeeded(isAwaitingPassword: Bool = false) -> Bool {
         // Clear the suspend guard unconditionally on foreground: from here on the
         // SessionView cover may dismiss on `.idle` again (a stale flag would wrongly
         // pin a genuinely-finished session's cover open). `resumeColdReattach` below
@@ -961,7 +977,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // can observe the cleared flag against `.idle`.
         let wasSuspended = moshSuspendedForResume
         moshSuspendedForResume = false
-        guard state == .idle else { return false }
+        // The password form (or the raw-SSH "Reconnect?" prompt) is up while `.idle`: it is
+        // waiting for the user, not a finished session to re-home.
+        guard state == .idle, !isAwaitingPassword, resumeRawPrompt == nil else { return false }
         let action = AppStores.shared.resume.resumeOnLaunch(isWarm: false)
         guard case let .coldReattach(record) = action else {
             DebugLog.shared.log(.connect, "resume:foreground no coldReattach action=\(String(describing: action)) wasSuspended=\(wasSuspended)")
@@ -1333,6 +1351,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private enum AuthResult {
         case success
         case failed(ConnectFailure)
+        /// The user dismissed the sign-in prompts: not a failure, nothing to show.
+        case cancelled
     }
 
     /// Authenticate `conn` for `host`: each key on this device in order, then the
@@ -1402,6 +1422,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                       ("result", "\(sequence.result)")],
             reason: nil))
         if sequence.result == .success { return .success }
+        if sequence.result == .cancelled { return .cancelled }
         let triedKey = sequence.attempts.compactMap { attempt -> IdentityRef? in
             if case .publickey(let id) = attempt { return id }
             return nil
@@ -1430,6 +1451,29 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return describeConnectFailure(kind: .transport, rawMessage: message, host: host)
         case .CertificateInvalid(let message):
             return describeConnectFailure(kind: .certificateInvalid, rawMessage: message, host: host)
+        }
+    }
+
+    /// The user dismissed the sign-in prompts: drop the half-open connection and go back
+    /// to where they were (the host list, or the password form), with no failure shown.
+    private func cancelSignIn() {
+        teardown()
+        connectFailure = nil
+        state = .idle
+    }
+
+    /// After a typed password signed in for a host whose stored password the server had
+    /// rejected, stores the typed one in its place (the old value is overwritten, never
+    /// deleted), so the next open uses what works.
+    private func savePasswordIfReplacing(_ password: String, for host: Host) {
+        guard !password.isEmpty, Self.rejectedStoredPasswordHosts.contains(host.id),
+              let passwordID = host.passwordRef.value else { return }
+        do {
+            try AppStores.shared.secrets.setSecret(Data(password.utf8), for: .password(id: passwordID))
+            Self.rejectedStoredPasswordHosts.remove(host.id)
+            DebugLog.shared.log(.connect, "connect(saved): typed password worked → stored password updated")
+        } catch {
+            DebugLog.shared.log(.connect, "connect(saved): couldn't update stored password (\(error))")
         }
     }
 
@@ -2726,9 +2770,19 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     DebugLog.shared.log(.connect, "connect(saved): auth SUCCESS")
                 case .failed(let failure):
                     DebugLog.shared.log(.connect, "connect(saved): auth FAILED (\(failure.cause)) → .failed")
+                    if failure.isPasswordProblem, !password.isEmpty,
+                       password == Self.storedPassword(for: savedHost) {
+                        Self.rejectedStoredPasswordHosts.insert(savedHost.id)
+                        DebugLog.shared.log(.connect, "connect(saved): stored password rejected → not resent this launch")
+                    }
                     failConnect(failure, entry: "connect(saved)")
                     return
+                case .cancelled:
+                    DebugLog.shared.log(.connect, "connect(saved): sign-in prompts cancelled → back")
+                    cancelSignIn()
+                    return
                 }
+                savePasswordIfReplacing(password, for: savedHost)
                 // Probe + branch on tmux availability.
                 let defaults2 = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
                 applySessionPolicies(host: savedHost, defaults: defaults2, entry: "connect")
@@ -2798,6 +2852,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     DebugLog.shared.log(.connect, "connect(adhoc): auth FAILED (\(failure.cause)) → .failed")
                     failConnect(failure, entry: "connect(adhoc)")
                     return
+                case .cancelled:
+                    DebugLog.shared.log(.connect, "connect(adhoc): sign-in prompts cancelled → back")
+                    cancelSignIn()
+                    return
                 }
                 // Probe + branch on tmux availability.
                 let defaults2 = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
@@ -2846,17 +2904,8 @@ private extension AuthAttemptResult {
         case .success: self = .success
         case .partialSuccess: self = .partialSuccess
         case .failure: self = .failure
-        }
-    }
-}
-
-private extension AuthOutcome {
-    /// Map the Kit's sequence result back onto the Rust core's outcome.
-    init(_ result: AuthAttemptResult) {
-        switch result {
-        case .success: self = .success
-        case .partialSuccess: self = .partialSuccess
-        case .failure: self = .failure
+        case .cancelled: self = .cancelled
+        case .disconnected: self = .disconnected
         }
     }
 }

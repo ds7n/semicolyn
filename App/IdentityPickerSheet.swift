@@ -111,11 +111,12 @@ struct IdentityPickerSheet: View {
                     copyToClipboard(text, source: .app)
                     copied = true
                 }
-                Button(copiedInstall ? "Copied" : "Copy Install Command") {
-                    InputClickFeedback.play()
-                    guard let command = authorizedKeysInstallCommand(identity) else { return }
-                    copyToClipboard(command, source: .app)
-                    copiedInstall = true
+                if let command = authorizedKeysInstallCommand(identity) {
+                    Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                        InputClickFeedback.play()
+                        copyToClipboard(command, source: .app)
+                        copiedInstall = true
+                    }
                 }
             } header: {
                 Text("Public Key")

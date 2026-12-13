@@ -164,8 +164,10 @@ private struct SSHKeyActions: View {
         Button { InputClickFeedback.play(); model.copyPublicKey(identity) } label: {
             Label("Copy Public Key", systemImage: "doc.on.doc")
         }
-        Button { InputClickFeedback.play(); model.copyInstallCommand(identity) } label: {
-            Label("Copy Install Command", systemImage: "terminal")
+        if authorizedKeysInstallCommand(identity) != nil {
+            Button { InputClickFeedback.play(); model.copyInstallCommand(identity) } label: {
+                Label("Copy Install Command", systemImage: "terminal")
+            }
         }
         if let text = publicKeyShareText(identity) {
             ShareLink(item: text) {

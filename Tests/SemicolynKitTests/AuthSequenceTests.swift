@@ -126,13 +126,12 @@ final class AuthSequenceTests: XCTestCase {
         XCTAssertEqual(p, ["pw"])
     }
 
-    func testZeroIdentitiesEmptyPasswordStillTriesPasswordAsBefore() async throws {
+    func testZeroIdentitiesEmptyPasswordSendsNothing() async throws {
         var k: [String] = [], p: [String] = []
         let out = try await run(identities: [], password: "", keys: [:], keyVerdicts: [:],
                                 passwordVerdict: .failure, sentKeys: &k, sentPasswords: &p)
-        XCTAssertEqual(out.attempts, [.password])
-        XCTAssertEqual(out.result, .failure)
-        XCTAssertEqual(p, [""])
+        XCTAssertEqual(out, AuthSequenceOutcome(attempts: [], skippedWithoutKey: [], result: .failure))
+        XCTAssertEqual(p, [])
     }
 
     func testIdentitiesWithoutStoredKeysAreSkippedThenPassword() async throws {
@@ -145,11 +144,46 @@ final class AuthSequenceTests: XCTestCase {
         XCTAssertEqual(k, ["KEY-B"])
     }
 
-    func testNoKeyOnDeviceForAnyIdentityTriesPasswordEvenIfEmpty() async throws {
+    func testNoKeyOnDeviceAndNoPasswordAttemptsNothingAndSaysWhichKeysWereSkipped() async throws {
         var k: [String] = [], p: [String] = []
         let out = try await run(identities: [a, b], password: "", keys: [:], keyVerdicts: [:],
                                 passwordVerdict: .failure, sentKeys: &k, sentPasswords: &p)
-        XCTAssertEqual(out, AuthSequenceOutcome(attempts: [.password], skippedWithoutKey: [a, b], result: .failure))
+        XCTAssertEqual(out, AuthSequenceOutcome(attempts: [], skippedWithoutKey: [a, b], result: .failure))
+        XCTAssertEqual(p, [])
+    }
+
+    func testUnreadableKeyAndNoPasswordRecordsTheKeyErrorAndSendsNothing() async throws {
+        var passwords: [String] = []
+        let out = try await authenticateInOrder(
+            identities: [a], password: "",
+            loadKey: { _ in throw KeychainBroken.instance },
+            tryKey: { _, _ in XCTFail("key could not be read"); return .failure },
+            tryPassword: { pw in passwords.append(pw); return .failure })
+        XCTAssertEqual(out, AuthSequenceOutcome(attempts: [], skippedWithoutKey: [], keyErrors: [a], result: .failure))
+        XCTAssertEqual(passwords, [])
+    }
+
+    func testCancelledPromptsEndTheSequenceAsCancelledNotFailure() async throws {
+        let out = try await authenticateInOrder(
+            identities: [], password: "pw",
+            loadKey: { _ in nil },
+            tryKey: { _, _ in .failure },
+            tryPassword: { _ in .failure },
+            remainingMethods: { ["keyboard-interactive"] },
+            tryKeyboardInteractive: { .cancelled })
+        XCTAssertEqual(out.attempts, [.password, .keyboardInteractive])
+        XCTAssertEqual(out.result, .cancelled)
+    }
+
+    func testDroppedConnectionDuringPromptsIsReportedAsDisconnected() async throws {
+        let out = try await authenticateInOrder(
+            identities: [], password: "pw",
+            loadKey: { _ in nil },
+            tryKey: { _, _ in .failure },
+            tryPassword: { _ in .failure },
+            remainingMethods: { ["keyboard-interactive"] },
+            tryKeyboardInteractive: { .disconnected })
+        XCTAssertEqual(out.result, .disconnected)
     }
 
     // Review fix: one bad key never aborts the sequence.

@@ -66,7 +66,11 @@ private struct KeyboardInteractiveForm: View {
                     .disabled(!round.canSubmit(answers: answers))
             }
         }
-        .onAppear { focused = 0 }
+        // A moment after the sheet settles: focus requested during presentation is ignored.
+        .task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            focused = 0
+        }
     }
 
     @ViewBuilder private func answerRow(_ index: Int) -> some View {

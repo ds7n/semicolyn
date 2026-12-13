@@ -23,11 +23,21 @@ private func methodLabel(_ wireName: String) -> String {
 ///   - keyName: the display name of the key that was tried, to name it in the message.
 public func describeAuthFailure(outcome: AuthSequenceOutcome, remainingMethods: [String],
                                 keyName: String?) -> ConnectFailure {
-    let keyTried = outcome.attempts.contains { if case .publickey = $0 { return true } else { return false } }
+    // A key counts as rejected only if the server gave a verdict on it; a key that
+    // threw while being used (listed in `keyErrors`) is a local problem.
+    let keyTried = outcome.attempts.contains {
+        if case .publickey(let id) = $0 { return !outcome.keyErrors.contains(id) }
+        return false
+    }
     let passwordTried = outcome.attempts.contains(.password)
     let keyboardTried = outcome.attempts.contains(.keyboardInteractive)
     let keyLabel = keyName.map { "\"\($0)\"" } ?? "this host's key"
 
+    if outcome.result == .disconnected {
+        return ConnectFailure(
+            cause: .connectionClosed, title: "Sign-in interrupted",
+            message: "The server closed the sign-in while waiting. Try again.")
+    }
     if outcome.result == .partialSuccess {
         let message = keyboardTried
             ? "The server accepted the first step but not the next one. Try again and check each answer."

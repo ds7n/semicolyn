@@ -28,13 +28,14 @@ final class KeyboardInteractiveRoundTests: XCTestCase {
         XCTAssertNil(KeyboardInteractiveRound(name: "", instructions: " \n ", fields: []).instructionText)
     }
 
-    func testCanSubmitNeedsOneNonEmptyAnswerPerField() {
+    func testCanSubmitNeedsOneAnswerPerFieldAndAllowsEmptyOnes() {
         let round = KeyboardInteractiveRound(
             name: "", instructions: "",
             fields: [KeyboardInteractiveField(prompt: "Password:", echo: false),
                      KeyboardInteractiveField(prompt: "Code:", echo: false)])
         XCTAssertTrue(round.canSubmit(answers: ["a", "b"]))
-        XCTAssertFalse(round.canSubmit(answers: ["a", ""]))
+        XCTAssertTrue(round.canSubmit(answers: ["a", ""]), "an empty answer is valid")
+        XCTAssertTrue(round.canSubmit(answers: ["", ""]))
         XCTAssertFalse(round.canSubmit(answers: ["a"]))
         XCTAssertFalse(round.canSubmit(answers: ["a", "b", "c"]))
         XCTAssertFalse(round.canSubmit(answers: []))

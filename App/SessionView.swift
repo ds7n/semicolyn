@@ -295,7 +295,8 @@ struct SessionView: View {
             // re-home guard) but must keep the cover up so the in-place re-home has a
             // SessionView to run in; `moshSuspendedForResume` suppresses dismiss until
             // the `.active` handler below either re-homes (→ `.shell`) or dismisses.
-            if case .idle = newState, vm.resumeFailure == nil, !vm.moshSuspendedForResume { dismiss() }
+            if case .idle = newState, vm.resumeFailure == nil, !vm.moshSuspendedForResume,
+               !needsPasswordEntry { dismiss() }
             // A live session ends the password form; a later drop shows the failure screen.
             if case .shell = newState { needsPasswordEntry = false }
             // A failure about the password: ask again with a blank, focused field and the
@@ -304,7 +305,7 @@ struct SessionView: View {
             if case .failed = newState, let failure = vm.connectFailure, failure.isPasswordProblem {
                 password = ""
                 needsPasswordEntry = true
-                passwordFocused = true
+                focusPasswordSoon()
             }
             // Dump the effective logging config once a session goes live, so a device
             // trace shows whether logging/categories were actually on (build 44: the
@@ -418,8 +419,12 @@ struct SessionView: View {
                 // was pinned open by `moshSuspendedForResume` and its `.onChange` won't
                 // re-fire (state stayed `.idle`), dismiss here so we don't strand a
                 // blank cover. A successful re-home returns true and drove `.shell`.
-                let reHomed = vm.resumeMoshOnForegroundIfNeeded()
-                if !reHomed, case .idle = vm.state, vm.resumeFailure == nil {
+                // The password form and the raw "Reconnect?" prompt sit on `.idle` while they
+                // wait for the user (a password manager or Face ID autofill briefly takes the
+                // app out of the foreground): neither is a finished session to dismiss.
+                let reHomed = vm.resumeMoshOnForegroundIfNeeded(isAwaitingPassword: needsPasswordEntry)
+                if !reHomed, case .idle = vm.state, vm.resumeFailure == nil,
+                   !needsPasswordEntry, vm.resumeRawPrompt == nil {
                     dismiss()
                 }
             }
@@ -593,7 +598,16 @@ struct SessionView: View {
                     Button("Cancel") { InputClickFeedback.play(); dismiss() }
                 }
             }
-            .onAppear { passwordFocused = true }
+            .onAppear { focusPasswordSoon() }
+        }
+    }
+
+    /// Focuses the password field a moment later: a field that is being re-enabled in the
+    /// same update (it is disabled while connecting) ignores an immediate focus request.
+    private func focusPasswordSoon() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            passwordFocused = true
         }
     }
 
@@ -668,7 +682,13 @@ struct SessionView: View {
                         // repeats a key or stored-password sign-in.
                         Button("Retry") {
                             InputClickFeedback.play()
-                            connectFromCredentials()
+                            if password.isEmpty {
+                                connectFromCredentials()
+                            } else {
+                                // A typed password the server accepted earlier (the session
+                                // later dropped): reuse it. A rejected one is cleared, never here.
+                                vm.connect(savedHost: host, password: password)
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Color(theme.accent.primary))

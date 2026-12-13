@@ -588,7 +588,7 @@ private struct IdentityPill: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(Color(theme.text.primary))
-            if let identity {
+            if let identity, publicKeyShareText(identity) != nil {
                 Button {
                     InputClickFeedback.play()
                     copy(publicKeyShareText(identity))
@@ -618,11 +618,15 @@ private struct IdentityPill: View {
         .clipShape(Capsule())
         .contextMenu {
             if let identity {
-                Button { copy(publicKeyShareText(identity)) } label: {
-                    Label("Copy Public Key", systemImage: "doc.on.doc")
+                if let line = publicKeyShareText(identity) {
+                    Button { copy(line) } label: {
+                        Label("Copy Public Key", systemImage: "doc.on.doc")
+                    }
                 }
-                Button { copy(authorizedKeysInstallCommand(identity)) } label: {
-                    Label("Copy Install Command", systemImage: "terminal")
+                if let command = authorizedKeysInstallCommand(identity) {
+                    Button { copy(command) } label: {
+                        Label("Copy Install Command", systemImage: "terminal")
+                    }
                 }
             }
             Button(role: .destructive) { onRemove() } label: {

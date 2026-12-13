@@ -46,8 +46,9 @@ public struct KeyboardInteractiveRound: Equatable, Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Whether the form can be submitted: every field has an answer.
+    /// Whether the form can be submitted: one answer per field. An empty answer is
+    /// allowed (RFC 4256 permits it, and some prompts accept a blank).
     public func canSubmit(answers: [String]) -> Bool {
-        answers.count == fields.count && !answers.contains { $0.isEmpty }
+        answers.count == fields.count
     }
 }

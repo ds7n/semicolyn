@@ -12,6 +12,10 @@ public enum AuthAttemptResult: Equatable, Sendable {
     case partialSuccess
     /// The method was rejected.
     case failure
+    /// The user dismissed the keyboard-interactive prompts (not a rejection).
+    case cancelled
+    /// The connection dropped while the keyboard-interactive prompts waited for the user.
+    case disconnected
 }
 
 /// One step `authenticateInOrder` performed, in order. Returned so the caller
@@ -57,7 +61,8 @@ public struct AuthSequenceOutcome: Equatable, Sendable {
 /// confusing prompt.
 public func shouldTryKeyboardInteractive(after result: AuthAttemptResult,
                                          remainingMethods: [String]) -> Bool {
-    guard result != .success, remainingMethods.contains("keyboard-interactive") else { return false }
+    guard result == .failure || result == .partialSuccess,
+          remainingMethods.contains("keyboard-interactive") else { return false }
     return result == .partialSuccess || !remainingMethods.contains("password")
 }
 
@@ -70,11 +75,10 @@ public func shouldTryKeyboardInteractive(after result: AuthAttemptResult,
 ///   ends the sequence. A rejected key (or a key the server only partially
 ///   accepts) moves on to the next identity.
 /// - An identity with no stored key (`loadKey` returns nil) is skipped.
-/// - After the keys, the password is tried with `tryPassword`. When at least one
-///   key was attempted, an empty password is NOT sent (it cannot succeed and
-///   only spends one of the server's limited auth attempts); with no key
-///   attempted the password is always tried, as before, so a host with no key
-///   behaves exactly as it did.
+/// - After the keys, a non-empty password is tried with `tryPassword`. An empty
+///   password is never sent or recorded as an attempt (it cannot succeed and
+///   only spends one of the server's limited auth attempts), so a sequence with
+///   nothing to try ends with no attempts and the skipped/errored keys say why.
 ///
 /// One bad key never ends the sequence: a `loadKey` throw (for example a Keychain
 /// read failure) or a `tryKey` throw (for example a stored key the SSH core can't
@@ -140,8 +144,10 @@ public func authenticateInOrder(
         gotKeyVerdict = true
         if last == .success { return outcome(.success) }
     }
-    let triedKey = !attempts.isEmpty
-    if triedKey && password.isEmpty {
+    // An empty password is never sent or recorded as an attempt: it cannot succeed, it
+    // only spends one of the server's limited tries, and it would hide why nothing
+    // else was tried (no key on this device, an unreadable key).
+    if password.isEmpty {
         if !gotKeyVerdict, let lastKeyError { throw lastKeyError }
     } else {
         attempts.append(.password)
