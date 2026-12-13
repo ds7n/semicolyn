@@ -27,7 +27,7 @@ public struct KeyModifiers: Equatable, Sendable, Codable {
 
 /// The control byte for `ch` in caret notation, or nil when `ch` has no control
 /// form (e.g. a digit). `a`-`z`/`A`-`Z`→1-26, `@A-Z[\]^_`→`&0x1f`, space/`@`→0, `?`→DEL.
-private func controlByte(for ch: Character) -> UInt8? {
+func controlByte(for ch: Character) -> UInt8? {
     guard let a = ch.asciiValue else { return nil }
     switch a {
     case 0x61...0x7a: return a - 0x60          // a-z → 1..26
@@ -36,6 +36,14 @@ private func controlByte(for ch: Character) -> UInt8? {
     case 0x3f:        return 0x7f              // ? → DEL
     default:          return nil
     }
+}
+
+/// `ch` as Shift types it, or nil when Shift changes nothing. A character whose uppercase is
+/// several characters ("ß" is "SS") is left alone: one key press must stay one character.
+func shiftedCharacter(for ch: Character) -> Character? {
+    let upper = ch.uppercased()
+    guard upper.count == 1, let shifted = upper.first, shifted != ch else { return nil }
+    return shifted
 }
 
 /// Manual Codable conformance for KeyInput: Character does not conform to Decodable,
@@ -129,7 +137,7 @@ public func encodeKey(_ key: KeyInput, modifiers: KeyModifiers, applicationCurso
         if modifiers.control, let cb = controlByte(for: ch) {
             base = [cb]
         } else {
-            let c = modifiers.shift ? Character(ch.uppercased()) : ch
+            let c = modifiers.shift ? (shiftedCharacter(for: ch) ?? ch) : ch
             base = Array(String(c).utf8)
         }
         if modifiers.option { base.insert(0x1b, at: 0) }  // meta-sends-escape

@@ -121,6 +121,99 @@ final class GestureIntentExecutor: NSObject {
         !view.canScroll || view.scrollPosition >= 1
     }
 
+    // MARK: VoiceOver actions
+
+    /// The VoiceOver custom actions available now (Kit rules, same state as the edit menu).
+    /// `hasStrings` only detects text, so asking never triggers iOS's paste prompt.
+    func accessibilityActions() -> [TerminalAccessibilityAction] {
+        guard let view = terminal else { return [] }
+        return terminalAccessibilityActions(
+            hasSelection: view.hasActiveSelection,
+            clipboardHasText: UIPasteboard.general.hasStrings,
+            tmuxOnScreen: onScreenTmux() != nil,
+            localScrollback: hooks.mode() == .localScroll)
+    }
+
+    /// Runs one VoiceOver action through the same paths as the gesture or menu it stands in
+    /// for. False when it had nothing to act on (an empty selection or clipboard, or tmux
+    /// went away between listing and running); the caller announces which.
+    func performAccessibility(_ action: TerminalAccessibilityAction) -> Bool {
+        guard let view = terminal else { return false }
+        DebugLog.shared.log(.gesture, "gesture:accessibility action=\(action)")
+        switch action {
+        case .copy:
+            guard let pane = view as? PaneTerminalView, pane.performCopy() else { return false }
+            selection = nil
+        case .selectAll:
+            selectAll(in: view, presentingMenu: false)
+        case .selectLine:
+            selectCursorRow(in: view)
+        case .selectScreen:
+            let r = accessibilityScreenSelection(topRow: view.topVisibleRow, rows: view.gridSize.rows,
+                                                 cols: view.gridSize.cols)
+            apply(start: r.start, end: r.end, in: view)
+        case .paste:
+            // The gated path (sanitizing, bracketed paste, the predictor's paste gate).
+            guard let pane = view as? PaneTerminalView, pane.performPaste() else { return false }
+            selection = nil
+        case .nextWindow, .previousWindow:
+            guard let tmux = onScreenTmux() else { return false }
+            tmux.onSwitchWindow(delta: action == .nextWindow ? 1 : -1)
+            view.selectNone()   // a different window is drawn
+            selection = nil
+        case .zoomPane:
+            guard let tmux = onScreenTmux() else { return false }
+            tmux.onZoomPane()
+            view.selectNone()
+            selection = nil
+        case .scrollUp, .scrollDown:
+            accessibilityScroll(older: action == .scrollUp, in: view)
+        }
+        return true
+    }
+
+    /// Select line: the cursor's row (under tmux, the part inside the cursor's pane). No menu.
+    private func selectCursorRow(in view: TerminalView) {
+        let grid = view.gridSize
+        let cols = max(grid.cols, 1)
+        let cursor = view.cursorCell
+        let viewportRow = min(max(0, cursor.row), max(grid.rows - 1, 0))
+        let bounds = accessibilityLineSelection(cells: view.viewportCellTexts(row: viewportRow) ?? [],
+                                                cursorCol: cursor.col, cols: cols,
+                                                tmuxOnScreen: onScreenTmux() != nil)
+        let row = view.topVisibleRow + viewportRow
+        apply(start: GestureCell(col: bounds.start, row: row), end: GestureCell(col: bounds.end, row: row), in: view)
+    }
+
+    /// Scroll up / down by about half a screen, on the route and at the cell Kit
+    /// `accessibilityScrollPlan` picks (the cursor cell, so the wheel lands in the active pane).
+    private func accessibilityScroll(older: Bool, in view: TerminalView) {
+        let grid = view.gridSize
+        if hooks.mode() == .localScroll {
+            let half = max(1, grid.rows / 2)
+            if older { view.scrollUp(lines: half) } else { view.scrollDown(lines: half) }
+            return
+        }
+        let cursor = view.cursorCell
+        let decision = hooks.altScrollDecision()
+        let tmux = onScreenTmux()
+        let plan = accessibilityScrollPlan(tmuxOnScreen: tmux != nil,
+                                           mouseReporting: view.inputModes.mouseReporting,
+                                           keys: decision.keys, rows: grid.rows, cols: grid.cols,
+                                           cursorCol: cursor.col, cursorRow: cursor.row)
+        DebugLog.shared.log(.gesture, "gesture:accessibility scroll older=\(older) route=\(plan.route) steps=\(plan.steps) \(decision.logLine)")
+        switch plan.route {
+        case .tmuxBinding:
+            tmux?.onScroll(lines: older ? plan.steps : -plan.steps)
+        case .wheel:
+            let run = ArrowRun(direction: older ? .up : .down, count: plan.steps)
+            hooks.sendBytes(encodeWheelRun(run, col: plan.col, row: plan.row))
+        case .arrows:
+            let run = ArrowRun(direction: older ? .up : .down, count: plan.steps)
+            hooks.sendBytes(encodeArrowRun(run, applicationCursorKeys: view.inputModes.applicationCursor))
+        }
+    }
+
     // MARK: tap
 
     /// tmux on screen: click / pane cycle. Raw `localScroll`: place the cursor, only at the
@@ -231,7 +324,7 @@ final class GestureIntentExecutor: NSObject {
     /// Select All (raw shell only): the whole buffer, scrollback included. SwiftTerm's own
     /// `selectAll` makes the selection; the recorded extents (last row from the scroll
     /// content height) only drive handle hit-testing and "tap inside the selection".
-    private func selectAll(in view: TerminalView) {
+    private func selectAll(in view: TerminalView, presentingMenu: Bool = true) {
         let cols = max(view.gridSize.cols, 1)
         let rows = max(view.gridSize.rows, 1)
         let cellH = view.caretFrame.height
@@ -239,7 +332,7 @@ final class GestureIntentExecutor: NSObject {
         let last = max(total, view.topVisibleRow + rows) - 1
         view.selectAll()
         selection = GestureSelection(start: GestureCell(col: 0, row: 0), end: GestureCell(col: cols - 1, row: last))
-        if let point = menuPoint { presentMenu(at: point, in: view) }
+        if presentingMenu, let point = menuPoint { presentMenu(at: point, in: view) }
     }
 
     /// Selects the sub-word under `cell` (absolute row), as a double-tap does.

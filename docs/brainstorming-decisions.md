@@ -202,7 +202,7 @@ Two complementary input mechanisms central to the differentiation:
 |---|---|
 | Concurrency model | **Multiple simultaneous live connections.** Not single-foreground. |
 | Top-level entry point | **Long-press Esc slot in the keybar** (~400ms). Opens picker sheet. Esc was previously a tap-only core slot; long-press was undefined, no overload, no conflict. |
-| Visual hint | Small dim bronze **`≡`** glyph below the "Esc" label. Indicates "hold here for menu." |
+| Visual hint | **`≡`** glyph in the corner of the "Esc" key (11pt semibold, secondary text colour; amended from a small dim bronze 8pt glyph, which was too faint to see). Indicates "hold here for menu." Tab and Pad use the same marker under tmux. VoiceOver reads the long press as the named action "Settings and session menu" (hint on the key). |
 | Engage feedback | Esc slot highlights bronze + scales slightly + light haptic on long-press engage. |
 | Host chip / top bar | **None.** No persistent top-of-screen chrome for host status. Terminal extends right up to the DI safe-area edge. (Banner can still slide in from top when needed.) |
 | Picker anchor | **Above the keybar** (near where the gesture happened), not top of screen. Keeps the user's eyes near their thumb. |
