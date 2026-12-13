@@ -209,6 +209,9 @@ struct SessionView: View {
             Button("Disconnect", role: .destructive) { InputClickFeedback.play(); vm.disconnect() }
             Button("Cancel", role: .cancel) {}
         }
+        // The keybar's pane menu (Tab / pad long-press) raises `vm.showingPaneMenu`; it is
+        // presented here, in the app window, so an iPad popover keeps a stable anchor.
+        .paneMenu(vm: vm)
         // DIAGNOSTIC: a 🐞 toggle (top-leading) opens a scrollable debug log panel
         // with Copy/Clear, capturing the connection/tmux/input-routing trace. Gated
         // behind Settings → Diagnostics → "Show debug log panel" (off by default).

@@ -31,6 +31,9 @@ Patches are offered under the upstream MIT licence.
 5. `Sources/SwiftTerm/Apple/PowerlineRenderer.swift`: `thinFlamePath` wraps
    `dropFirst()` in `Array(...)`; Xcode 26.3's type checker rejects the upstream
    expression.
+6. `Sources/SwiftTerm/iOS/iOSTerminalView.swift`: `public var snappedCellWidth` exposes the
+   pixel-snapped cell width, so gesture maths reads SwiftTerm's own value instead of
+   recomputing it against a possibly different screen scale.
 
 ## Updating
 

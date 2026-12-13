@@ -76,6 +76,17 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
     /// intrinsic content size, not this constant.
     private static let seedHeight: CGFloat = 51
 
+    /// Seed width for the initial frame: the active scene's width (so a Split View or
+    /// Stage Manager window seeds at its own width, not the whole screen's). Must be
+    /// non-zero (a zero width makes `contentHeight` report a transient wrong height); the
+    /// keyboard sets the real width on attach and `layoutSubviews` re-measures from there.
+    private static func seedWidth() -> CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let width = scene?.coordinateSpace.bounds.width, width > 0 else { return 390 }
+        return width
+    }
+
     /// Last height reported by `intrinsicContentSize`, used to invalidate only when the
     /// content actually changes size (avoids a layout feedback loop in `layoutSubviews`).
     private var lastMeasuredHeight: CGFloat = 0
@@ -107,7 +118,7 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
         stripMeasureHost.view.backgroundColor = .clear
         barMeasureHost.view.backgroundColor = .clear
 
-        super.init(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width,
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.seedWidth(),
                                  height: Self.seedHeight),
                    inputViewStyle: .keyboard)
         allowsSelfSizing = true

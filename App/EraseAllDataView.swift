@@ -45,20 +45,20 @@ struct EraseAllDataView: View {
                 } label: {
                     Label("Erase All Data…", systemImage: "trash")
                 }
+                .confirmationDialog("Erase all data?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Erase", role: .destructive) {
+                        InputClickFeedback.play()
+                        Task { await erase() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(alsoFromOtherDevices
+                         ? "This can't be undone. Your passwords and keys will also be deleted from your other devices."
+                         : "This can't be undone.")
+                }
             }
         }
         .navigationTitle("Erase All Data")
-        .confirmationDialog("Erase all data?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Erase", role: .destructive) {
-                InputClickFeedback.play()
-                Task { await erase() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(alsoFromOtherDevices
-                 ? "This can't be undone. Your passwords and keys will also be deleted from your other devices."
-                 : "This can't be undone.")
-        }
         .alert(item: $result) { result in
             switch result {
             case .done:

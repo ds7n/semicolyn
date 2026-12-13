@@ -47,16 +47,16 @@ struct KeybarEditorView: View {
 
             Section {
                 Button("Reset Keybar…", role: .destructive) { confirmingReset = true }
+                .confirmationDialog("Reset keybar?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                    Button("Reset", role: .destructive) { store.resetKeepingLibrary() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Your layout and swipe changes return to the defaults. Your macros are kept.")
+                }
             }
         }
         .environment(\.editMode, .constant(.active))   // always show reorder handles
         .navigationTitle("Keybar")
-        .confirmationDialog("Reset keybar?", isPresented: $confirmingReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { store.resetKeepingLibrary() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Your layout and swipe changes return to the defaults. Your macros are kept.")
-        }
         .sheet(item: $editorSheet) { which in
             NavigationStack {
                 switch which {

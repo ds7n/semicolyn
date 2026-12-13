@@ -2312,6 +2312,10 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         setNeedsDisplay(bounds)
     }
 
+    /// semicolyn: the cell width as SwiftTerm snapped it to the pixel grid, so the app's
+    /// gesture maths reads the same value the grid is laid out with.
+    public var snappedCellWidth: CGFloat { cellDimension.width }
+
     func backingScaleFactor () -> CGFloat
     {
         #if os(visionOS)

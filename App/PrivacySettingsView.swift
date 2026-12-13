@@ -66,6 +66,24 @@ struct PrivacySettingsView: View {
                 Button(role: .destructive) { InputClickFeedback.play(); confirming = true } label: {
                     Label("Clear Learned Suggestions…", systemImage: "trash")
                 }
+                .confirmationDialog("Clear learned suggestions?",
+                                    isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Clear", role: .destructive) {
+                        InputClickFeedback.play()
+                        do {
+                            try AppStores.shared.purgePredictorLearned()
+                            // The live engine's reset is queued on its actor, so reading it
+                            // back now could race; a successful purge leaves nothing learned.
+                            learnedWords = .count(0)
+                        } catch {
+                            Task { await refreshLearnedWords() }
+                        }
+                        purged = true
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This can't be undone. Built-in suggestions are kept.")
+                }
             } footer: {
                 Text("Removes words learned from your typing. Built-in suggestions stay.")
             }
@@ -128,24 +146,6 @@ struct PrivacySettingsView: View {
         }
         .navigationTitle("Suggestions & Privacy")
         .task { await refreshLearnedWords() }
-        .confirmationDialog("Clear learned suggestions?",
-                            isPresented: $confirming, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) {
-                InputClickFeedback.play()
-                do {
-                    try AppStores.shared.purgePredictorLearned()
-                    // The live engine's reset is queued on its actor, so reading it
-                    // back now could race; a successful purge leaves nothing learned.
-                    learnedWords = .count(0)
-                } catch {
-                    Task { await refreshLearnedWords() }
-                }
-                purged = true
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This can't be undone. Built-in suggestions are kept.")
-        }
         .alert("Learned suggestions cleared", isPresented: $purged) {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
         }

@@ -220,6 +220,15 @@ struct DiagnosticsContent: View {
                             }
                         }
                     }
+                    .confirmationDialog("Log keystroke content?", isPresented: $showKeystrokeNag, titleVisibility: .visible) {
+                        Button("Turn On", role: .destructive) { confirmKeystrokeContent() }
+                        Button("Cancel", role: .cancel) { }
+                    } message: {
+                        Text("Records what you type, and streams it to your log server over TLS if remote "
+                             + "logging is on. Password prompts are hidden, but passwords or tokens typed "
+                             + "on a command line (like mysql -p…) are not. Only use this while "
+                             + "troubleshooting.")
+                    }
             } footer: {
                 Text("Off: only structural key events (lengths, backspace) are logged. On: the "
                      + "actual keys are logged too, shown in the debug panel and streamed over "
@@ -251,15 +260,6 @@ struct DiagnosticsContent: View {
         .onAppear {
             DebugLog.shared.configureFromDefaults(reason: "diagnostics")
             pinnedCert = RemoteLogCertPins.pin(for: pinKey)
-        }
-        .confirmationDialog("Log keystroke content?", isPresented: $showKeystrokeNag, titleVisibility: .visible) {
-            Button("Turn On", role: .destructive) { confirmKeystrokeContent() }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Records what you type, and streams it to your log server over TLS if remote "
-                 + "logging is on. Password prompts are hidden, but passwords or tokens typed "
-                 + "on a command line (like mysql -p…) are not. Only use this while "
-                 + "troubleshooting.")
         }
     }
 

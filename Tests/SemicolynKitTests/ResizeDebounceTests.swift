@@ -4,7 +4,7 @@ import XCTest
 @testable import SemicolynKit
 
 final class ResizeDebounceTests: XCTestCase {
-    private let t0 = Date(timeIntervalSinceReferenceDate: 2_000_000)
+    private let t0 = Date(timeIntervalSinceReferenceDate: 0)   // 0 so offsets compare exactly
 
     func testHoldsBeforeQuietWindow() {
         var d = ResizeDebounce()
@@ -38,7 +38,7 @@ final class ResizeDebounceTests: XCTestCase {
     func testDoesNotReEmitUnchangedSize() {
         var d = ResizeDebounce()
         d.note(cols: 80, rows: 24, at: t0)
-        XCTAssertNotNil(d.tick(at: t0.addingTimeInterval(0.1)))        // first emit: 80x24
+        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(0.1))?.cols, 80)        // first emit: 80x24
         d.note(cols: 80, rows: 24, at: t0.addingTimeInterval(0.2))    // same size re-noted
         XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.31)))          // suppressed: no change
     }
@@ -71,6 +71,126 @@ final class ResizeDebounceTests: XCTestCase {
         var d = ResizeDebounce()
         d.note(cols: 80, rows: 24, at: t0)
         XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.09)))          // < 0.1 -> hold
-        XCTAssertNotNil(d.tick(at: t0.addingTimeInterval(0.1)))        // >= 0.1 -> emit
+        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(0.1))?.cols, 80)        // >= 0.1 -> emit
+    }
+
+    // MARK: live window resize (iPad Split View / Stage Manager)
+
+    func testLiveResizeHoldsPastDefaultQuiet() {
+        var d = ResizeDebounce()
+        d.note(cols: 60, rows: 24, at: t0, windowResizing: true)
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.1)))      // default window passed, still held
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.39)))     // max - 0.01: held
+        let out = d.tick(at: t0.addingTimeInterval(0.4))          // exactly liveResizeQuiet: emit
+        XCTAssertEqual(out?.cols, 60); XCTAssertEqual(out?.rows, 24)
+    }
+
+    func testLiveResizeDragCoalescesToSingleFinalEmit() {
+        var d = ResizeDebounce()
+        var emitted: [(Int, Int)] = []
+        // A slow drag: a new grid every 0.25s (> 0.1s default, < 0.4s live window).
+        for (i, cols) in [90, 80, 70, 60, 50].enumerated() {
+            let t = t0.addingTimeInterval(0.25 * Double(i))
+            d.note(cols: cols, rows: 24, at: t, windowResizing: true)
+            if let o = d.tick(at: t.addingTimeInterval(0.25)) { emitted.append(o) }
+        }
+        XCTAssertTrue(emitted.isEmpty)                            // nothing mid-drag
+        let end = t0.addingTimeInterval(1.5)                      // 0.5s after the last note at 1.0
+        let out = d.tick(at: end)
+        XCTAssertEqual(out?.cols, 50); XCTAssertEqual(out?.rows, 24)   // one resize, final size
+        XCTAssertNil(d.tick(at: end.addingTimeInterval(1)))
+    }
+
+    func testPendingQuietWindowValues() {
+        var d = ResizeDebounce()
+        XCTAssertEqual(d.pendingQuietWindow, 0.1)
+        d.note(cols: 80, rows: 24, at: t0)
+        XCTAssertEqual(d.pendingQuietWindow, 0.1)
+        d.note(cols: 70, rows: 24, at: t0.addingTimeInterval(0.01), windowResizing: true)
+        XCTAssertEqual(d.pendingQuietWindow, 0.4)
+    }
+
+    // A plain note followed by a window note: the window is measured from the LAST note and
+    // is the long one, so it still holds 0.11s after that note.
+    func testPlainThenWindowNoteHoldsAtPointOneOne() {
+        var d = ResizeDebounce()
+        d.note(cols: 80, rows: 24, at: t0)
+        d.note(cols: 70, rows: 24, at: t0.addingTimeInterval(0.0625), windowResizing: true)
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.0625 + 0.11)))
+        let out = d.tick(at: t0.addingTimeInterval(0.0625 + 0.5))
+        XCTAssertEqual(out?.cols, 70); XCTAssertEqual(out?.rows, 24)
+    }
+
+    func testLiveWindowStaysStickyForBurst() {
+        var d = ResizeDebounce()
+        d.note(cols: 70, rows: 24, at: t0, windowResizing: true)
+        d.note(cols: 72, rows: 24, at: t0.addingTimeInterval(0.25))   // keyboard-style change, same burst
+        XCTAssertEqual(d.pendingQuietWindow, 0.4)
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.5)))          // only 0.25s since the last note
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.6)))          // 0.35s: still held (0.4 from LAST note)
+        let out = d.tick(at: t0.addingTimeInterval(0.7))              // 0.45s since the last note
+        XCTAssertEqual(out?.cols, 72); XCTAssertEqual(out?.rows, 24)
+    }
+
+    func testQuietWindowResetsAfterEmit() {
+        var d = ResizeDebounce()
+        d.note(cols: 70, rows: 24, at: t0, windowResizing: true)
+        let first = d.tick(at: t0.addingTimeInterval(0.4))
+        XCTAssertEqual(first?.cols, 70); XCTAssertEqual(first?.rows, 24)
+        XCTAssertEqual(d.pendingQuietWindow, 0.1)
+        d.note(cols: 80, rows: 30, at: t0.addingTimeInterval(1))     // plain change afterwards
+        XCTAssertEqual(d.pendingQuietWindow, 0.1)
+        let second = d.tick(at: t0.addingTimeInterval(1.125))
+        XCTAssertEqual(second?.cols, 80); XCTAssertEqual(second?.rows, 30)
+    }
+
+    // A window burst that ends on an unchanged size is suppressed, and still resets the window.
+    func testSuppressedUnchangedBurstAlsoResetsWindow() {
+        var d = ResizeDebounce()
+        d.note(cols: 80, rows: 24, at: t0)
+        let first = d.tick(at: t0.addingTimeInterval(0.125))
+        XCTAssertEqual(first?.cols, 80)
+        d.note(cols: 80, rows: 24, at: t0.addingTimeInterval(1), windowResizing: true)
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(1.5)))          // suppressed as unchanged
+        XCTAssertFalse(d.hasPending)
+        XCTAssertEqual(d.pendingQuietWindow, 0.1)
+    }
+
+    func testCallerQuietLongerThanLiveWindowWins() {
+        var d = ResizeDebounce()
+        d.note(cols: 70, rows: 24, at: t0, windowResizing: true)
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(0.5), quiet: 0.75))
+        let out = d.tick(at: t0.addingTimeInterval(0.75), quiet: 0.75)
+        XCTAssertEqual(out?.cols, 70); XCTAssertEqual(out?.rows, 24)
+    }
+
+    // The tick must be retried, not dropped, while a size is pending (clock stepped back).
+    func testHasPendingStaysTrueWhenTickReturnsNil() {
+        var d = ResizeDebounce()
+        XCTAssertFalse(d.hasPending)
+        d.note(cols: 80, rows: 24, at: t0.addingTimeInterval(10))
+        XCTAssertNil(d.tick(at: t0))                                  // wall clock earlier than the note
+        XCTAssertTrue(d.hasPending)
+        let out = d.tick(at: t0.addingTimeInterval(10.125))
+        XCTAssertEqual(out?.cols, 80); XCTAssertEqual(out?.rows, 24)
+        XCTAssertFalse(d.hasPending)
+    }
+
+    // MARK: isLiveWindowResize
+
+    func testLiveWindowResizeClassification() {
+        // Divider / Stage Manager drag: width changes, not a swap.
+        XCTAssertTrue(isLiveWindowResize(previous: (1024, 768), current: (678, 768)))
+        // Height-only change (Stage Manager) counts too.
+        XCTAssertTrue(isLiveWindowResize(previous: (1024, 768), current: (1024, 600)))
+        // Rotation swaps width and height: short window.
+        XCTAssertFalse(isLiveWindowResize(previous: (1024, 768), current: (768, 1024)))
+        // Keyboard-only change leaves the window alone.
+        XCTAssertFalse(isLiveWindowResize(previous: (1024, 768), current: (1024, 768)))
+        // First event / no window.
+        XCTAssertFalse(isLiveWindowResize(previous: nil, current: (1024, 768)))
+        XCTAssertFalse(isLiveWindowResize(previous: (1024, 768), current: nil))
+        // Square window: a "swap" is the same size, so unchanged.
+        XCTAssertFalse(isLiveWindowResize(previous: (800, 800), current: (800, 800)))
     }
 }
