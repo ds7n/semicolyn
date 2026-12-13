@@ -505,7 +505,10 @@ struct TerminalScreen: UIViewRepresentable {
                 cellWidth: Double(cellW), cellHeight: Double(cellH),
                 cols: cols, rows: rows, topRow: terminal.topVisibleRow,
                 contentOffsetY: Double(terminal.contentOffset.y),
-                viewWidth: Double(terminal.bounds.width), scrollGain: gain)
+                viewWidth: Double(terminal.bounds.width), scrollGain: gain,
+                // The same decision the restore-keyboard hook acts on at the end of the tap.
+                keyboardHidden: keyboardRestoreAction(isFirstResponder: terminal.isFirstResponder,
+                                                      keyboardVisible: keybarAccessory?.window != nil) != .none)
         }
 
         // Grid resize (rotation, layout) → remote window-change, debounced.
