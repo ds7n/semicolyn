@@ -50,9 +50,12 @@ public enum ConnectFailureCause: Equatable, Sendable {
 public enum ConnectFailureAction: Equatable, Sendable {
     /// Open the app's page in Settings so the user can allow Local Network.
     case openLocalNetworkSettings
-    /// Reserved: turn on the per-host older-algorithms option once it exists, so the
-    /// "needs older algorithms" message can point at it instead of promising it.
+    /// Turn on the host's older (Tier 2) algorithms and retry. Offered only while that
+    /// toggle is off; outdated (Tier 3) algorithms are never switched on this way.
     case allowOlderAlgorithms
+    /// Open the host's editor at its older-algorithms section, where the outdated (Tier 3)
+    /// toggle and its warning live.
+    case openAlgorithmSettings
     /// Open this one session over SSH instead of Mosh (the host stays set to Mosh).
     case connectWithSSHThisTime
 }
@@ -96,8 +99,10 @@ public struct ConnectFailure: Equatable, Sendable {
 ///     or `String(describing:)` of any other error).
 ///   - host: the host name or address that was dialed, to recognise a private or
 ///     `.local` target.
+///   - algorithms: which older algorithm tiers the failed attempt already allowed, so the
+///     "no common algorithm" next step moves on to the next tier instead of repeating.
 public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
-                                   host: String) -> ConnectFailure {
+                                   host: String, algorithms: AlgorithmPolicy = .modern) -> ConnectFailure {
     let raw = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
     let detail: String? = raw.isEmpty ? nil : raw
     let text = raw.lowercased()
@@ -118,12 +123,7 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
     }
 
     if text.contains("no common") || text.contains("unknown algorithm") {
-        return ConnectFailure(
-            cause: .noCommonAlgorithm, title: "Server needs older algorithms",
-            message: "This server only offers older security algorithms that semicolyn doesn't use by "
-                + "default. Support for allowing them for a single host is coming. Until then, "
-                + "update the server's SSH settings to offer current algorithms.",
-            nextAction: .allowOlderAlgorithms, rawDetail: detail)
+        return noCommonAlgorithmFailure(algorithms: algorithms, detail: detail)
     }
     if containsAny(text, ["failed to lookup address", "nodename nor servname", "name or service not known",
                           "name resolution", "no address associated", "could not resolve"]) {
@@ -154,6 +154,33 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
     return ConnectFailure(
         cause: .unknown, title: "Couldn't connect",
         message: "Something went wrong while connecting. Try again, and check Details if it keeps happening.",
+        rawDetail: detail)
+}
+
+/// "No algorithm in common": point at the next tier the host has not allowed yet. The core
+/// cannot say which tier would help, so Tier 2 (no warning) is offered first and Tier 3 is
+/// sent to the editor, where its warning is.
+private func noCommonAlgorithmFailure(algorithms: AlgorithmPolicy, detail: String?) -> ConnectFailure {
+    let title = "Server needs older algorithms"
+    if !algorithms.allowLegacy {
+        return ConnectFailure(
+            cause: .noCommonAlgorithm, title: title,
+            message: "This server only offers older security algorithms that semicolyn doesn't use by "
+                + "default. You can allow them for this host only.",
+            nextAction: .allowOlderAlgorithms, rawDetail: detail)
+    }
+    if !algorithms.allowDeprecated {
+        return ConnectFailure(
+            cause: .noCommonAlgorithm, title: title,
+            message: "Older algorithms are on for this host, but the server still needs outdated, weak "
+                + "ones (SHA-1). You can allow them in this host's settings, or update the server's "
+                + "SSH settings to offer current algorithms.",
+            nextAction: .openAlgorithmSettings, rawDetail: detail)
+    }
+    return ConnectFailure(
+        cause: .noCommonAlgorithm, title: title,
+        message: "No algorithm in common, even with older and outdated ones allowed. Update the "
+            + "server's SSH settings to offer current algorithms.",
         rawDetail: detail)
 }
 

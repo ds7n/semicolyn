@@ -117,14 +117,14 @@ final class ConnectFailureTests: XCTestCase {
         XCTAssertEqual(describe("Connection timeout").cause, .timeout)
     }
 
-    func testNoCommonAlgorithmMentionsOlderAlgorithmsAndPointsAt2bHook() {
+    func testNoCommonAlgorithmMentionsOlderAlgorithmsAndOffersAllowingThem() {
         let raw = "No common Kex algorithm - ours: [curve25519], theirs: [diffie-hellman-group1-sha1]"
         let f = describe(raw)
         XCTAssertEqual(f.cause, .noCommonAlgorithm)
         XCTAssertEqual(f.title, "Server needs older algorithms")
         XCTAssertEqual(f.nextAction, .allowOlderAlgorithms)
         XCTAssertTrue(f.message.contains("older security algorithms"), f.message)
-        XCTAssertTrue(f.message.contains("is coming"), f.message)
+        XCTAssertFalse(f.message.contains("is coming"), f.message)
         XCTAssertEqual(f.rawDetail, raw)
     }
 
