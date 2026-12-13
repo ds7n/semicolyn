@@ -19,7 +19,8 @@ private let publicKeyTypes: Set<String> = [
 /// corrupt record can never put secret bytes on screen or on the clipboard.
 public func publicKeyShareText(_ identity: Identity) -> String? {
     let line = identity.publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !line.contains("\n"), !line.contains("\r"),
+    // Scalar-level check: "\r\n" is ONE Character, so a Character search for "\n" misses it.
+    guard !line.unicodeScalars.contains(where: isControlOrLineBreak),
           !line.uppercased().contains("PRIVATE KEY") else { return nil }
     let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
     guard fields.count >= 2, publicKeyTypes.contains(String(fields[0])),
@@ -27,6 +28,15 @@ public func publicKeyShareText(_ identity: Identity) -> String? {
     if fields.count == 3 { return line }
     let comment = sanitizedComment(identity.displayName)
     return comment.isEmpty ? line : "\(line) \(comment)"
+}
+
+/// A control character (including ESC, DEL, CR, LF, NEL) or a Unicode line or
+/// paragraph separator: nothing that could end the line or drive a terminal.
+private func isControlOrLineBreak(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.properties.generalCategory {
+    case .control, .lineSeparator, .paragraphSeparator: return true
+    default: return false
+    }
 }
 
 extension KeyAlgorithm {
