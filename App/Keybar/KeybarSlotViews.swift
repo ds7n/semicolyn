@@ -79,7 +79,6 @@ struct TabSlotView: View {
     /// The session runs plain tmux (published by the VM): shows the long-press marker.
     let inTmux: Bool
     @Environment(\.theme) private var theme
-    @State private var showPaneMenu = false
 
     var body: some View {
         let secondaries = resolveSecondaries(for: .tab,
@@ -100,7 +99,6 @@ struct TabSlotView: View {
         .onLongPressGesture(minimumDuration: 0.4) { longPress() }
         .fixedKeySwipes(secondaries) { v in vm.keybar.emitSecondary(v) }
         .keyPressFeedback()
-        .paneMenu(isPresented: $showPaneMenu, vm: vm)
     }
 
     private func longPress() {
@@ -109,7 +107,7 @@ struct TabSlotView: View {
         switch action {
         case .paneMenu:
             InputClickFeedback.play()
-            showPaneMenu = true
+            vm.showingPaneMenu = true
         case .tab:
             InputClickFeedback.play()
             vm.keybar.tapTab()
@@ -119,32 +117,29 @@ struct TabSlotView: View {
 
 extension View {
     /// The tmux pane menu (Split Right, Split Down, New Window, Zoom, Close Pane with
-    /// a second confirmation), shown while `isPresented`. Shared by Tab's and the
-    /// pad's long press.
-    func paneMenu(isPresented: Binding<Bool>, vm: ConnectionViewModel) -> some View {
-        modifier(PaneMenuModifier(isPresented: isPresented, vm: vm))
+    /// a second confirmation), shown while `vm.showingPaneMenu`. Attach it to a view in the
+    /// app window (the session view); the keybar only raises the flag.
+    func paneMenu(vm: ConnectionViewModel) -> some View {
+        modifier(PaneMenuModifier(vm: vm))
     }
 }
 
 private struct PaneMenuModifier: ViewModifier {
-    @Binding var isPresented: Bool
-    let vm: ConnectionViewModel
-    /// Second step of "Close Pane": closing stops whatever runs in the pane (D-10).
-    @State private var confirmingClosePane = false
+    @ObservedObject var vm: ConnectionViewModel
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Pane", isPresented: $isPresented, titleVisibility: .visible) {
+            .confirmationDialog("Pane", isPresented: $vm.showingPaneMenu, titleVisibility: .visible) {
                 Button("Split Right") { vm.windowAction(.splitHorizontal) }
                 Button("Split Down") { vm.windowAction(.splitVertical) }
                 Button("New Window") { vm.windowAction(.newWindow) }
                 // tmux zoom is a toggle and the app does not track the zoom state, so the
                 // label names both directions.
                 Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
-                Button("Close Pane", role: .destructive) { confirmingClosePane = true }
+                Button("Close Pane", role: .destructive) { vm.confirmingClosePane = true }
                 Button("Cancel", role: .cancel) { }
             }
-            .confirmationDialog("Close this pane?", isPresented: $confirmingClosePane,
+            .confirmationDialog("Close this pane?", isPresented: $vm.confirmingClosePane,
                                 titleVisibility: .visible) {
                 Button("Close Pane", role: .destructive) { vm.windowAction(.closePane) }
                 Button("Cancel", role: .cancel) { }
@@ -684,7 +679,6 @@ struct PadView: View {
     @State private var heldSince: Date?                 // set on the first crossing; nil = not held
     @State private var lastTranslation: CGSize = .zero  // latest dx/dy, updated every onChanged
     @State private var repeatTimer: Timer?
-    @State private var showWindowMenu = false
 
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
@@ -717,10 +711,9 @@ struct PadView: View {
                 .onEnded { _ in
                     guard vm.tmuxOnScreen else { return }
                     DebugLog.shared.log(.keybar, "keybar:dpad longPress -> window menu")
-                    showWindowMenu = true
+                    vm.showingPaneMenu = true
                 }
         )
-        .paneMenu(isPresented: $showWindowMenu, vm: vm)
     }
 
     /// Fire the arrow for the current thumb direction, with the keyboard click on every
