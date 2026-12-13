@@ -15,11 +15,12 @@ func gestureContext(screen: GestureScreen = .plainTmux,
                     cellHeight: Double = 20,
                     contentOffsetY: Double? = nil,
                     viewWidth: Double = 400,
-                    scrollGain: Double = 1.0) -> GestureContext {
+                    scrollGain: Double = 1.0,
+                    keyboardHidden: Bool = false) -> GestureContext {
     GestureContext(screen: screen, mode: mode, appMouseOn: appMouseOn, multiWindow: multiWindow,
                    selection: selection, cellWidth: cellWidth, cellHeight: cellHeight,
                    cols: 40, rows: 30, topRow: 100, contentOffsetY: contentOffsetY ?? 100 * cellHeight,
-                   viewWidth: viewWidth, scrollGain: scrollGain)
+                   viewWidth: viewWidth, scrollGain: scrollGain, keyboardHidden: keyboardHidden)
 }
 
 func gp(_ x: Double, _ y: Double) -> GesturePoint { GesturePoint(x: x, y: y) }

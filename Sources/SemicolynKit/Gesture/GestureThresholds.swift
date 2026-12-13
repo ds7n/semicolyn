@@ -17,5 +17,10 @@ public enum GestureThresholds {
     /// Release velocity is measured over this trailing window.
     public static let velocityWindow: Double = 0.1
     public static let maxLinesPerEmit: Int = AltScreenScroll.maxCellsPerEmit
+    /// A selection handle held within this many points of the top or bottom edge of the
+    /// terminal auto-scrolls the local scrollback.
+    public static let autoScrollEdge: Double = 36
+    /// Time between auto-scroll steps while a handle is held at an edge.
+    public static let autoScrollInterval: Double = 0.06
     public static let flingFrameInterval: Double = 1.0 / 60.0
 }

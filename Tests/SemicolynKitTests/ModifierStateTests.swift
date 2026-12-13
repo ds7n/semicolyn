@@ -22,11 +22,11 @@ final class ModifierStateTests: XCTestCase {
 
     func testAltAndShiftAreOneShotNoLock() {
         var m = ModifierState()
-        m.armAlt()
+        m.toggleAlt()
         XCTAssertEqual(m.current(), KeyModifiers(option: true))
         m.consumeAfterKeystroke()
         XCTAssertFalse(m.current().option)         // cleared
-        m.armShift()
+        m.toggleShift()
         XCTAssertEqual(m.current(), KeyModifiers(shift: true))
         m.consumeAfterKeystroke()
         XCTAssertFalse(m.current().shift)
@@ -34,9 +34,30 @@ final class ModifierStateTests: XCTestCase {
 
     func testCombinedCtrlPlusAltBothOneShotClearOnConsume() {
         var m = ModifierState()
-        m.tapCtrl(); m.armAlt()
+        m.tapCtrl(); m.toggleAlt()
         XCTAssertEqual(m.current(), KeyModifiers(control: true, option: true))
         m.consumeAfterKeystroke()
         XCTAssertEqual(m.current(), KeyModifiers())  // both one-shot: cleared together
+    }
+
+    // A repeat flick disarms, for each of Alt and Shift; the other modifier is untouched.
+    func testRepeatFlickDisarmsAltAndShift() {
+        var m = ModifierState()
+        m.toggleAlt()
+        XCTAssertTrue(m.altArmed)
+        m.toggleAlt()
+        XCTAssertFalse(m.altArmed)
+        XCTAssertFalse(m.hasArmedModifier)
+        m.toggleShift(); m.toggleAlt()
+        m.toggleShift()
+        XCTAssertEqual(m.current(), KeyModifiers(option: true))
+        XCTAssertTrue(m.shiftArmed == false && m.altArmed)
+    }
+
+    // Disarmed by a repeat flick, a later flick arms again (no stuck state).
+    func testToggleThreeTimesIsArmed() {
+        var m = ModifierState()
+        m.toggleShift(); m.toggleShift(); m.toggleShift()
+        XCTAssertEqual(m.current(), KeyModifiers(shift: true))
     }
 }

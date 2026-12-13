@@ -64,12 +64,12 @@ final class GestureGeometryTests: XCTestCase {
         XCTAssertEqual(c.logLine,
                        "gesture:ctx screen=plainTmux mode=app appMouse=true multiWindow=true "
                        + "sel=2,101-8,103 cell=10.00x20.00 grid=40x30 top=100 offY=1995.50 "
-                       + "viewW=400.00 gain=1.80")
+                       + "viewW=400.00 gain=1.80 kbHidden=false")
         let raw = gestureContext(screen: .rawShell, mode: .local, appMouseOn: false, multiWindow: false)
         XCTAssertEqual(raw.logLine,
                        "gesture:ctx screen=rawShell mode=local appMouse=false multiWindow=false "
                        + "sel=none cell=10.00x20.00 grid=40x30 top=100 offY=2000.00 "
-                       + "viewW=400.00 gain=1.00")
+                       + "viewW=400.00 gain=1.00 kbHidden=false")
     }
 
     /// Review Focus 3: layout not ready (cell size 0) maps to column 0 of the top row.

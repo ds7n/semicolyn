@@ -88,15 +88,21 @@ public struct GestureContext: Equatable, Sendable {
     /// Lines per cell-height of finger travel (1.0, or `AltScreenScroll.scrollGain` for
     /// arrow / page-key scrolling).
     public var scrollGain: Double
+    /// The software keyboard is not showing (or the terminal lost focus), so a tap will
+    /// restore it. That tap is consumed by the restore: it never cycles a pane or moves the
+    /// cursor.
+    public var keyboardHidden: Bool
 
     public init(screen: GestureScreen, mode: GestureMode, appMouseOn: Bool, multiWindow: Bool,
                 selection: GestureSelection?, cellWidth: Double, cellHeight: Double,
-                cols: Int, rows: Int, topRow: Int, contentOffsetY: Double, viewWidth: Double, scrollGain: Double) {
+                cols: Int, rows: Int, topRow: Int, contentOffsetY: Double, viewWidth: Double, scrollGain: Double,
+                keyboardHidden: Bool = false) {
         self.screen = screen; self.mode = mode; self.appMouseOn = appMouseOn
         self.multiWindow = multiWindow; self.selection = selection
         self.cellWidth = cellWidth; self.cellHeight = cellHeight
         self.cols = cols; self.rows = rows; self.topRow = topRow; self.contentOffsetY = contentOffsetY
         self.viewWidth = viewWidth; self.scrollGain = scrollGain
+        self.keyboardHidden = keyboardHidden
     }
 
     /// One replay line logged at touch-down next to the `touch` lines, so a device log
@@ -105,7 +111,7 @@ public struct GestureContext: Equatable, Sendable {
         let sel = selection.map { "\($0.start.col),\($0.start.row)-\($0.end.col),\($0.end.row)" } ?? "none"
         return "gesture:ctx screen=\(screen) mode=\(mode) appMouse=\(appMouseOn) multiWindow=\(multiWindow) "
             + "sel=\(sel) cell=\(Self.f2(cellWidth))x\(Self.f2(cellHeight)) grid=\(cols)x\(rows) "
-            + "top=\(topRow) offY=\(Self.f2(contentOffsetY)) viewW=\(Self.f2(viewWidth)) gain=\(Self.f2(scrollGain))"
+            + "top=\(topRow) offY=\(Self.f2(contentOffsetY)) viewW=\(Self.f2(viewWidth)) gain=\(Self.f2(scrollGain)) kbHidden=\(keyboardHidden)"
     }
 
     private static func f2(_ v: Double) -> String { String(format: "%.2f", v) }
@@ -128,6 +134,9 @@ public enum GestureIntent: Equatable, Sendable {
     case setSelection(start: GestureCell, end: GestureCell, loupe: GesturePoint)
     case endSelectionDrag(GesturePoint, showMenu: Bool)
     case switchWindow(delta: Int)
+    /// A window swipe is past the commit distance (`delta` -1 previous / +1 next): show the
+    /// edge cue on that side. `delta` 0 clears the cue (swipe released or backed off).
+    case swipeCue(delta: Int)
     /// Positive `lines` = finger moved down = reveal OLDER content.
     case scroll(lines: Int, at: GestureCell)
 }

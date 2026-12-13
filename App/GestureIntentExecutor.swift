@@ -26,6 +26,8 @@ final class GestureIntentExecutor: NSObject {
     /// The magnifier shown while dragging a selection handle; added to the terminal's
     /// superview on first show, removed in `detach()`.
     private lazy var loupe: SelectionLoupeView? = SelectionLoupeView()
+    /// The edge cue shown while a window swipe is past the commit distance.
+    private lazy var swipeCue: WindowSwipeCueView? = WindowSwipeCueView()
     /// Inclusive selection, absolute rows; nil when none.
     private(set) var selection: GestureSelection?
     /// The long-pressed cell the open menu's Select acts on, and where that menu opened.
@@ -47,6 +49,8 @@ final class GestureIntentExecutor: NSObject {
     func detach() {
         loupe?.removeFromSuperview()
         loupe = nil
+        swipeCue?.removeFromSuperview()
+        swipeCue = nil
         if let editMenu { terminal?.removeInteraction(editMenu) }
         editMenu = nil
     }
@@ -66,9 +70,7 @@ final class GestureIntentExecutor: NSObject {
             selectWord(at: cell, in: view)
             presentMenu(at: p, in: view)
         case let .selectLine(row, p):
-            let cols = max(view.gridSize.cols, 1)
-            apply(start: GestureCell(col: 0, row: row), end: GestureCell(col: cols - 1, row: row), in: view)
-            presentMenu(at: p, in: view)
+            selectLine(row: row, at: p, in: view)
         case .clearSelection:
             view.selectNone()
             selection = nil
@@ -85,7 +87,14 @@ final class GestureIntentExecutor: NSObject {
         case let .endSelectionDrag(p, showMenu):
             loupe?.hide()
             if showMenu { presentMenu(at: p, in: view) }
+        case let .swipeCue(delta):
+            // Crossing the commit distance is felt as well as seen; backing off is silent.
+            if delta != 0 { UISelectionFeedbackGenerator().selectionChanged() }
+            swipeCue?.show(delta: delta, over: view)
         case let .switchWindow(delta):
+            // The commit itself: a firmer tick than the cue's, so a switch is never silent.
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            swipeCue?.show(delta: 0, over: view)
             onScreenTmux()?.onSwitchWindow(delta: delta)
             // A different window is drawn; a selection would cover unrelated text.
             view.selectNone()
@@ -195,6 +204,44 @@ final class GestureIntentExecutor: NSObject {
         selection = GestureSelection(start: start, end: end)
     }
 
+    /// Triple tap: the whole row, or under tmux the part of it inside the tapped pane
+    /// (`paneRowBounds`, from the local buffer: tmux's vertical border glyph on each side).
+    private func selectLine(row: Int, at p: GesturePoint, in view: TerminalView) {
+        let cols = max(view.gridSize.cols, 1)
+        var start = 0, end = cols - 1
+        if onScreenTmux() != nil, let cells = view.viewportCellTexts(row: row - view.topVisibleRow) {
+            let touched = min(max(0, Int(p.x / cellWidth(of: view))), cols - 1)
+            let b = paneRowBounds(cells: cells, col: touched)
+            start = b.start
+            end = min(b.end, cols - 1)
+        }
+        apply(start: GestureCell(col: start, row: row), end: GestureCell(col: end, row: row), in: view)
+        presentMenu(at: p, in: view)
+    }
+
+    /// One cell's width in points, measured as the gesture context does (the terminal font's
+    /// "W" advance snapped to the pixel grid), falling back to the grid's average.
+    private func cellWidth(of view: TerminalView) -> Double {
+        let scale = UIScreen.main.scale
+        let advance = ("W" as NSString).size(withAttributes: [.font: view.font]).width
+        if advance > 0 { return Double(max(1, (advance * scale).rounded() / scale)) }
+        return Double(view.bounds.width) / Double(max(view.gridSize.cols, 1))
+    }
+
+    /// Select All (raw shell only): the whole buffer, scrollback included. SwiftTerm's own
+    /// `selectAll` makes the selection; the recorded extents (last row from the scroll
+    /// content height) only drive handle hit-testing and "tap inside the selection".
+    private func selectAll(in view: TerminalView) {
+        let cols = max(view.gridSize.cols, 1)
+        let rows = max(view.gridSize.rows, 1)
+        let cellH = view.caretFrame.height
+        let total = cellH > 0 ? Int((view.contentSize.height / cellH).rounded()) : view.topVisibleRow + rows
+        let last = max(total, view.topVisibleRow + rows) - 1
+        view.selectAll()
+        selection = GestureSelection(start: GestureCell(col: 0, row: 0), end: GestureCell(col: cols - 1, row: last))
+        if let point = menuPoint { presentMenu(at: point, in: view) }
+    }
+
     /// Selects the sub-word under `cell` (absolute row), as a double-tap does.
     private func selectWord(at cell: GestureCell, in view: TerminalView) {
         let viewportRow = cell.row - view.topVisibleRow
@@ -240,34 +287,48 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
                              suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let view = terminal else { return UIMenu(children: suggestedActions) }
         var items: [UIMenuElement] = []
-        if view.hasActiveSelection {
-            items.append(UIAction(title: "Copy") { [weak view] _ in view?.copy(nil) })
-        } else if let cell = menuSelectCell, let point = menuPoint {
-            // iOS text views offer Select on a long press; it then reopens with Copy.
-            items.append(UIAction(title: "Select") { [weak self] _ in
-                guard let self, let view = self.terminal else { return }
-                self.selectWord(at: cell, in: view)
-                self.presentMenu(at: point, in: view)
-            })
-        }
         // The system's Paste, not a custom action: a `paste:` command sent through the
         // responder chain reads the clipboard without iOS's "Allow Paste" prompt, which a
         // custom action reading `UIPasteboard` triggers. It lands in
-        // `PaneTerminalView.paste(_:)`, which sanitizes, brackets and clears the selection.
-        // (`hasStrings` only detects text, so it never prompts.)
-        if UIPasteboard.general.hasStrings {
-            items.append(Self.systemPaste(in: suggestedActions)
-                ?? UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:))))
-        }
-        // Custom command after the system ones (HIG). Acts on tmux's active pane.
-        if onScreenTmux() != nil {
-            items.append(UIAction(title: "Zoom Pane") { [weak self] _ in
-                guard let self else { return }
-                self.onScreenTmux()?.onZoomPane()
-                // Zooming redraws the pane, so a selection would cover different text.
-                self.terminal?.selectNone()
-                self.selection = nil
-            })
+        // `PaneTerminalView.paste(_:)`, which sanitizes, brackets when the program asked
+        // for it, and clears the selection. (`hasStrings` only detects text, so it never
+        // prompts.)
+        let entries = terminalMenuItems(
+            hasSelection: view.hasActiveSelection,
+            canSelectWord: menuSelectCell != nil && menuPoint != nil,
+            clipboardHasText: UIPasteboard.general.hasStrings,
+            tmuxOnScreen: onScreenTmux() != nil,
+            localScrollback: hooks.mode() == .localScroll)
+        for entry in entries {
+            switch entry {
+            case .copy:
+                items.append(UIAction(title: "Copy") { [weak view] _ in view?.copy(nil) })
+            case .select:
+                // iOS text views offer Select on a long press; it then reopens with Copy.
+                guard let cell = menuSelectCell, let point = menuPoint else { continue }
+                items.append(UIAction(title: "Select") { [weak self] _ in
+                    guard let self, let view = self.terminal else { return }
+                    self.selectWord(at: cell, in: view)
+                    self.presentMenu(at: point, in: view)
+                })
+            case .selectAll:
+                items.append(UIAction(title: "Select All") { [weak self] _ in
+                    guard let self, let view = self.terminal else { return }
+                    self.selectAll(in: view)
+                })
+            case .paste:
+                items.append(Self.systemPaste(in: suggestedActions)
+                    ?? UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:))))
+            case .zoomPane:
+                // Custom command after the system ones (HIG). Acts on tmux's active pane.
+                items.append(UIAction(title: "Zoom Pane") { [weak self] _ in
+                    guard let self else { return }
+                    self.onScreenTmux()?.onZoomPane()
+                    // Zooming redraws the pane, so a selection would cover different text.
+                    self.terminal?.selectNone()
+                    self.selection = nil
+                })
+            }
         }
         return UIMenu(children: items.isEmpty ? suggestedActions : items)
     }

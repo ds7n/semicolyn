@@ -39,6 +39,19 @@ extension TerminalView {
                                   mouseReporting: s.mouseMode != .off)
     }
 
+    /// Whether the running program turned on bracketed paste (DEC private mode 2004). False
+    /// when no terminal is attached.
+    var bracketedPasteModeOn: Bool {
+        terminalInputStateSnapshot()?.bracketedPasteMode ?? false
+    }
+
+    /// Scroll to the live bottom (the prompt) when scrolled back into history, as typing
+    /// does. No-op on the alternate screen and at the bottom.
+    func scrollToLiveBottom() {
+        guard canScroll, scrollPosition < 1 else { return }
+        scroll(toPosition: 1)
+    }
+
     /// Every viewport row as one String per column (an unwritten or wide-continuation
     /// cell is "" or NUL), top first. One copy of the viewport.
     func viewportCellTexts() -> [[String]] {

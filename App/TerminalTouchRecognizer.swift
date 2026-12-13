@@ -102,6 +102,18 @@ final class TerminalTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDel
         scheduleTimer()
     }
 
+    /// A held selection handle auto-scrolled: the view's `topRow` and content offset moved, so
+    /// give the engine the fresh geometry. It answers with the selection for the finger's
+    /// new cell (the touch-down snapshot would still map it to the old row).
+    private func refreshAfterAutoScroll(_ intents: [GestureIntent]) {
+        guard engine.stateName == "draggingHandle",
+              intents.contains(where: { if case .scroll = $0 { return true }; return false }),
+              let fresh = makeContext() else { return }
+        let from = engine.stateName
+        let refreshed = engine.refreshContext(fresh)
+        onIntents(refreshed, from, engine.stateName, engine.lastReason)
+    }
+
     private func scheduleTimer() {
         if engine.nextDeadline == nil {
             stopTimers()
@@ -121,6 +133,7 @@ final class TerminalTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDel
             if !intents.isEmpty || from != engine.stateName {
                 onIntents(intents, from, engine.stateName, engine.lastReason)
             }
+            refreshAfterAutoScroll(intents)
         }
         scheduleTimer()
     }

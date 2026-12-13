@@ -135,7 +135,7 @@ struct KeybarView: View {
         switch slot {
         case .escPill:        EscPillView(vm: vm, onOpenSettings: { showingSettings = true })
         case .pad:            PadView(vm: vm, inTmux: vm.tmuxOnScreen)
-        case .modifier:       ModifierSlotView(ctrl: vm.keybar.modifiers.ctrl, vm: vm)
+        case .modifier:       ModifierSlotView(modifiers: vm.keybar.modifiers, vm: vm)
         case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.tmuxOnScreen)
         case .fn:             FnSlotView(mode: vm.fnState.mode, vm: vm)
         case .symbol(let s):  SymbolSlotView(symbol: s, vm: vm, keybarSettings: keybarSettings)

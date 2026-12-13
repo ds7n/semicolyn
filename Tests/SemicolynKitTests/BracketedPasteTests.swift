@@ -73,7 +73,8 @@ final class BracketedPasteTests: XCTestCase {
     func testControlBoundaries() {
         let input = "\u{08}\u{09}\u{0A}\u{0B}\u{0C}\u{0D}\u{0E}\u{1F}\u{20}\u{7E}\u{7F}"
         let out = SemicolynKit.bracketedPasteBytes(input, bracketed: false)
-        XCTAssertEqual(out, [0x09, 0x0A, 0x0D, 0x20, 0x7E])
+        // Unbracketed: the kept LF becomes CR (the CR after it stays: LF then CR is not CRLF).
+        XCTAssertEqual(out, [0x09, 0x0D, 0x0D, 0x20, 0x7E])
     }
 
     // BVA around C1: U+007F..U+009F dropped, U+00A0 (NBSP) kept.
@@ -92,5 +93,34 @@ final class BracketedPasteTests: XCTestCase {
     func testNonControlScalarsUnchanged() {
         let out = SemicolynKit.bracketedPasteBytes("git commit -m \"✅ ok\"", bracketed: true)
         XCTAssertEqual(out, start + Array("git commit -m \"✅ ok\"".utf8) + end)
+    }
+
+    // Unbracketed line endings: LF -> CR, CRLF -> one CR, lone CR kept, never LF, no markers.
+    func testUnbracketedLineFeedBecomesCarriageReturn() {
+        let out = SemicolynKit.bracketedPasteBytes("a\nb", bracketed: false)
+        XCTAssertEqual(out, [0x61, 0x0D, 0x62])
+    }
+
+    func testUnbracketedCRLFCollapsesToOneCarriageReturn() {
+        let out = SemicolynKit.bracketedPasteBytes("a\r\nb\r\n", bracketed: false)
+        XCTAssertEqual(out, [0x61, 0x0D, 0x62, 0x0D])
+    }
+
+    func testUnbracketedLoneCarriageReturnKept() {
+        let out = SemicolynKit.bracketedPasteBytes("a\rb", bracketed: false)
+        XCTAssertEqual(out, [0x61, 0x0D, 0x62])
+    }
+
+    // BVA: LF then CR is two line ends (only CR then LF is one); consecutive CRLFs stay two.
+    func testUnbracketedLFCRAndDoubleCRLF() {
+        XCTAssertEqual(SemicolynKit.bracketedPasteBytes("\n\r", bracketed: false), [0x0D, 0x0D])
+        XCTAssertEqual(SemicolynKit.bracketedPasteBytes("\r\n\r\n", bracketed: false), [0x0D, 0x0D])
+        XCTAssertEqual(SemicolynKit.bracketedPasteBytes("\n\n", bracketed: false), [0x0D, 0x0D])
+    }
+
+    // The bracketed path keeps line endings verbatim (the program reads the markers).
+    func testBracketedKeepsLineEndingsVerbatim() {
+        let out = SemicolynKit.bracketedPasteBytes("a\r\nb\nc", bracketed: true)
+        XCTAssertEqual(out, start + Array("a\r\nb\nc".utf8) + end)
     }
 }
