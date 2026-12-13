@@ -1666,9 +1666,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// The plain-language failure for an error thrown while connecting.
     private func failure(forError error: Error, host: String,
-                                verifier: TofuHostKeyVerifier?) -> ConnectFailure {
+                                verifier: TofuHostKeyVerifier?,
+                                algorithms: AlgorithmPolicy = .modern) -> ConnectFailure {
         guard let connectError = error as? ConnectError else {
-            return describeConnectFailure(kind: .other, rawMessage: String(describing: error), host: host)
+            return describeConnectFailure(kind: .other, rawMessage: String(describing: error), host: host,
+                                          algorithms: algorithms)
         }
         switch connectError {
         case .HostKeyRejected:
@@ -1680,7 +1682,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         case .Timeout:
             return describeConnectFailure(kind: .timeout, rawMessage: "", host: host)
         case .Transport(let message):
-            return describeConnectFailure(kind: .transport, rawMessage: message, host: host)
+            return describeConnectFailure(kind: .transport, rawMessage: message, host: host,
+                                          algorithms: algorithms)
         case .CertificateInvalid(let message):
             return describeConnectFailure(kind: .certificateInvalid, rawMessage: message, host: host)
         }
@@ -1725,6 +1728,95 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         lostSessionNoticePending = false
         connectFailure = failure
         state = .failed(failure.summary)
+    }
+
+    // MARK: - Older algorithms
+
+    /// The host the last connect attempt used, kept so the failure screen's older-algorithms
+    /// actions can change that host and try again.
+    private var algorithmRetryHost: Host?
+
+    /// After the handshake and before any password or key is sent: when the negotiated
+    /// algorithms include Tier 3 ones the user has not yet accepted for this host, asks
+    /// first. Returns the Tier 3 algorithm names in use (empty when none) so the banner can
+    /// follow sign-in, or nil when the user declined (the caller disconnects).
+    private func confirmOutdatedAlgorithms(conn: Connection, host: Host) async -> [String]? {
+        let inUse = conn.tier3InUse()
+        let acknowledged = host.semicolyn.value?.acknowledgedDeprecatedAlgorithms
+        let notice = tier3Notice(inUse: inUse, acknowledged: acknowledged)
+        DebugLog.shared.log(.connect, decisionLine(
+            "outdated-algorithms",
+            inputs: [("inUse", inUse.joined(separator: ",")), ("acknowledged", "\(acknowledged?.count ?? 0)")],
+            outputs: [("notice", "\(notice)")],
+            reason: nil))
+        switch notice {
+        case .none:
+            return []
+        case .banner:
+            return inUse
+        case .askThenBanner:
+            let accepted = await present(.outdatedAlgorithms(hostLabel: host.label, algorithms: inUse))
+            guard accepted else { return nil }
+            rememberOutdatedAlgorithms(inUse, hostID: host.id)
+            return inUse
+        }
+    }
+
+    /// Persists that the user accepted the Tier 3 warning for `names` on this host.
+    private func rememberOutdatedAlgorithms(_ names: [String], hostID: UUID) {
+        do {
+            guard var host = try AppStores.shared.hosts.allHosts().first(where: { $0.id == hostID }) else { return }
+            var cfg = host.semicolyn.value ?? SemicolynConfig()
+            cfg.acknowledgeDeprecatedAlgorithms(names)
+            host.semicolyn = .explicit(cfg)
+            try AppStores.shared.hosts.saveHost(host)
+            if lastSavedHost?.id == hostID { lastSavedHost = host }
+        } catch {
+            DebugLog.shared.log(.connect, "outdated-algorithms: couldn't remember the accepted warning (\(error))")
+        }
+    }
+
+    /// Posts the amber banner that stays up while Tier 3 algorithms carry the session.
+    private func showOutdatedAlgorithmsBanner(_ inUse: [String]) {
+        guard !inUse.isEmpty else { return }
+        postBanner(tier3Banner(inUse: inUse))
+    }
+
+    /// Failure-screen action: turn on this host's older (Tier 2) algorithms and try again.
+    /// Never turns on Tier 3, which is only reachable through the host editor's warning.
+    func allowOlderAlgorithmsAndRetry() {
+        guard let hostID = algorithmRetryHost?.id,
+              var host = (try? AppStores.shared.hosts.allHosts())?.first(where: { $0.id == hostID }) else { return }
+        var cfg = host.semicolyn.value ?? SemicolynConfig()
+        cfg.setAllowLegacyAlgorithms(true)
+        host.semicolyn = .explicit(cfg)
+        do {
+            try AppStores.shared.hosts.saveHost(host)
+        } catch {
+            DebugLog.shared.log(.connect, "older-algorithms: couldn't save the host (\(error))")
+            return
+        }
+        DebugLog.shared.log(.connect, "older-algorithms: Tier 2 allowed for \(logHost(host.hostName)) → retry")
+        retryAfterHostEdit(host: host)
+    }
+
+    /// The host as stored now (after the editor saved), for the failure screen's sheet.
+    func algorithmRetryHostFromStore() -> Host? {
+        guard let id = algorithmRetryHost?.id else { return nil }
+        return (try? AppStores.shared.hosts.allHosts())?.first { $0.id == id }
+    }
+
+    /// Connects again with the host as stored now, when the editor changed its algorithm
+    /// tiers from `algorithmsBefore` (an editor closed without a change retries nothing).
+    func retryAfterHostEdit(hostID: UUID, algorithmsBefore: AlgorithmPolicy) {
+        guard let host = (try? AppStores.shared.hosts.allHosts())?.first(where: { $0.id == hostID }),
+              resolveAlgorithmPolicy(host: host) != algorithmsBefore else { return }
+        retryAfterHostEdit(host: host)
+    }
+
+    private func retryAfterHostEdit(host: Host) {
+        lastSavedHost = host
+        freshConnect(host: host)
     }
 
     // MARK: - Host record
@@ -3024,6 +3116,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let port = resolvePort(host: savedHost, defaults: defaults)
         let addr = "\(savedHost.hostName):\(port)"
+        let algorithms = resolveAlgorithmPolicy(host: savedHost)
+        algorithmRetryHost = savedHost
         output.onExit = { [weak self] exit in self?.handleShellExit(exit, entry: "connect(saved)") }
         DebugLog.shared.log(.connect, "connect(saved): START addr=\(logHost(savedHost.hostName)):\(port) user=\(logUser(user))")
         Task {
@@ -3033,16 +3127,24 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 notify: { [weak self] text in self?.showNotice(text) })
             do {
                 let conn = try await SemicolynSSHCoreFFI.connect(
-                    addr: addr, allowLegacy: false, allowDeprecated: false,
+                    addr: addr, allowLegacy: algorithms.allowLegacy, allowDeprecated: algorithms.allowDeprecated,
                     keepalive: keepaliveConfig(host: savedHost, defaults: defaults),
                     verifier: verifier)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(saved): TCP+handshake OK, authenticating")
+                // Weak algorithms are confirmed before any password or key is sent.
+                guard let outdated = await confirmOutdatedAlgorithms(conn: conn, host: savedHost) else {
+                    guard sessionGeneration.isCurrent(attempt) else { return }
+                    DebugLog.shared.log(.connect, "connect(saved): outdated algorithms declined → back")
+                    cancelSignIn()
+                    return
+                }
                 let authResult = try await authenticate(conn: conn, user: user, host: savedHost, defaults: defaults, password: password)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 switch authResult {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(saved): auth SUCCESS")
+                    showOutdatedAlgorithmsBanner(outdated)
                 case .failed(let failure):
                     DebugLog.shared.log(.connect, "connect(saved): auth FAILED (\(failure.cause)) → .failed")
                     if failure.isPasswordProblem, !password.isEmpty,
@@ -3082,7 +3184,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch {
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(saved): THREW \(logServerText(String(describing: error))) → .failed")
-                failConnect(failure(forError: error, host: savedHost.hostName, verifier: verifier),
+                failConnect(failure(forError: error, host: savedHost.hostName, verifier: verifier,
+                                    algorithms: algorithms),
                             entry: "connect(saved)")
             }
         }
@@ -3138,6 +3241,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.connect, "connect(adhoc): START addr=\(logHost(host)):\(port.isEmpty ? "22" : port) user=\(logUser(user))")
         Task {
             var adhocVerifier: TofuHostKeyVerifier?
+            var algorithms = AlgorithmPolicy.modern
             do {
                 let portNum = Int(port) ?? 22
                 let hostRecord = try findOrCreateHost(hostName: host, port: portNum, user: user)
@@ -3147,17 +3251,26 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     present: { [weak self] prompt in await self?.present(prompt) ?? false },
                     notify: { [weak self] text in self?.showNotice(text) })
                 adhocVerifier = verifier
+                algorithms = resolveAlgorithmPolicy(host: hostRecord)
+                algorithmRetryHost = hostRecord
                 let conn = try await SemicolynSSHCoreFFI.connect(
-                    addr: addr, allowLegacy: false, allowDeprecated: false,
+                    addr: addr, allowLegacy: algorithms.allowLegacy, allowDeprecated: algorithms.allowDeprecated,
                     keepalive: keepaliveConfig(host: hostRecord, defaults: defaults),
                     verifier: verifier)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(adhoc): TCP+handshake OK, authenticating")
+                guard let outdated = await confirmOutdatedAlgorithms(conn: conn, host: hostRecord) else {
+                    guard sessionGeneration.isCurrent(attempt) else { return }
+                    DebugLog.shared.log(.connect, "connect(adhoc): outdated algorithms declined → back")
+                    cancelSignIn()
+                    return
+                }
                 let authResult = try await authenticate(conn: conn, user: user, host: hostRecord, defaults: defaults, password: password)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 switch authResult {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(adhoc): auth SUCCESS")
+                    showOutdatedAlgorithmsBanner(outdated)
                 case .failed(let failure):
                     DebugLog.shared.log(.connect, "connect(adhoc): auth FAILED (\(failure.cause)) → .failed")
                     failConnect(failure, entry: "connect(adhoc)")
@@ -3191,7 +3304,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch {
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(adhoc): THREW \(logServerText(String(describing: error))) → .failed")
-                failConnect(failure(forError: error, host: host, verifier: adhocVerifier),
+                failConnect(failure(forError: error, host: host, verifier: adhocVerifier,
+                                    algorithms: algorithms),
                             entry: "connect(adhoc)")
             }
         }

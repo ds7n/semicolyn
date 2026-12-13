@@ -27,6 +27,10 @@ struct SessionView: View {
     var resume: ResumeAction?
 
     @StateObject private var vm = ConnectionViewModel()
+    /// The host being edited from the older-algorithms failure (nil = no editor sheet).
+    @State private var algorithmEditorHost: IdentifiableHost?
+    @State private var algorithmEditorHostID: UUID?
+    @State private var algorithmEditorPolicy = AlgorithmPolicy.modern
     @StateObject private var hardwareKeyboard = HardwareKeyboardMonitor()
     /// Observed so a font-face/size change in the Terminal settings picker
     /// invalidates `body` and re-applies live to the active terminal (via
@@ -292,9 +296,22 @@ struct SessionView: View {
                 case let .mismatch(hostLabel, keyType, stored, offered):
                     MismatchModal(hostLabel: hostLabel, keyType: keyType, stored: stored,
                                   offered: offered, onDecision: { vm.resolvePrompt($0) })
+                case let .outdatedAlgorithms(hostLabel, algorithms):
+                    OutdatedAlgorithmsModal(hostLabel: hostLabel, algorithms: algorithms,
+                                            onDecision: { vm.resolvePrompt($0) })
                 }
             }
             .interactiveDismissDisabled()
+        }
+        // Host editor opened from the "needs older algorithms" failure, at its older-algorithms
+        // section. Saving there and closing it tries the connection again.
+        .sheet(item: $algorithmEditorHost, onDismiss: {
+            if let id = algorithmEditorHostID {
+                vm.retryAfterHostEdit(hostID: id, algorithmsBefore: algorithmEditorPolicy)
+            }
+            algorithmEditorHostID = nil
+        }) { wrapper in
+            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: true)
         }
         // Keyboard-interactive sign-in (one-time codes, PAM prompts). Closing it by
         // swipe cancels the attempt.
@@ -470,6 +487,15 @@ struct SessionView: View {
 
     /// Connects with what the host already has (a key or a stored password), or shows the
     /// password form when it has neither. Also what Retry runs.
+    /// Opens this host's editor at its older-algorithms section (the failure screen's
+    /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
+    private func openAlgorithmEditor() {
+        guard let stored = vm.algorithmRetryHostFromStore() else { return }
+        algorithmEditorHostID = stored.id
+        algorithmEditorPolicy = resolveAlgorithmPolicy(host: stored)
+        algorithmEditorHost = IdentifiableHost(stored)
+    }
+
     private func connectFromCredentials() {
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         let storedPassword = storedPassword()
@@ -548,7 +574,9 @@ struct SessionView: View {
                     Section {
                         if let failure = vm.connectFailure {
                             ConnectFailureView(failure: failure, centered: false,
-                                               onConnectWithSSH: { vm.connectWithSSHThisTime() })
+                                               onConnectWithSSH: { vm.connectWithSSHThisTime() },
+                                               onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
                         } else {
                             Text(message)
                                 .font(.caption)
@@ -637,7 +665,9 @@ struct SessionView: View {
                     Group {
                         if let failure = vm.connectFailure {
                             ConnectFailureView(failure: failure,
-                                               onConnectWithSSH: { vm.connectWithSSHThisTime() })
+                                               onConnectWithSSH: { vm.connectWithSSHThisTime() },
+                                               onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
                         } else {
                             Text(message)
                                 .multilineTextAlignment(.center)
