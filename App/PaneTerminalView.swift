@@ -103,12 +103,20 @@ final class PaneTerminalView: TerminalView {
         .none
     }
 
+    /// Delivers pasted bytes to the connection (set by the mount). The connection drives the
+    /// predictor's paste gate (pasted text is never learned) for bytes sent this way, which
+    /// does not depend on the bytes carrying bracketed-paste markers.
+    var onPaste: (([UInt8]) -> Void)?
+
     // SwiftTerm's own `paste:` (reachable from the system Paste command) sends the clipboard
     // unfiltered, so an embedded `ESC[201~` could end the paste early (security audit H2).
-    // Send it through the same sanitizing, always-bracketed path as the edit menu and ⌘V.
+    // Send it through the same sanitizing path as the edit menu and ⌘V. Markers go out only
+    // while the program has bracketed paste (mode 2004) on; otherwise the text is sent bare,
+    // with line endings as CR, so a password prompt or a plain shell gets exactly the text.
     override func paste(_ sender: Any?) {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        send(SemicolynKit.bracketedPasteBytes(text, bracketed: true))
+        let bytes = SemicolynKit.bracketedPasteBytes(text, bracketed: bracketedPasteModeOn)
+        if let onPaste { onPaste(bytes) } else { send(bytes) }
         selectNone()
     }
 

@@ -674,6 +674,22 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.input, "input:keyboard bytes=\(bytes.count)")
     }
 
+    /// Pasted text (already sanitized and, when the program asked for it, bracketed). Sent
+    /// straight to the transport, not through the keybar router (an armed modifier must not
+    /// rewrite a one-character paste), with the predictor's L3 paste gate driven here: the
+    /// tracker treats the whole chunk as pasted whether or not it carries bracketed-paste
+    /// markers, so pasted text is never learned.
+    func sendPaste(_ bytes: [UInt8]) {
+        pasteInFlight = true
+        defer { pasteInFlight = false }
+        sendTerminalInput(bytes)
+        DebugLog.shared.log(.input, "input:paste bytes=\(bytes.count)")
+    }
+
+    /// True only while `sendPaste` is delivering a paste; `observePredictorInput` then folds
+    /// the bytes with `observePaste`.
+    private var pasteInFlight = false
+
     /// Route terminal keystrokes to the active transport: the Mosh session, else the
     /// raw-PTY channel.
     func sendTerminalInput(_ bytes: [UInt8]) {
@@ -2794,7 +2810,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
-        for committed in tracker.observe(bytes) {
+        let committedTokens = pasteInFlight ? tracker.observePaste(bytes) : tracker.observe(bytes)
+        for committed in committedTokens {
             pendingLineTokens.append(committed)
         }
         // Secret-exclusion drop-gate trace (audit 2026-07-19: these gates were previously

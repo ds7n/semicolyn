@@ -179,6 +179,35 @@ public struct InputTokenTracker: Equatable, Sendable {
         return committed
     }
 
+    /// Enter paste suppression (L3): tokens are tracked for prefix context but never
+    /// emitted or learned until ``endPaste()``. Called by the App for every paste it
+    /// sends, so the gate does not depend on the bytes carrying bracketed-paste markers
+    /// (a program with mode 2004 off gets none). The markers, when present, drive the
+    /// same transitions, so calling both is harmless.
+    public mutating func beginPaste() {
+        withinPaste = true
+        editBuffer.markUnusable()
+    }
+
+    /// Leave paste suppression. A word still open at the end of the paste is dropped
+    /// (and counted), so pasted text never reaches the next typed token.
+    public mutating func endPaste() {
+        if withinPaste {
+            if !current.isEmpty { droppedInPaste += 1 }
+            current = ""
+        }
+        withinPaste = false
+    }
+
+    /// Fold the bytes of one paste: ``beginPaste()``, ``observe(_:)``, ``endPaste()``.
+    /// Bracketed or not, nothing in `bytes` is ever returned as a committed token.
+    public mutating func observePaste(_ bytes: [UInt8]) -> [CommittedToken] {
+        beginPaste()
+        let committed = observe(bytes)
+        endPaste()
+        return committed
+    }
+
     /// C0 control bytes that represent a user editing gesture we cannot faithfully
     /// replay (no cursor model): treated as a line-context reset in `.ground`.
     private static let editingC0: Set<UInt8> = [0x17, 0x15, 0x0b, 0x01, 0x03, 0x05]  // Ctrl-W/U/K/A/C/E
@@ -446,14 +475,9 @@ public struct InputTokenTracker: Equatable, Sendable {
         case .responseOrFormat:
             break   // swallow, `current` untouched
         case .pasteEnter:
-            withinPaste = true
-            editBuffer.markUnusable()
+            beginPaste()
         case .pasteExit:
-            if withinPaste {
-                if !current.isEmpty { droppedInPaste += 1 }
-                current = ""
-            }
-            withinPaste = false
+            endPaste()
         }
     }
 

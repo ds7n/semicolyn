@@ -89,6 +89,8 @@ struct TerminalScreen: UIViewRepresentable {
         // Prime once at mount so a terminal that starts on the alt-screen (reattach
         // into a running vim/Claude) is correct from frame one.
         context.coordinator.modeTracker.recompute(modes: terminal.inputModes)
+        // Paste goes to the connection directly so its predictor paste gate is driven.
+        terminal.onPaste = { [weak vm = vm] bytes in vm?.sendPaste(bytes) }
         // Our keybar IS the terminal's input accessory view now (a real UIInputView
         // audio-feedback context, so `playInputClick()` fires). This replaces both
         // SwiftTerm's built-in bar and the old `.safeAreaInset` keybar mount.
