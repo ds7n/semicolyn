@@ -45,12 +45,12 @@ public let moshServerMissingReason =
 
 /// mosh-server answered, but not in a form the app can use.
 public let moshServerUnreadableReason =
-    "mosh-server replied in a way semicolyn couldn't read. "
+    "mosh-server replied in a way Semicolyn couldn't read. "
     + "Check that mosh is installed correctly on the server."
 
 /// No numeric address to start the UDP session against.
 public func moshUnresolvedReason(hostName: String) -> String {
-    "semicolyn couldn't find an address for \(hostName) to start Mosh. Check the host name."
+    "Semicolyn couldn't find an address for \(hostName) to start Mosh. Check the host name."
 }
 
 /// Mosh was running (or starting) and stopped before it connected, and the session

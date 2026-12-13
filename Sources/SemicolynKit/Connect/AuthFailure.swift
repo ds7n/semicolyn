@@ -41,7 +41,7 @@ public func describeAuthFailure(outcome: AuthSequenceOutcome, remainingMethods: 
     if outcome.result == .partialSuccess {
         let message = keyboardTried
             ? "The server accepted the first step but not the next one. Try again and check each answer."
-            : "The server accepted the first step and wants another one that semicolyn can't do"
+            : "The server accepted the first step and wants another one that Semicolyn can't do"
               + (remainingMethods.isEmpty ? "." : " (it asked for \(englishList(remainingMethods.map(methodLabel)))).")
         return ConnectFailure(cause: .secondFactorIncomplete, title: "More sign-in steps needed",
                               message: message)

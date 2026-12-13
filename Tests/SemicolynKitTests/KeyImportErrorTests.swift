@@ -35,11 +35,11 @@ final class KeyImportErrorTests: XCTestCase {
     func testOtherUnsupportedFormatNamesTheFormat() {
         XCTAssertEqual(
             KeyImportError.unsupportedFormat("PEM key encrypted with AES-256-CBC").message,
-            "semicolyn can't import this key format (PEM key encrypted with AES-256-CBC). Export it as an OpenSSH key and try again.")
+            "Semicolyn can't import this key format (PEM key encrypted with AES-256-CBC). Export it as an OpenSSH key and try again.")
     }
 
     func testUnsupportedAlgorithmNamesIt() {
-        XCTAssertTrue(KeyImportError.unsupportedAlgorithm("dsa").message.hasPrefix("semicolyn doesn't support DSA keys."))
+        XCTAssertTrue(KeyImportError.unsupportedAlgorithm("dsa").message.hasPrefix("Semicolyn doesn't support DSA keys."))
         XCTAssertTrue(KeyImportError.unsupportedAlgorithm("ecdsa-sha2-nistp521").message.contains("ECDSA P-521"))
         XCTAssertTrue(KeyImportError.unsupportedAlgorithm("sk-ed25519").message.contains("sk-ed25519"))
     }

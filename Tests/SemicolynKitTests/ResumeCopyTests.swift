@@ -21,7 +21,7 @@ final class ResumeCopyTests: XCTestCase {
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .noStoredSecret, hadTmux: false).message,
                        "The saved details for this session are gone, so it can't be picked up again.")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .cannotResolveHost, hadTmux: false).message,
-                       "semicolyn couldn't find this host's address. Check your network, then try again.")
+                       "Semicolyn couldn't find this host's address. Check your network, then try again.")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h",
                                          cause: .serverSessionEnded(reason: "Mosh failed: Network exception: fake failure  - using SSH"),
                                          hadTmux: false).message,

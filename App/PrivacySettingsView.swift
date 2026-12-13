@@ -24,6 +24,9 @@ struct PrivacySettingsView: View {
     @State private var confirming = false
     @State private var purged = false
     @State private var purgeFailed = false
+    /// Try Again was tapped: the retry runs once the alert has gone away, so a second
+    /// failure can raise it again.
+    @State private var retryPurge = false
     /// The "Learned words" row: nil until the first read finishes.
     @State private var learnedWords: LearnedWordsValue?
 
@@ -152,10 +155,15 @@ struct PrivacySettingsView: View {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
         }
         .alert("Couldn't clear learned suggestions", isPresented: $purgeFailed) {
-            Button("Try Again") { InputClickFeedback.play(); Task { await purgeLearned() } }
+            Button("Try Again") { InputClickFeedback.play(); retryPurge = true }
             Button("Cancel", role: .cancel) { InputClickFeedback.play() }
         } message: {
             Text("Something went wrong removing them. Try again.")
+        }
+        .onChange(of: purgeFailed) { _, showing in
+            guard !showing, retryPurge else { return }
+            retryPurge = false
+            Task { await purgeLearned() }
         }
         .alert("Couldn't save", isPresented: Binding(
             get: { defaultsVM.saveError != nil },
