@@ -65,7 +65,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .environment(\.dismissSettings) { dismiss() }
+            .environment(\.dismissSettings, { dismiss() })
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { InputClickFeedback.play(); dismiss() }

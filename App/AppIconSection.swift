@@ -24,18 +24,18 @@ struct AppIconSection: View {
                 }
             }
             .padding(.vertical, 8)
+            .alert("Supporter icon", isPresented: Binding(get: { lockedIconName != nil },
+                                                          set: { if !$0 { lockedIconName = nil } })) {
+                Button("OK", role: .cancel) { InputClickFeedback.play() }
+            } message: {
+                Text("\(lockedIconName ?? "This icon") is a Supporter icon. Turn on Supporter preview at the bottom of this screen to use it.")
+            }
         } header: {
             Text("App Icon")
         } footer: {
             if icons.contains(where: { $0.isSupporter }) && !pro.isPro {
                 Text("Supporter icons unlock with Supporter preview.")
             }
-        }
-        .alert("Supporter icon", isPresented: Binding(get: { lockedIconName != nil },
-                                                      set: { if !$0 { lockedIconName = nil } })) {
-            Button("OK", role: .cancel) { InputClickFeedback.play() }
-        } message: {
-            Text("\(lockedIconName ?? "This icon") is a Supporter icon. Turn on Supporter preview at the bottom of this screen to use it.")
         }
     }
 
