@@ -20,6 +20,12 @@
 //! `host_key_list_excludes_unverifiable_cert_variants` test guards against
 //! re-adding it. This lifts when russh gains client-side host-cert verification.
 
+//! Known limit (upstream): russh verifies the server's host-key signature with the
+//! algorithm named in the signature blob, not the one negotiated, so a server could
+//! sign with a weaker RSA hash than the Tier-1 `rsa-sha2-*` we offered. Not patched
+//! here; a Tier-3 host key (`ssh-rsa`) is still flagged only when it is the negotiated
+//! name.
+
 use russh::keys::ssh_key::{Algorithm, EcdsaCurve, HashAlg};
 use russh::{cipher, compression, kex, mac, Preferred};
 use std::borrow::Cow;
@@ -544,6 +550,33 @@ mod tests {
                     sha1: true
                 }
             );
+        }
+    }
+
+    #[test]
+    fn swift_tier_lists_match_the_wire_names_offered() {
+        // The Swift side mirrors the Tier 2/3 names (it classifies a server's offer to
+        // pick the failure's next step). Fail when either side changes alone.
+        let swift = include_str!("../../../Sources/SemicolynKit/Connect/AlgorithmTiers.swift");
+        let block = swift
+            .split("// BEGIN TIERS")
+            .nth(1)
+            .and_then(|r| r.split("// END TIERS").next())
+            .expect("TIERS markers");
+        let mut in_swift: Vec<&str> = block.split('"').skip(1).step_by(2).collect();
+        in_swift.sort_unstable();
+        let mut in_rust: Vec<&str> = [T2_KEX, T2_CIPHER, T3_KEX, T3_MAC, T3_KEY].concat();
+        in_rust.sort_unstable();
+        assert_eq!(in_swift, in_rust);
+        // And per kind: each Swift entry sits in the matching tier/kind group.
+        assert!(block.contains("tier3: [AlgorithmKind: [String]]"));
+        for name in [T3_KEX, T3_MAC, T3_KEY].concat() {
+            let tier3 = block.split("tier3:").nth(1).unwrap();
+            assert!(tier3.contains(name), "{name} must be in Swift tier3");
+        }
+        let tier2 = block.split("tier3:").next().unwrap();
+        for name in [T2_KEX, T2_CIPHER].concat() {
+            assert!(tier2.contains(name), "{name} must be in Swift tier2");
         }
     }
 }

@@ -40,11 +40,45 @@ extension SemicolynConfig {
         if !on { acknowledgedDeprecatedAlgorithms = nil }
     }
 
+    /// This config with both toggles off and no accepted warnings (other settings kept).
+    public func resettingAlgorithms() -> SemicolynConfig {
+        var copy = self
+        copy.allowLegacyAlgorithms = nil
+        copy.allowDeprecatedAlgorithms = nil
+        copy.acknowledgedDeprecatedAlgorithms = nil
+        return copy
+    }
+
     /// Records that the user accepted the warning for `names` (kept sorted, no repeats).
+    ///
+    /// Acceptance is per algorithm name and accumulates (a union): accepting `ssh-rsa` on
+    /// one connect and `hmac-sha1` on another leaves both accepted, so a server that later
+    /// negotiates exactly those is not asked again, while any new name is.
     public mutating func acknowledgeDeprecatedAlgorithms(_ names: [String]) {
         let merged = Set(acknowledgedDeprecatedAlgorithms ?? []).union(names)
         acknowledgedDeprecatedAlgorithms = merged.isEmpty ? nil : merged.sorted()
     }
+}
+
+extension Inherited where T == SemicolynConfig {
+    /// The same reset applied to a host's `semicolyn` value (unset stays unset).
+    public func resettingAlgorithms() -> Inherited<SemicolynConfig> {
+        guard case .explicit(let cfg?) = self else { return self }
+        return .explicit(cfg.resettingAlgorithms())
+    }
+}
+
+/// `new` with its accepted outdated-encryption warnings forgotten when it points at a
+/// different server than `old` (host name or port changed): what the user accepted was
+/// for the old endpoint. The toggles themselves are kept.
+public func forgettingAcceptedAlgorithmsIfEndpointChanged(old: Host, new: Host) -> Host {
+    guard old.hostName != new.hostName || old.port.value != new.port.value,
+          case .explicit(var cfg?) = new.semicolyn,
+          cfg.acknowledgedDeprecatedAlgorithms != nil else { return new }
+    cfg.acknowledgedDeprecatedAlgorithms = nil
+    var out = new
+    out.semicolyn = .explicit(cfg)
+    return out
 }
 
 /// What to tell the user about the Tier 3 algorithms a handshake actually negotiated.

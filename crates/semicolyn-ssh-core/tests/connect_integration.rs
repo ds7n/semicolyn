@@ -149,8 +149,8 @@ async fn legacy_server_needs_tier3_not_just_tier2() {
         .unwrap_err();
         match err {
             ConnectError::Transport { message: msg } => assert!(
-                msg.to_lowercase().contains("no common"),
-                "legacy={legacy}: expected a no-common-algorithm error, got {msg:?}"
+                msg.contains("No common Kex algorithm"),
+                "legacy={legacy}: expected a no-common-Kex error, got {msg:?}"
             ),
             other => panic!("legacy={legacy}: expected Transport, got {other:?}"),
         }

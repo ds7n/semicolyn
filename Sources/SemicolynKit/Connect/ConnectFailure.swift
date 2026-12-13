@@ -14,6 +14,8 @@ public enum ConnectErrorKind: Equatable, Sendable {
     case certificateInvalid
     /// The handshake did not finish in time.
     case timeout
+    /// The core refused an outdated algorithm the user had not accepted.
+    case tier3NotAccepted
     /// Anything that is not a `ConnectError`.
     case other
 }
@@ -29,6 +31,8 @@ public enum ConnectFailureCause: Equatable, Sendable {
     /// No route to a private or `.local` address: usually the Local Network permission.
     case localNetworkDenied
     case noCommonAlgorithm
+    /// The core refused an outdated algorithm the user had not accepted.
+    case outdatedAlgorithmRefused
     case connectionClosed
     case certificateInvalid
     /// The server was reached and signed in to, but Mosh could not be started on it.
@@ -118,12 +122,18 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
         return timeoutFailure(detail)
     case .certificateInvalid:
         return certificateFailure(text: text, detail: detail)
+    case .tier3NotAccepted:
+        return ConnectFailure(
+            cause: .outdatedAlgorithmRefused, title: "Outdated encryption not accepted",
+            message: "semicolyn stopped because the server needed outdated encryption you haven't "
+                + "accepted. Connect again and choose Continue when asked, or update the server.",
+            rawDetail: detail)
     case .transport, .other:
         break
     }
 
     if text.contains("no common") || text.contains("unknown algorithm") {
-        return noCommonAlgorithmFailure(algorithms: algorithms, detail: detail)
+        return noCommonAlgorithmFailure(raw: raw, algorithms: algorithms, detail: detail)
     }
     if containsAny(text, ["failed to lookup address", "nodename nor servname", "name or service not known",
                           "name resolution", "no address associated", "could not resolve"]) {
@@ -157,31 +167,56 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
         rawDetail: detail)
 }
 
-/// "No algorithm in common": point at the next tier the host has not allowed yet. The core
-/// cannot say which tier would help, so Tier 2 (no warning) is offered first and Tier 3 is
-/// sent to the editor, where its warning is.
-private func noCommonAlgorithmFailure(algorithms: AlgorithmPolicy, detail: String?) -> ConnectFailure {
+/// "No algorithm in common": offer exactly the tier that gives this failure an algorithm
+/// in common, read from what the server offered. Tier 2 (no warning) is one tap; Tier 3
+/// goes through the editor, where its warning is, and never switches Tier 2 on the way.
+/// When the text can't be read, fall back to climbing the tiers one at a time.
+private func noCommonAlgorithmFailure(raw: String, algorithms: AlgorithmPolicy,
+                                      detail: String?) -> ConnectFailure {
     let title = "Server needs older algorithms"
-    if !algorithms.allowLegacy {
-        return ConnectFailure(
-            cause: .noCommonAlgorithm, title: title,
-            message: "This server only offers older security algorithms that semicolyn doesn't use by "
-                + "default. You can allow them for this host only.",
-            nextAction: .allowOlderAlgorithms, rawDetail: detail)
+    let tier2 = ConnectFailure(
+        cause: .noCommonAlgorithm, title: title,
+        message: "This server only offers older security algorithms that semicolyn doesn't use by "
+            + "default. You can allow them for this host only.",
+        nextAction: .allowOlderAlgorithms, rawDetail: detail)
+    let tier3 = ConnectFailure(
+        cause: .noCommonAlgorithm, title: title,
+        message: "This server needs outdated, weak algorithms (SHA-1). You can allow them in this "
+            + "host's settings, or update the server's SSH settings to offer current algorithms.",
+        nextAction: .openAlgorithmSettings, rawDetail: detail)
+    let neither = ConnectFailure(
+        cause: .noCommonAlgorithm, title: "Server's algorithms aren't supported",
+        message: "This server only offers algorithms semicolyn doesn't support (for example "
+            + "diffie-hellman-group1-sha1). Update the server's SSH settings to offer current algorithms.",
+        rawDetail: detail)
+    if let parsed = parseNoCommonAlgorithm(raw) {
+        switch algorithmHelp(for: parsed, policy: algorithms) {
+        case .tier2: return tier2
+        case .tier3: return tier3
+        case .neither: return neither
+        }
     }
-    if !algorithms.allowDeprecated {
-        return ConnectFailure(
-            cause: .noCommonAlgorithm, title: title,
-            message: "Older algorithms are on for this host, but the server still needs outdated, weak "
-                + "ones (SHA-1). You can allow them in this host's settings, or update the server's "
-                + "SSH settings to offer current algorithms.",
-            nextAction: .openAlgorithmSettings, rawDetail: detail)
-    }
+    if !algorithms.allowLegacy { return tier2 }
+    if !algorithms.allowDeprecated { return tier3 }
     return ConnectFailure(
         cause: .noCommonAlgorithm, title: title,
         message: "No algorithm in common, even with older and outdated ones allowed. Update the "
             + "server's SSH settings to offer current algorithms.",
         rawDetail: detail)
+}
+
+/// A failure after the user spent a while on the outdated-encryption warning: the server
+/// may simply have given up waiting, so a dropped connection says so.
+public func connectFailureAfterWarning(_ failure: ConnectFailure) -> ConnectFailure {
+    switch failure.cause {
+    case .connectionClosed, .unknown, .timeout:
+        return ConnectFailure(
+            cause: .connectionClosed, title: "Connection closed",
+            message: "The server closed the connection while waiting. Try again.",
+            rawDetail: failure.rawDetail)
+    default:
+        return failure
+    }
 }
 
 private func containsAny(_ text: String, _ needles: [String]) -> Bool {
