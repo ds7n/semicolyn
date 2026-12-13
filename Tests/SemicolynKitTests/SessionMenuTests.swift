@@ -42,6 +42,10 @@ final class SessionMenuTests: XCTestCase {
     func testSessionTitle() {
         XCTAssertEqual(sessionMenuTitle(hostLabel: "prod-web", transport: .mosh), "prod-web · Mosh")
         XCTAssertEqual(sessionMenuTitle(hostLabel: "pi", transport: .ssh), "pi · SSH")
+        XCTAssertEqual(sessionMenuTitle(hostLabel: "pi", transport: .ssh, tmuxSessionName: "main", showsTmux: true),
+                       "pi · SSH · tmux main")
+        XCTAssertEqual(sessionMenuTitle(hostLabel: "pi", transport: .mosh, tmuxSessionName: nil, showsTmux: true),
+                       "pi · Mosh · plain shell")
     }
 
     func testActiveSessionTransport() {

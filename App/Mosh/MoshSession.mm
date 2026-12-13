@@ -214,7 +214,7 @@ static void *reader_thread_main(void *ctx) {
     if (pipe(_inPipe) != 0 || pipe(_outPipe) != 0) {
         // Leave any partially-opened pipe for dealloc to sweep; report failure.
         pthread_mutex_unlock(&_lock);
-        [self fireEnd:@"Mosh connection failed  - using SSH"];
+        [self fireEnd:@""];
         return;
     }
 
@@ -262,7 +262,7 @@ static void *reader_thread_main(void *ctx) {
         pthread_mutex_unlock(&_lock);
         if (fin) { fclose(fin); } else if (inFd >= 0) { close(inFd); }
         if (fout) { fclose(fout); } else if (outFd >= 0) { close(outFd); }
-        [self fireEnd:@"Mosh connection failed  - using SSH"];
+        [self fireEnd:@""];
         return NULL;
     }
     setvbuf(fout, NULL, _IONBF, 0);  // unbuffered: every frame flushes to the pipe immediately
@@ -310,12 +310,11 @@ static void *reader_thread_main(void *ctx) {
     fclose(fout);   // closing the output write end makes the reader see EOF
 
     // On failure, surface the captured mosh error (the real cause) if we got one;
-    // otherwise the generic fallback string. On success (rc == 0), reason stays nil.
+    // otherwise an EMPTY string (a failure with no message). On success (rc == 0), reason stays nil,
+    // so nil = clean exit and non-nil = failure; the app words it (no UI copy in the bridge).
     NSString *endReason = nil;
     if (rc != 0) {
-        endReason = capturedErr.length > 0
-            ? [NSString stringWithFormat:@"Mosh failed: %@  - using SSH", capturedErr]
-            : @"Mosh connection failed  - using SSH";
+        endReason = capturedErr.length > 0 ? capturedErr : @"";
     }
     [self fireEnd:endReason];
     return NULL;

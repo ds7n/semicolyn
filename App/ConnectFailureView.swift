@@ -11,6 +11,8 @@ struct ConnectFailureView: View {
     let failure: ConnectFailure
     /// Centered for the full-screen failure state, leading-aligned inside a form.
     var centered = true
+    /// Runs "Connect with SSH this time" (offered when Mosh could not start on the host).
+    var onConnectWithSSH: (() -> Void)?
 
     @Environment(\.theme) private var theme
     @State private var showDetails = false
@@ -30,6 +32,17 @@ struct ConnectFailureView: View {
                     openAppSettings()
                 } label: {
                     Label("Open Settings", systemImage: "gearshape")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(theme.accent.primary))
+            }
+            if failure.nextAction == .connectWithSSHThisTime, let onConnectWithSSH {
+                Button {
+                    InputClickFeedback.play()
+                    onConnectWithSSH()
+                } label: {
+                    Text("Connect with SSH this time")
+                        .frame(minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(theme.accent.primary))

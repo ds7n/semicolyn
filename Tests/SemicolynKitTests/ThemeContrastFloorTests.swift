@@ -80,6 +80,16 @@ final class ThemeContrastFloorTests: XCTestCase {
         }
     }
 
+    /// Session banners: text on the fill of each severity (neutral, amber, red).
+    func testBannerFloor() {
+        for v in variants {
+            for severity in [BannerSeverity.neutral, .warning, .error] {
+                let c = bannerColors(severity: severity, theme: v.theme)
+                assertFloor("banner \(severity)", c.foreground, c.background, 4.5, theme: v.name)
+            }
+        }
+    }
+
     /// Red darker than green keeps a diff readable by lightness for red/green color blindness.
     func testLightRedDarkerThanGreen() {
         for v in variants where v.isLight {

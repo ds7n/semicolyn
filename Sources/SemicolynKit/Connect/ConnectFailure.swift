@@ -31,6 +31,8 @@ public enum ConnectFailureCause: Equatable, Sendable {
     case noCommonAlgorithm
     case connectionClosed
     case certificateInvalid
+    /// The server was reached and signed in to, but Mosh could not be started on it.
+    case moshUnavailable
     case unknown
     // Signing in
     case passwordNeeded
@@ -51,6 +53,8 @@ public enum ConnectFailureAction: Equatable, Sendable {
     /// Reserved: turn on the per-host older-algorithms option once it exists, so the
     /// "needs older algorithms" message can point at it instead of promising it.
     case allowOlderAlgorithms
+    /// Open this one session over SSH instead of Mosh (the host stays set to Mosh).
+    case connectWithSSHThisTime
 }
 
 /// A connection or sign-in failure in plain words: what happened, what to do next,
@@ -205,4 +209,13 @@ private func certificateFailure(text: String, detail: String?) -> ConnectFailure
     }
     return ConnectFailure(cause: .certificateInvalid, title: "Certificate problem",
                           message: message, rawDetail: detail)
+}
+
+/// A host set to Mosh whose server could not start Mosh: the specific reason, and a way
+/// to get in anyway. The session does not quietly use SSH instead, so this is the screen
+/// the user sees, with Retry (same attempt) and "Connect with SSH this time".
+public func moshSetupFailure(reason: String) -> ConnectFailure {
+    ConnectFailure(
+        cause: .moshUnavailable, title: "Mosh couldn't start", message: reason,
+        nextAction: .connectWithSSHThisTime, rawDetail: nil)
 }

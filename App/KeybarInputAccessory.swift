@@ -13,13 +13,15 @@ struct KeybarAccessoryRoot: View {
     @ObservedObject var vm: ConnectionViewModel
     @ObservedObject var keybarSettings: KeybarSettingsStore
     let theme: Theme
-    let hardwareKeyboardConnected: Bool
+    /// Observed by the keybar inside, so the bar follows a hardware keyboard being
+    /// attached or detached while the session is up.
+    let hardwareKeyboard: HardwareKeyboardMonitor
 
     var body: some View {
         VStack(spacing: 0) {
             PredictorStripView(vm: vm, predictorVM: vm.predictorVM)
             KeybarView(keybarSettings: keybarSettings, vm: vm,
-                       hardwareKeyboardConnected: hardwareKeyboardConnected)
+                       hardwareKeyboard: hardwareKeyboard)
         }
         // The flick preview bubble of whichever key is being flicked, drawn once here
         // from the key's published bounds so it can rise over the predictor strip
@@ -66,7 +68,7 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
     private let stripMeasureHost: UIHostingController<AnyView>
     private let barMeasureHost: UIHostingController<AnyView>
     private let keybarSettings: KeybarSettingsStore
-    private let hardwareKeyboardConnected: Bool
+    private let hardwareKeyboard: HardwareKeyboardMonitor
 
     /// Seed height for the initial frame before self-sizing corrects it (tightened
     /// keybar row ~33pt + the always-reserved predictor strip 18pt ≈ 51pt; 2026-07-24
@@ -81,14 +83,14 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
     init(vm: ConnectionViewModel,
          keybarSettings: KeybarSettingsStore,
          theme: Theme,
-         hardwareKeyboardConnected: Bool) {
+         hardwareKeyboard: HardwareKeyboardMonitor) {
         let root = KeybarAccessoryRoot(vm: vm, keybarSettings: keybarSettings,
                                        theme: theme,
-                                       hardwareKeyboardConnected: hardwareKeyboardConnected)
+                                       hardwareKeyboard: hardwareKeyboard)
         self.host = UIHostingController(rootView: root)
         self.vm = vm
         self.keybarSettings = keybarSettings
-        self.hardwareKeyboardConnected = hardwareKeyboardConnected
+        self.hardwareKeyboard = hardwareKeyboard
         // The hosting controller computes its own intrinsic size from the live SwiftUI
         // content; the input view then hugs it (see `intrinsicContentSize`).
         host.sizingOptions = .intrinsicContentSize
@@ -101,7 +103,7 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
             rootView: Self.stripMeasureRoot(vm: vm, theme: theme))
         self.barMeasureHost = UIHostingController(
             rootView: Self.barMeasureRoot(vm: vm, keybarSettings: keybarSettings, theme: theme,
-                                          hardwareKeyboardConnected: hardwareKeyboardConnected))
+                                          hardwareKeyboard: hardwareKeyboard))
         stripMeasureHost.view.backgroundColor = .clear
         barMeasureHost.view.backgroundColor = .clear
 
@@ -142,11 +144,11 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
         guard theme != host.rootView.theme, let vm else { return }
         host.rootView = KeybarAccessoryRoot(vm: vm, keybarSettings: keybarSettings,
                                             theme: theme,
-                                            hardwareKeyboardConnected: hardwareKeyboardConnected)
+                                            hardwareKeyboard: hardwareKeyboard)
         stripMeasureHost.rootView = Self.stripMeasureRoot(vm: vm, theme: theme)
         barMeasureHost.rootView = Self.barMeasureRoot(vm: vm, keybarSettings: keybarSettings,
                                                       theme: theme,
-                                                      hardwareKeyboardConnected: hardwareKeyboardConnected)
+                                                      hardwareKeyboard: hardwareKeyboard)
     }
 
     private static func stripMeasureRoot(vm: ConnectionViewModel, theme: Theme) -> AnyView {
@@ -155,9 +157,9 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
     }
 
     private static func barMeasureRoot(vm: ConnectionViewModel, keybarSettings: KeybarSettingsStore,
-                                       theme: Theme, hardwareKeyboardConnected: Bool) -> AnyView {
+                                       theme: Theme, hardwareKeyboard: HardwareKeyboardMonitor) -> AnyView {
         AnyView(KeybarView(keybarSettings: keybarSettings, vm: vm,
-                           hardwareKeyboardConnected: hardwareKeyboardConnected)
+                           hardwareKeyboard: hardwareKeyboard)
             .environment(\.theme, theme))
     }
 

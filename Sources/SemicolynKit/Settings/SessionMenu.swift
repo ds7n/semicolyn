@@ -24,10 +24,15 @@ public func sessionMenuButtonVisible(inShell: Bool,
     return hardwareKeyboardConnected && hideKeybarWithHardwareKeyboard
 }
 
-/// The Session section's title line: "<host> · <transport>", naming the transport
-/// actually carrying the session (a Mosh host that fell back to SSH reads "SSH").
-public func sessionMenuTitle(hostLabel: String, transport: Transport) -> String {
-    "\(hostLabel) · \(transport.displayName)"
+/// The Session section's title line: "<host> · <transport> · <tmux>", naming the transport
+/// actually carrying the session (a Mosh host that fell back to SSH reads "SSH") and
+/// whether tmux is running: "tmux <name>", or "plain shell" without it. With no tmux
+/// information (`tmuxSessionName` nil and `showsTmux` false) the line stops at the transport.
+public func sessionMenuTitle(hostLabel: String, transport: Transport,
+                             tmuxSessionName: String? = nil, showsTmux: Bool = false) -> String {
+    let base = "\(hostLabel) · \(transport.displayName)"
+    if let name = tmuxSessionName { return "\(base) · tmux \(name)" }
+    return showsTmux ? "\(base) · plain shell" : base
 }
 
 /// The transport carrying the live session: Mosh while a Mosh session is live,

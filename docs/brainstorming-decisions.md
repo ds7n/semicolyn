@@ -119,6 +119,7 @@ Two complementary input mechanisms central to the differentiation:
 | Reconnecting label | **Time since last successful frame / heartbeat**, counting up live (`last seen 4s ago` → `12s` → `1m 20s`). Anchors the user's expectation: how stale is the terminal they're looking at? |
 | Dismissal | Auto-dismisses when state returns to healthy. User can swipe to dismiss persistent issues (e.g., "I know it's still degraded, stop reminding me"); re-appears if state changes. |
 | Detailed status | Tap the banner → expanded view (latency, last roam, mosh frame counts, etc.). *Detailed design deferred.* |
+| Built (2026-12) | The collapsed banner ships: reconnecting, then lost after 30 s without a network path, with the live `last seen` counter, swipe-up dismiss (returns when the state changes), Retry / Disconnect, and auto-hide on recovery. It is driven by the device's network path; Mosh heartbeat age and latency states need bridge support and are not fed yet. All banners share one stack: at most two on screen, by priority, never drawn over each other, announced to VoiceOver. A session that ended stays visible with a banner that cannot be dismissed (neutral for a clean exit). |
 
 ### Cursor placement
 
@@ -293,7 +294,8 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Cold launch | Mosh state persists across cold launch as Sleeping; SSH does not (rolls to Recent). Auto-resume the last-foregrounded mosh on cold launch. |
 | Soft cap | 8 simultaneously Awake. 9th connect silently LRU-demotes an existing Awake to Sleeping. Sleeping count is unbounded. |
 | Memory pressure | LRU sweep of Awake → Sleeping until iOS pressure clears. |
-| Mosh resume | Resume token first; transparent fallback to fresh `mosh-server` bootstrap if server expired. Drop to Recent only on full failure. |
+| Mosh resume | Resume token first; fallback to a fresh `mosh-server` bootstrap if the server expired, **never silent** (2026-12): a banner says the previous session was gone and a new one started (and that tmux reattached, when it did). Drop to Recent only on full failure. |
+| Resume prompts | A saved session that needs a decision shows a **centered card on the screen** (host, why, what each button does), never a strip over a blank page. Title Case buttons: Try Again / Start New Session (or Reconnect to tmux) / Back to Hosts for a failed Mosh resume; Reconnect / Not Now for a saved SSH session. (2026-12) |
 | Disconnect swipe | Client-only abandon, mosh server times out naturally, tmux session preserved on host. Reconnect within window resumes same session. |
 | `anyUse` policy on wake | Honored literally, Face ID prompt fires on waking a sleeping session whose identity is `anyUse`. |
 | Banner under multi-connection | Banner remains single-subject (foreground only). Background-connection health surfaces as a picker-row dot (amber/red), no banner intrusion. |

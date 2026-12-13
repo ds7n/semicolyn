@@ -192,7 +192,7 @@ static NSString *stderrIdentity(void) {
     s.onEnd = ^(NSString *reason) { got = reason; [ended fulfill]; };
     [s start];
     [self waitForExpectations:@[ ended ] timeout:2.0];
-    XCTAssertEqualObjects(got, @"Mosh failed: Network exception: fake failure  - using SSH");
+    XCTAssertEqualObjects(got, @"Network exception: fake failure");
     [s stop];
 }
 

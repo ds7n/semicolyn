@@ -175,3 +175,15 @@ final class ConnectFailureTests: XCTestCase {
         XCTAssertFalse(net.isPasswordProblem)
     }
 }
+
+final class MoshSetupFailureTests: XCTestCase {
+    func testCarriesTheSpecificReasonAndOffersSSHThisTime() {
+        let f = moshSetupFailure(reason: moshServerMissingReason)
+        XCTAssertEqual(f.cause, .moshUnavailable)
+        XCTAssertEqual(f.title, "Mosh couldn't start")
+        XCTAssertEqual(f.message, moshServerMissingReason)
+        XCTAssertEqual(f.nextAction, .connectWithSSHThisTime)
+        XCTAssertFalse(f.isPasswordProblem)
+        XCTAssertFalse(f.message.contains("using SSH"))
+    }
+}
