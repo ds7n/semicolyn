@@ -618,7 +618,7 @@ struct DefaultsEditorView: View {
 // MARK: - Shared wording (host editor and Connection Defaults)
 
 /// "Use tmux" caption, shared by both editors.
-let useTmuxCaption = "Opens (or creates) a tmux session when you connect, so your work survives disconnects. Swipe to switch windows; long-press the arrow pad for panes. Needs tmux on the server."
+let useTmuxCaption = "Opens (or creates) a tmux session when you connect, so your work survives disconnects. Swipe to switch windows; long-press Tab for panes. Needs tmux on the server."
 
 /// tmux session name caption, shared by both editors.
 let tmuxSessionNameCaption = "Hosts with the same name share one session. Leave blank to use “semicolyn”."
