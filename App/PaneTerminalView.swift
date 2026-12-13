@@ -116,7 +116,15 @@ final class PaneTerminalView: TerminalView {
     override func paste(_ sender: Any?) {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
         let bytes = SemicolynKit.bracketedPasteBytes(text, bracketed: bracketedPasteModeOn)
-        if let onPaste { onPaste(bytes) } else { send(bytes) }
+        // Fail closed: an ungated send would let the predictor learn the pasted text, so with
+        // no handler the paste is dropped (and logged), never sent around the gate.
+        guard let onPaste else {
+            DebugLog.shared.log(.input, "paste:dropped reason=noHandler bytes=\(bytes.count)")
+            return
+        }
+        // The old path (`send`) snapped a scrolled-back view to the prompt; keep that.
+        scrollToLiveBottom()
+        onPaste(bytes)
         selectNone()
     }
 

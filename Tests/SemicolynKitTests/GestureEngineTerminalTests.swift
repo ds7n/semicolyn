@@ -49,16 +49,30 @@ final class GestureEngineTerminalTests: XCTestCase {
         XCTAssertEqual(d.up(55, 45, at: 1.1), [.restoreKeyboard, .tap(gc(5, 102))])
     }
 
-    func testTapThatOnlyRestoresTheKeyboardNeverCyclesOrClicks() {
-        for ctx in [mouseOffTmux(keyboardHidden: true),
-                    gestureContext(appMouseOn: true, keyboardHidden: true)] {
-            var d = GestureDriver(ctx)
-            d.down(55, 45, at: 1.0)
-            XCTAssertEqual(d.up(55, 45, at: 1.1), [.restoreKeyboard])
-            XCTAssertNil(d.engine.nextDeadline)
-            d.drainTicks()
-            XCTAssertEqual(d.intents, [.restoreKeyboard])
-        }
+    func testTapThatOnlyRestoresTheKeyboardNeverCyclesAPane() {
+        var d = GestureDriver(mouseOffTmux(keyboardHidden: true))
+        d.down(55, 45, at: 1.0)
+        XCTAssertEqual(d.up(55, 45, at: 1.1), [.restoreKeyboard])
+        XCTAssertNil(d.engine.nextDeadline)
+        d.drainTicks()
+        XCTAssertEqual(d.intents, [.restoreKeyboard])
+    }
+
+    /// The suppression covers only the pane cycle and the cursor move: a mouse click
+    /// (tmux mouse on, or a full-screen app that wants the mouse) still goes through, after
+    /// the keyboard restore.
+    func testKeyboardRestoringTapStillClicksWhereTheMouseIsOn() {
+        var tmux = GestureDriver(gestureContext(appMouseOn: true, keyboardHidden: true))
+        tmux.down(55, 45, at: 1.0)
+        XCTAssertEqual(tmux.up(55, 45, at: 1.1), [.restoreKeyboard, .tap(gc(5, 102))])
+
+        var app = GestureDriver(gestureContext(screen: .rawShell, mode: .app, appMouseOn: true, keyboardHidden: true))
+        app.down(55, 45, at: 1.0); app.up(55, 45, at: 1.1); app.drainTicks()
+        XCTAssertEqual(app.intents, [.restoreKeyboard, .tap(gc(5, 102))])
+
+        var appNoMouse = GestureDriver(gestureContext(screen: .rawShell, mode: .app, appMouseOn: false, keyboardHidden: true))
+        appNoMouse.down(55, 45, at: 1.0); appNoMouse.up(55, 45, at: 1.1); appNoMouse.drainTicks()
+        XCTAssertEqual(appNoMouse.intents, [.restoreKeyboard])
     }
 
     // MARK: TERM-2 raw cursor placement
@@ -201,7 +215,7 @@ final class GestureEngineTerminalTests: XCTestCase {
         XCTAssertEqual(d.engine.nextDeadline, 1.1 + 0.06)
         let out = d.tick(at: 1.1 + 0.06)
         guard case let .scroll(lines, _)? = out.first else { return XCTFail("expected scroll, got \(out)") }
-        XCTAssertGreaterThan(lines, 0)       // positive = older content
+        XCTAssertEqual(lines, 2)             // 10pt into the 36pt zone: positive = older content
         XCTAssertEqual(d.engine.nextDeadline, 1.1 + 0.06 + 0.06)
     }
 
@@ -210,7 +224,7 @@ final class GestureEngineTerminalTests: XCTestCase {
         dragEndHandle(&d, toY: 590, at: 1.1)     // view is 600pt tall
         let out = d.tick(at: 1.1 + 0.06)
         guard case let .scroll(lines, _)? = out.first else { return XCTFail("expected scroll, got \(out)") }
-        XCTAssertLessThan(lines, 0)
+        XCTAssertEqual(lines, -2)            // 10pt from the bottom: negative = newer content
     }
 
     func testStepSizeGrowsTowardTheEdgeAndIsBounded() {
@@ -223,6 +237,9 @@ final class GestureEngineTerminalTests: XCTestCase {
         XCTAssertEqual(firstStep(y: 35), 1)      // 1pt into the 36pt zone
         XCTAssertEqual(firstStep(y: 0), 3)       // at the edge
         XCTAssertEqual(firstStep(y: -50), 3)     // past the edge: capped
+        XCTAssertEqual(firstStep(y: 565), -1)    // bottom: 35pt from the edge, 1pt into the zone
+        XCTAssertEqual(firstStep(y: 600), -3)    // at the bottom edge
+        XCTAssertEqual(firstStep(y: 650), -3)    // past it: capped
     }
 
     func testNoAutoScrollJustOutsideTheEdgeZone() {
@@ -274,5 +291,66 @@ final class GestureEngineTerminalTests: XCTestCase {
     func testRefreshContextOutsideAHandleDragDoesNothing() {
         var d = rawWithSelection()
         XCTAssertEqual(d.engine.refreshContext(d.context), [])
+    }
+
+    // MARK: C3 second finger clears the swipe cue
+
+    func testSecondFingerDuringACuedSwipeClearsTheCue() {
+        var d = GestureDriver(gestureContext())
+        d.down(300, 100, at: 1.0)
+        XCTAssertEqual(d.move(100, 100, at: 1.5), [.swipeCue(delta: 1)])
+        XCTAssertEqual(d.down(100, 100, at: 1.6, touches: 2), [.swipeCue(delta: 0)])
+        XCTAssertEqual(d.engine.stateName, "twoFinger")
+    }
+
+    func testSecondFingerDuringAnUncuedSwipeEmitsNothing() {
+        var d = GestureDriver(gestureContext())
+        d.down(300, 100, at: 1.0)
+        d.move(250, 100, at: 1.5)
+        XCTAssertEqual(d.engine.stateName, "swiping")
+        XCTAssertEqual(d.down(250, 100, at: 1.6, touches: 2), [])
+    }
+
+    // MARK: C6 auto-scroll stops at limits and when the screen changes
+
+    private func startAutoScroll() -> GestureDriver {
+        var d = rawWithSelection()
+        dragEndHandle(&d, toY: 10, at: 1.1)
+        _ = d.tick(at: 1.16)
+        return d
+    }
+
+    func testAutoScrollStopsWhenTheViewDidNotMove() {
+        var d = startAutoScroll()
+        XCTAssertNotNil(d.engine.nextDeadline)
+        // The refreshed top row equals the old one: the top of the buffer.
+        let out = d.engine.refreshContext(d.context)
+        XCTAssertEqual(out.count, 1)
+        XCTAssertNil(d.engine.nextDeadline)
+        // The next move inside the zone restarts it.
+        d.move(85, 12, at: 1.3)
+        XCTAssertNotNil(d.engine.nextDeadline)
+    }
+
+    func testAutoScrollContinuesWhenTheViewMoved() {
+        var d = startAutoScroll()
+        var fresh = d.context
+        fresh.topRow = 98
+        fresh.contentOffsetY = 98 * 20
+        _ = d.engine.refreshContext(fresh)
+        XCTAssertNotNil(d.engine.nextDeadline)
+    }
+
+    func testAutoScrollStopsWhenTheScreenIsNoLongerLocalScrollback() {
+        var d = startAutoScroll()
+        var fresh = d.context
+        fresh.topRow = 98
+        fresh.contentOffsetY = 98 * 20
+        fresh.mode = .app
+        fresh.screen = .plainTmux
+        _ = d.engine.refreshContext(fresh)
+        XCTAssertNil(d.engine.nextDeadline)
+        d.move(85, 12, at: 1.3)
+        XCTAssertNil(d.engine.nextDeadline)
     }
 }

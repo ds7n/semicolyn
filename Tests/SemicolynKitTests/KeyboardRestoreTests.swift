@@ -28,4 +28,15 @@ final class KeyboardRestoreTests: XCTestCase {
         XCTAssertEqual(keyboardRestoreAction(isFirstResponder: false, keyboardVisible: true),
                        .becomeFirstResponder)
     }
+
+    // tapRestoresKeyboard: the tap that restores the keyboard is consumed by it.
+    func testTapRestoresKeyboardMatrix() {
+        XCTAssertFalse(tapRestoresKeyboard(action: .none, hardwareKeyboardConnected: false))
+        XCTAssertFalse(tapRestoresKeyboard(action: .none, hardwareKeyboardConnected: true))
+        XCTAssertTrue(tapRestoresKeyboard(action: .becomeFirstResponder, hardwareKeyboardConnected: false))
+        XCTAssertTrue(tapRestoresKeyboard(action: .becomeFirstResponder, hardwareKeyboardConnected: true))
+        XCTAssertTrue(tapRestoresKeyboard(action: .reloadInputViews, hardwareKeyboardConnected: false))
+        // Hardware keyboard: a focused terminal whose accessory is not on screen is normal.
+        XCTAssertFalse(tapRestoresKeyboard(action: .reloadInputViews, hardwareKeyboardConnected: true))
+    }
 }

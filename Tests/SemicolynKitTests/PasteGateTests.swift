@@ -192,4 +192,23 @@ final class PasteGateTests: XCTestCase {
         var t = InputTokenTracker()
         XCTAssertEqual(t.observe([0xC5] + typed("a") + [0x9b, 0x41] + typed("xyz ")).map(\.token), ["xyz"])
     }
+
+    // MARK: the source seam the App drives
+
+    func testPasteSourceNeverCommitsAndTypedSourceDoes() {
+        let bytes = typed("hunter2 swordfish ")
+        var pasted = InputTokenTracker()
+        XCTAssertEqual(pasted.observe(bytes, source: .paste), [])
+        XCTAssertEqual(pasted.droppedInPaste, 2)
+        var keys = InputTokenTracker()
+        XCTAssertEqual(keys.observe(bytes, source: .typed).map(\.token), ["hunter2", "swordfish"])
+        XCTAssertEqual(keys.droppedInPaste, 0)
+    }
+
+    /// The source is per call, not sticky: typing right after a paste is learned again.
+    func testSourceDoesNotLeakIntoTheNextCall() {
+        var t = InputTokenTracker()
+        _ = t.observe(typed("secret "), source: .paste)
+        XCTAssertEqual(t.observe(typed("ls "), source: .typed).map(\.token), ["ls"])
+    }
 }

@@ -63,4 +63,21 @@ final class PaneRowBoundsTests: XCTestCase {
         XCTAssertEqual(paneRowBounds(cells: row("ab\u{2500}cd"), col: 4).start, 0)
         XCTAssertEqual(paneRowBounds(cells: row("ab|cd"), col: 4).start, 0)
     }
+
+    // Borders at the first and last columns (a pane of width 0 beside the grid edge).
+    func testBorderAtColumnZero() {
+        let r = row("\(bar)abc")
+        XCTAssertEqual(paneRowBounds(cells: r, col: 2).start, 1)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 2).end, 3)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 0).start, 0)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 0).end, 0)
+    }
+
+    func testBorderAtLastColumn() {
+        let r = row("abc\(bar)")
+        XCTAssertEqual(paneRowBounds(cells: r, col: 1).start, 0)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 1).end, 2)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 3).start, 3)
+        XCTAssertEqual(paneRowBounds(cells: r, col: 3).end, 3)
+    }
 }

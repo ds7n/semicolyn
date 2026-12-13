@@ -14,6 +14,14 @@ public struct CommittedToken: Equatable, Sendable {
     }
 }
 
+/// Where outgoing terminal bytes came from.
+public enum TerminalInputSource: Equatable, Sendable {
+    /// Keys, keybar taps and generated sequences.
+    case typed
+    /// Clipboard text the user pasted (never learned).
+    case paste
+}
+
 /// Reconstructs the current partial token + the previous token from the raw bytes
 /// the user sends to the remote. A terminal has no text field, so the predictor's
 /// prefix is derived here by watching the outgoing stream. Pure and best-effort:
@@ -228,6 +236,16 @@ public struct InputTokenTracker: Equatable, Sendable {
             current = ""
         }
         withinPaste = false
+    }
+
+    /// Fold outgoing bytes by where they came from: typed keys go through ``observe(_:)``,
+    /// a paste through ``observePaste(_:)`` (L3 gate on, marker or not). The one seam the App
+    /// uses, so the paste-or-typed decision is testable here and has no ambient state.
+    public mutating func observe(_ bytes: [UInt8], source: TerminalInputSource) -> [CommittedToken] {
+        switch source {
+        case .typed: return observe(bytes)
+        case .paste: return observePaste(bytes)
+        }
     }
 
     /// Fold the bytes of one paste: ``beginPaste()``, ``observe(_:)``, ``endPaste()``.

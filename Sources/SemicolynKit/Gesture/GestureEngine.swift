@@ -140,7 +140,15 @@ public struct GestureEngine: Sendable {
         var updated = ctx
         updated.topRow = fresh.topRow
         updated.contentOffsetY = fresh.contentOffsetY
-        state = .draggingHandle(anchor: anchor, grabOffset: offset, last: last, context: updated, nextAuto: nextAuto)
+        // Re-check the live screen: if tmux or a full-screen app took over mid-drag, the
+        // local scrollback is gone and auto-scroll must stop.
+        updated.mode = fresh.mode
+        updated.screen = fresh.screen
+        // The view did not move (the buffer's top or bottom): stop the schedule. The next
+        // move inside the edge zone starts it again, so it never spins at a limit.
+        let moved = fresh.topRow != ctx.topRow
+        let schedule = moved && Self.autoScrollLines(at: last, context: updated) != 0 ? nextAuto : nil
+        state = .draggingHandle(anchor: anchor, grabOffset: offset, last: last, context: updated, nextAuto: schedule)
         lastReason = "autoScroll:refresh"
         return [Self.selectionIntent(anchor: anchor, point: last, offset: offset, context: updated)]
     }
@@ -169,6 +177,10 @@ public struct GestureEngine: Sendable {
             var out: [GestureIntent] = []
             if case let .draggingHandle(_, _, last, _, _) = state {
                 out.append(.endSelectionDrag(last, showMenu: false))
+            }
+            // A second finger cancels a window swipe: clear its edge cue.
+            if case let .swiping(_, _, _, cue) = state, cue != 0 {
+                out.append(.swipeCue(delta: 0))
             }
             if case .twoFinger = state { return out }   // a third finger: keep the two-finger touch
             lastReason = "twoFinger"
@@ -414,20 +426,22 @@ public struct GestureEngine: Sendable {
                 out.append(GestureGeometry.isInsideSelection(cell, in: ctx) ? .showMenu(p) : .clearSelection)
                 return out
             }
-            // A tap that only brings the keyboard back is consumed by that: it must not
-            // cycle a pane or move the cursor.
-            if ctx.keyboardHidden { return out }
+            // A tap that only brings the keyboard back is consumed by that, but ONLY for the
+            // two actions that move something the user did not aim at: the pane cycle and
+            // the cursor move. Mouse clicks still go through.
             switch (ctx.screen, ctx.mode) {
             case (.plainTmux, _):
                 if ctx.appMouseOn {
                     out.append(.tap(cell))   // a click on the exact pane: harmless to repeat
-                } else {
+                } else if !ctx.keyboardHidden {
                     // Mouse off cycles to the next pane: wait out the multi-tap window so
                     // the first tap of a double or triple tap never moves focus.
                     pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)
                 }
             case (.rawShell, .local):
-                pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)
+                if !ctx.keyboardHidden {
+                    pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)
+                }
             case (.rawShell, .app):
                 if ctx.appMouseOn {
                     pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)

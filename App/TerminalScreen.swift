@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import GameController
 import SwiftTerm
 import SemicolynSSHCoreFFI
 import SemicolynKit
@@ -397,6 +398,9 @@ struct TerminalScreen: UIViewRepresentable {
                         store.settings.fontSize = baseSize
                     }
                 }
+            case .cancelled, .failed:
+                // An interrupted pinch must not leave the size pill on screen.
+                MainActor.assumeIsolated { fontHUD.hide(after: 0) }
             default:
                 break
             }
@@ -522,8 +526,12 @@ struct TerminalScreen: UIViewRepresentable {
                 contentOffsetY: Double(terminal.contentOffset.y),
                 viewWidth: Double(terminal.bounds.width), scrollGain: gain,
                 // The same decision the restore-keyboard hook acts on at the end of the tap.
-                keyboardHidden: keyboardRestoreAction(isFirstResponder: terminal.isFirstResponder,
-                                                      keyboardVisible: keybarAccessory?.window != nil) != .none)
+                keyboardHidden: tapRestoresKeyboard(
+                    action: keyboardRestoreAction(isFirstResponder: terminal.isFirstResponder,
+                                                  keyboardVisible: keybarAccessory?.window != nil),
+                    // With a hardware keyboard the accessory is often off screen for good;
+                    // that alone must not swallow every tap's pane cycle / cursor move.
+                    hardwareKeyboardConnected: GCKeyboard.coalesced != nil))
         }
 
         // Grid resize (rotation, layout) → remote window-change, debounced.

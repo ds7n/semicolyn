@@ -680,19 +680,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// tracker treats the whole chunk as pasted whether or not it carries bracketed-paste
     /// markers, so pasted text is never learned.
     func sendPaste(_ bytes: [UInt8]) {
-        pasteInFlight = true
-        defer { pasteInFlight = false }
-        sendTerminalInput(bytes)
+        sendTerminalInput(bytes, source: .paste)
         DebugLog.shared.log(.input, "input:paste bytes=\(bytes.count)")
     }
 
-    /// True only while `sendPaste` is delivering a paste; `observePredictorInput` then folds
-    /// the bytes with `observePaste`.
-    private var pasteInFlight = false
-
     /// Route terminal keystrokes to the active transport: the Mosh session, else the
     /// raw-PTY channel.
-    func sendTerminalInput(_ bytes: [UInt8]) {
+    func sendTerminalInput(_ bytes: [UInt8], source: TerminalInputSource = .typed) {
         guard sessionEnd == nil else { return }   // an ended session takes no input
         // ── SACRED PATH ─────────────────────────────────────────────────────────
         // The transport write is the FIRST thing that happens, nothing (not even a
@@ -715,7 +709,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             inputs: [("bytes", "\(bytes.count)")],
             outputs: [("transport", transport)],
             reason: nil))
-        observePredictorInput(bytes)
+        observePredictorInput(bytes, source: source)
     }
 
     /// Live DECCKM (application-cursor-keys) state of the mounted terminal, on every
@@ -2741,7 +2735,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// here still shows the line as it stood BEFORE this chunk's Enter. The verdict
     /// is decided right here at the Enter (so input typed on the next line can never
     /// change it) and the detector is reset for the next line.
-    private func observePredictorInput(_ bytes: [UInt8]) {
+    private func observePredictorInput(_ bytes: [UInt8], source: TerminalInputSource) {
         guard predictor != nil else {
             // Log once per session, not per keystroke: typing with no engine means no
             // suggestions, which was invisible in the log before.
@@ -2810,7 +2804,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
-        let committedTokens = pasteInFlight ? tracker.observePaste(bytes) : tracker.observe(bytes)
+        let committedTokens = tracker.observe(bytes, source: source)
         for committed in committedTokens {
             pendingLineTokens.append(committed)
         }
