@@ -3,6 +3,7 @@ services:
   syslog:
     image: balabit/syslog-ng:4.8.0
     command: ["--foreground", "-f", "/etc/syslog-ng/syslog-ng.conf"]
+    restart: unless-stopped
     ports:
       - "514:514/udp"
       - "514:514/tcp"
