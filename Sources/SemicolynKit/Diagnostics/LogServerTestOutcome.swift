@@ -22,10 +22,10 @@ public enum LogServerTestOutcome: Equatable, Sendable {
         switch self {
         case .connected: return "Connected"
         case .timedOut: return "Failed: no answer from the server. Check the host and port."
-        case .hostNotFound: return "Failed: couldn't find that host. Check the spelling."
+        case .hostNotFound: return "Failed: couldn't find that host. Check the spelling, or for a .local name that Local Network is allowed."
         case .refused: return "Failed: the server refused the connection. Check the port."
         case .unreachable: return "Failed: can't reach the server. Check your network or firewall."
-        case .tlsFailed: return "Failed: secure connection didn't start. Check the server uses TLS."
+        case .tlsFailed: return "Failed: secure connection didn't start. Check the server uses TLS, or whether its certificate changed (Forget Certificate)."
         case .failed: return "Failed: couldn't connect."
         }
     }

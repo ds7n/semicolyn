@@ -224,8 +224,8 @@ struct DiagnosticsContent: View {
                     }
             } footer: {
                 Text("Also needs the Typing category below. Off: only key lengths and backspaces "
-                     + "are logged. On: the keys themselves are logged too, over TLS only, with "
-                     + "password prompts hidden. Turning it on asks for Face ID and shows a red "
+                     + "are logged. On: the keys themselves are logged too, shown in the debug panel and "
+                     + "streamed over TLS only, with password prompts hidden. Turning it on asks for Face ID and shows a red "
                      + "\"Logging keys\" label in sessions. Changing the log server turns it off.")
             }
 

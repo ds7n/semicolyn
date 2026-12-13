@@ -166,7 +166,14 @@ struct TerminalFontPickerView: View {
         guard let dir = TerminalFontProvider.ensureImportedFontsDirectory() else { return .failure(.noFolder) }
         let fm = FileManager.default
         let dest = dir.appendingPathComponent(src.lastPathComponent)
-        if fm.fileExists(atPath: dest.path) { return .failure(.alreadyImported) }
+        if fm.fileExists(atPath: dest.path) {
+            // Only a font that is listed (registered) blocks the import. A file with no
+            // listed font behind it is a leftover of a failed import: replace it.
+            if TerminalFontProvider.shared.importedFiles.contains(where: { $0.url == dest }) {
+                return .failure(.alreadyImported)
+            }
+            try? fm.removeItem(at: dest)
+        }
         do {
             try fm.copyItem(at: src, to: dest)
             return .success(dest)

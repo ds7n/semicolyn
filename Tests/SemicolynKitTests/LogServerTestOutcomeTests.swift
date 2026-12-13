@@ -18,7 +18,9 @@ final class LogServerTestOutcomeTests: XCTestCase {
         XCTAssertEqual(LogServerTestOutcome.refused.text,
                        "Failed: the server refused the connection. Check the port.")
         XCTAssertEqual(LogServerTestOutcome.hostNotFound.text,
-                       "Failed: couldn't find that host. Check the spelling.")
+                       "Failed: couldn't find that host. Check the spelling, or for a .local name that Local Network is allowed.")
+        XCTAssertEqual(LogServerTestOutcome.tlsFailed.text,
+                       "Failed: secure connection didn't start. Check the server uses TLS, or whether its certificate changed (Forget Certificate).")
         let failures: [LogServerTestOutcome] = [.timedOut, .hostNotFound, .refused,
                                                 .unreachable, .tlsFailed, .failed]
         XCTAssertEqual(Set(failures.map(\.text)).count, failures.count)
