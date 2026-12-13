@@ -206,14 +206,24 @@ final class KeyManagementTests: XCTestCase {
 
     func testDeleteMessageListsHostsAndDefaults() {
         let ref = { HostRef(id: UUID(), label: $0) }
+        let tail = "A server that only accepts this key will lock you out. "
+            + "The key is also removed from your other devices that use iCloud Keychain. This can't be undone."
         XCTAssertEqual(identityDeleteMessage(IdentityUsage(hosts: [], isDefaultKey: false)),
-                       "No hosts use this key. This can't be undone.")
+                       "No hosts use this key. \(tail)")
         XCTAssertEqual(identityDeleteMessage(IdentityUsage(hosts: [ref("web")], isDefaultKey: false)),
-                       "web uses this key and will stop using it. This can't be undone.")
+                       "web uses this key and will stop using it. \(tail)")
         XCTAssertEqual(identityDeleteMessage(IdentityUsage(hosts: [ref("web"), ref("db")], isDefaultKey: true)),
-                       "web, db and Connection Defaults use this key and will stop using it. This can't be undone.")
+                       "web, db and Connection Defaults use this key and will stop using it. \(tail)")
         XCTAssertEqual(identityDeleteMessage(IdentityUsage(hosts: [], isDefaultKey: true)),
-                       "Connection Defaults uses this key and will stop using it. This can't be undone.")
+                       "Connection Defaults uses this key and will stop using it. \(tail)")
+    }
+
+    func testPolicyGlyphLabelsNameTheBiometryAndSkipNever() {
+        XCTAssertNil(biometricPolicyGlyphLabel(.never, biometryName: "Face ID"))
+        XCTAssertEqual(biometricPolicyGlyphLabel(.anyUse, biometryName: "Face ID"),
+                       "Asks for Face ID on every use")
+        XCTAssertEqual(biometricPolicyGlyphLabel(.afterUnlock, biometryName: "Touch ID"),
+                       "Asks for Touch ID once per unlock")
     }
 
     private func identity(publicKey: String, name: String) -> Identity {

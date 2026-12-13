@@ -26,8 +26,8 @@ public struct KeyMaterial: Equatable, Sendable {
 public protocol IdentityMinter {
     /// Generate a fresh ed25519 keypair.
     func mintEd25519() throws -> KeyMaterial
-    /// Parse an OpenSSH private key (optionally passphrase-protected), deriving
-    /// its public key + fingerprint.
+    /// Parse an OpenSSH or PEM private key (optionally passphrase-protected), deriving
+    /// its public key + fingerprint. Failures the user can act on throw `KeyImportError`.
     func importPrivateKey(_ openssh: String, passphrase: String?) throws -> KeyMaterial
 }
 
@@ -35,6 +35,8 @@ public protocol IdentityMinter {
 public enum IdentityServiceError: Error, Equatable {
     /// The minter failed (generation or parse/decrypt). Carries its description.
     case minting(String)
+    /// The key could not be imported for a reason the user can act on.
+    case keyImport(KeyImportError)
 }
 
 /// Errors surfaced when renaming or deleting a saved identity.
@@ -81,6 +83,7 @@ public struct IdentityService {
                                biometricPolicy: BiometricPolicy, now: Date) throws -> Identity {
         let material: KeyMaterial
         do { material = try minter.importPrivateKey(openssh, passphrase: passphrase) }
+        catch let error as KeyImportError { throw IdentityServiceError.keyImport(error) }
         catch { throw IdentityServiceError.minting("\(error)") }
         return try persist(material, displayName: displayName,
                            biometricPolicy: biometricPolicy, now: now)

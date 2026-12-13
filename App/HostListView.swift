@@ -50,14 +50,29 @@ struct HostListView: View {
     @State private var showingQuickConnect = false
     /// The host chosen in that sheet, connected once the sheet has gone away.
     @State private var quickConnectHost: Host?
+    /// Non-nil when saving the quick-connect host failed (shown in an alert).
+    @State private var quickConnectError: String?
+    /// A save failure raised while the sheet is closing, shown once it is gone (an alert
+    /// raised during a sheet's dismissal is dropped).
+    @State private var pendingQuickConnectError: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
             Group {
-                if vm.hosts.isEmpty {
-                    emptyState
-                } else {
-                    hostList
+                switch vm.load {
+                case .hosts: hostList
+                case .hostsStale:
+                    hostList.safeAreaInset(edge: .top) {
+                        Text("Couldn't refresh your hosts. Showing the last list.")
+                            .font(.footnote)
+                            .foregroundStyle(Color(theme.state.warning))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(.bar)
+                    }
+                case .empty: emptyState
+                case .unreadable: unreadableState
                 }
             }
             .navigationTitle("Hosts")
@@ -95,6 +110,10 @@ struct HostListView: View {
                 vm.reload()
                 runLaunchResumeIfNeeded()
             }
+            // A list loaded while the phone was locked (an early launch) can be read now.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { vm.reload() }
+            }
             // Settings sheet, Task 4. Reload on dismiss: deleting an SSH key there
             // rewrites the hosts that used it.
             .sheet(isPresented: $showingSettings, onDismiss: { vm.reload() }) {
@@ -105,6 +124,10 @@ struct HostListView: View {
             // would drop the second).
             .sheet(isPresented: $showingQuickConnect, onDismiss: {
                 vm.reload()
+                if let message = pendingQuickConnectError {
+                    pendingQuickConnectError = nil
+                    quickConnectError = message
+                }
                 if let host = quickConnectHost {
                     quickConnectHost = nil
                     connectingHost = IdentifiableHost(host)
@@ -112,7 +135,11 @@ struct HostListView: View {
             }) {
                 QuickConnectEntrySheet(
                     onConnect: { target in
-                        quickConnectHost = try? ConnectionViewModel.savedOrNewHost(for: target)
+                        do {
+                            quickConnectHost = try ConnectionViewModel.savedOrNewHost(for: target)
+                        } catch {
+                            pendingQuickConnectError = "The host couldn't be saved, so semicolyn didn't connect. \(error.localizedDescription)"
+                        }
                         showingQuickConnect = false
                     },
                     onCancel: { showingQuickConnect = false })
@@ -131,6 +158,8 @@ struct HostListView: View {
                 switch mode {
                 case .creating:
                     HostEditorView(creating: true)
+                case .duplicating(let draft):
+                    HostEditorView(creating: true, template: draft)
                 case .editing(let host):
                     HostEditorView(editing: host)
                 }
@@ -165,15 +194,15 @@ struct HostListView: View {
                 Text(vm.deleteError ?? "")
             }
             .alert(
-                "Couldn't Duplicate Host",
+                "Couldn't Connect",
                 isPresented: Binding(
-                    get: { vm.duplicateError != nil },
-                    set: { if !$0 { vm.duplicateError = nil } }
+                    get: { quickConnectError != nil },
+                    set: { if !$0 { quickConnectError = nil } }
                 )
             ) {
-                Button("OK", role: .cancel) { InputClickFeedback.play(); vm.duplicateError = nil }
+                Button("OK", role: .cancel) { InputClickFeedback.play(); quickConnectError = nil }
             } message: {
-                Text(vm.duplicateError ?? "")
+                Text(quickConnectError ?? "")
             }
         }
     }
@@ -226,6 +255,22 @@ struct HostListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var unreadableState: some View {
+        VStack(spacing: 12) {
+            Text("Your hosts can't be read right now")
+                .font(.headline)
+                .foregroundStyle(Color(theme.text.primary))
+            Text("They're still saved. This can happen while your phone is locked. Unlock it and try again.")
+                .font(.subheadline)
+                .foregroundStyle(Color(theme.text.secondary))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            Button("Try Again") { InputClickFeedback.play(); vm.reload() }
+                .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     // MARK: - Host list
 
     private var hostList: some View {
@@ -235,7 +280,7 @@ struct HostListView: View {
                     InputClickFeedback.play()
                     connectingHost = IdentifiableHost(host)
                 } label: {
-                    HostRow(host: host)
+                    HostRow(host: host, subtitle: hostRowSubtitle(host, defaults: vm.defaults))
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -250,7 +295,7 @@ struct HostListView: View {
                         Label("Edit", systemImage: "pencil")
                     }
                     Button {
-                        if let copy = vm.duplicate(host) { editorMode = .editing(copy) }
+                        editorMode = .duplicating(vm.duplicateDraft(host))
                     } label: {
                         Label("Duplicate", systemImage: "plus.square.on.square")
                     }
@@ -294,9 +339,11 @@ struct HostListView: View {
 
 // MARK: - Host row
 
-/// A single row in the host list: label on top, hostname in muted text below.
+/// A single row in the host list: name on top, `user@host:port` (and Mosh) in muted
+/// text below, leaving out defaults and anything the name already says.
 private struct HostRow: View {
     let host: Host
+    let subtitle: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -304,9 +351,11 @@ private struct HostRow: View {
             Text(host.label)
                 .font(.body)
                 .foregroundStyle(Color(theme.text.primary))
-            Text(host.hostName)
-                .font(.caption)
-                .foregroundStyle(Color(theme.text.secondary))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(Color(theme.text.secondary))
+            }
         }
         .padding(.vertical, 2)
         // Fill the row width and make the whole area (not just the text glyphs)
@@ -322,10 +371,13 @@ private struct HostRow: View {
 private enum HostEditorMode: Identifiable {
     case creating
     case editing(Host)
+    /// A new host pre-filled from a copy of an existing one (Duplicate); not saved yet.
+    case duplicating(Host)
 
     var id: String {
         switch self {
         case .creating: return "creating"
+        case .duplicating(let host): return "duplicating-" + host.id.uuidString
         case .editing(let host): return host.id.uuidString
         }
     }
