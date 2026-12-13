@@ -110,67 +110,161 @@ fn pem_begin_label(line: &str) -> Option<&str> {
         .strip_suffix(PEM_DASHES)
 }
 
-/// Header lines that mark text as something other than an importable private key,
-/// checked before decoding so the user gets a specific explanation.
-fn reject_non_private(text: &str) -> Result<(), KeyError> {
+/// Costs above these make a hostile or absurd key hang the app while "decrypting".
+const MAX_BCRYPT_ROUNDS: u32 = 1000;
+const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
+const MAX_SCRYPT_MEMORY_BYTES: u128 = 256 * 1024 * 1024;
+const MAX_SCRYPT_PARALLELISM: u16 = 16;
+
+/// One PEM block: its label, its RFC 1421 header lines (`Proc-Type:`, `DEK-Info:`)
+/// and its base64 body lines, with blank lines dropped.
+struct Block {
+    label: String,
+    headers: Vec<String>,
+    body: Vec<String>,
+}
+
+impl Block {
+    /// The block re-emitted with `width`-column body lines (pasted keys wrap anywhere).
+    fn pem(&self, width: usize) -> String {
+        let body: String = self.body.concat();
+        let mut out = format!("{PEM_DASHES}BEGIN {}{PEM_DASHES}\n", self.label);
+        for h in &self.headers {
+            out.push_str(h);
+            out.push('\n');
+        }
+        if !self.headers.is_empty() {
+            out.push('\n');
+        }
+        for chunk in body.as_bytes().chunks(width) {
+            out.push_str(std::str::from_utf8(chunk).unwrap_or(""));
+            out.push('\n');
+        }
+        out.push_str(&format!("{PEM_DASHES}END {}{PEM_DASHES}\n", self.label));
+        out
+    }
+
+    fn header_value(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find_map(|h| h.strip_prefix(name))
+            .map(str::trim)
+    }
+}
+
+/// Every PEM block in `text`, in order, ignoring anything between blocks (OpenSSL
+/// "Bag Attributes" preambles and the like).
+fn pem_blocks(text: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut current: Option<Block> = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(label) = pem_begin_label(line) {
+            current = Some(Block {
+                label: label.to_string(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            });
+            continue;
+        }
+        let Some(block) = current.as_mut() else {
+            continue;
+        };
+        if line.starts_with(&format!("{PEM_DASHES}END ")) {
+            blocks.extend(current.take());
+        } else if line.contains(':') {
+            block.headers.push(line.to_string());
+        } else if !line.is_empty() {
+            block.body.push(line.to_string());
+        }
+    }
+    blocks
+}
+
+/// Text-level refusals checked before looking for a key block.
+fn reject_non_key_text(text: &str) -> Result<(), KeyError> {
     if text.starts_with("PuTTY-User-Key-File-") {
         return Err(KeyError::UnsupportedFormat {
             format: "PuTTY (.ppk)".to_string(),
         });
     }
     let first = text.lines().next().unwrap_or("").trim();
-    let label = pem_begin_label(first);
     let is_public_line = first.split_whitespace().next().is_some_and(|t| {
         t.starts_with("ssh-") || t.starts_with("ecdsa-sha2-") || t.starts_with("sk-")
     });
-    if is_public_line
-        || matches!(label, Some("PUBLIC KEY" | "RSA PUBLIC KEY"))
-        || first.starts_with("---- BEGIN SSH2 PUBLIC KEY")
-    {
+    if is_public_line || first.starts_with("---- BEGIN SSH2 PUBLIC KEY") {
         return Err(KeyError::PublicKeyPasted);
-    }
-    if label == Some("DSA PRIVATE KEY") {
-        return Err(KeyError::UnsupportedAlgorithm {
-            algorithm: "dsa".to_string(),
-        });
-    }
-    if label == Some("CERTIFICATE") {
-        return Err(KeyError::UnsupportedFormat {
-            format: "certificate".to_string(),
-        });
     }
     Ok(())
 }
 
-/// Trims the blob and every line (pasted keys often carry stray spaces or CRLFs).
-fn normalize(text: &str) -> String {
-    text.trim()
-        .lines()
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// True when `text` is a passphrase-protected key in any supported format.
-fn is_encrypted(text: &str) -> bool {
-    let labels: Vec<&str> = text.lines().filter_map(pem_begin_label).collect();
-    if labels.contains(&"ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED") {
-        return true;
+/// A label made safe to show in a message.
+fn display_token(raw: &str, max: usize) -> String {
+    let ok = !raw.is_empty()
+        && raw.len() <= max
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '-' | ' '));
+    if ok {
+        raw.to_string()
+    } else {
+        "an unrecognised format".to_string()
     }
-    labels.contains(&"OPENSSH PRIVATE KEY")
-        && PrivateKey::from_openssh(text.as_bytes()).is_ok_and(|k| k.is_encrypted())
 }
 
-/// Maps a russh decode failure for a key that was not encrypted.
+const IMPORTABLE_LABELS: [&str; 5] = [
+    "OPENSSH PRIVATE KEY",
+    "RSA PRIVATE KEY",
+    "EC PRIVATE KEY",
+    "PRIVATE KEY",
+    "ENCRYPTED PRIVATE KEY",
+];
+
+/// Why a block that is not an importable private key cannot be used.
+fn block_problem(block: &Block) -> KeyError {
+    let label = block.label.as_str();
+    if label == "DSA PRIVATE KEY" {
+        return KeyError::UnsupportedAlgorithm {
+            algorithm: "dsa".to_string(),
+        };
+    }
+    if label == "PUBLIC KEY" || label.ends_with(" PUBLIC KEY") {
+        return KeyError::PublicKeyPasted;
+    }
+    if label.contains("CERTIFICATE") {
+        return KeyError::UnsupportedFormat {
+            format: "certificate".to_string(),
+        };
+    }
+    KeyError::UnsupportedFormat {
+        format: display_token(label, 40),
+    }
+}
+
+/// A readable name for an algorithm OID the decoder does not model.
+fn oid_name(oid: &str) -> String {
+    match oid {
+        "1.3.132.0.10" => "secp256k1".to_string(),
+        "1.3.132.0.35" => "ecdsa-sha2-nistp521".to_string(),
+        "1.2.840.10040.4.1" => "dsa".to_string(),
+        "1.2.840.113549.1.1.10" => "RSA-PSS".to_string(),
+        "1.3.101.110" => "X25519".to_string(),
+        "1.3.101.111" => "X448".to_string(),
+        "1.3.101.113" => "Ed448".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Maps a russh decode failure for a key whose encryption is not in play.
 fn map_decode_error(error: DecodeError) -> KeyError {
     match error {
+        DecodeError::KeyIsEncrypted => KeyError::PassphraseRequired,
         DecodeError::UnsupportedKeyType {
             key_type_string, ..
         } => KeyError::UnsupportedAlgorithm {
             algorithm: key_type_string,
         },
         DecodeError::UnknownAlgorithm(oid) => KeyError::UnsupportedAlgorithm {
-            algorithm: oid.to_string(),
+            algorithm: oid_name(&oid.to_string()),
         },
         other => KeyError::Corrupt {
             message: other.to_string(),
@@ -178,66 +272,196 @@ fn map_decode_error(error: DecodeError) -> KeyError {
     }
 }
 
-/// Decodes any supported private key text: OpenSSH, PKCS#1 `RSA PRIVATE KEY`, SEC1
-/// `EC PRIVATE KEY`, PKCS#8 `PRIVATE KEY` and `ENCRYPTED PRIVATE KEY`, and PKCS#1
-/// encrypted with AES-128-CBC.
-fn parse_private_key(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, KeyError> {
-    let text = normalize(text);
-    reject_non_private(&text)?;
-    if text.lines().next().and_then(pem_begin_label).is_none() {
-        return Err(KeyError::Parse {
-            message: "no private key header found".to_string(),
-        });
+fn unsupported(format: impl Into<String>) -> KeyError {
+    KeyError::UnsupportedFormat {
+        format: format.into(),
     }
-    let encrypted = is_encrypted(&text);
-    let passphrase = if encrypted {
+}
+
+/// Checks a legacy PEM (`Proc-Type`/`DEK-Info`) before asking for a passphrase: only
+/// RSA keys encrypted with AES-128-CBC can be decrypted.
+fn check_legacy_pem(block: &Block) -> Result<(), KeyError> {
+    let dek = block.header_value("DEK-Info:").unwrap_or("");
+    let cipher = dek.split(',').next().unwrap_or("").trim();
+    if block.label != "RSA PRIVATE KEY" {
+        return Err(unsupported(format!(
+            "passphrase-protected {} PEM",
+            display_token(&block.label, 40)
+        )));
+    }
+    if cipher != "AES-128-CBC" {
+        return Err(unsupported(format!(
+            "PEM key encrypted with {}",
+            display_token(cipher, 32)
+        )));
+    }
+    Ok(())
+}
+
+/// Checks an `ENCRYPTED PRIVATE KEY` block's PBES2 settings before decrypting.
+fn check_pkcs8_encryption(block: &Block) -> Result<(), KeyError> {
+    use pkcs8::pkcs5::pbes2::{EncryptionScheme as Cipher, Kdf, Pbkdf2Prf};
+    use pkcs8::pkcs5::EncryptionScheme;
+    use pkcs8::{der::Decode, EncryptedPrivateKeyInfoOwned};
+
+    let (_, der) =
+        pkcs8::der::pem::decode_vec(block.pem(64).as_bytes()).map_err(|e| KeyError::Corrupt {
+            message: e.to_string(),
+        })?;
+    let info = EncryptedPrivateKeyInfoOwned::from_der(&der).map_err(|e| KeyError::Corrupt {
+        message: e.to_string(),
+    })?;
+    let EncryptionScheme::Pbes2(params) = info.encryption_algorithm else {
+        return Err(unsupported("PKCS#8 key with old PBES1 encryption"));
+    };
+    if !matches!(
+        params.encryption,
+        Cipher::Aes128Cbc { .. } | Cipher::Aes192Cbc { .. } | Cipher::Aes256Cbc { .. }
+    ) {
+        return Err(unsupported("PKCS#8 key encrypted with 3DES or DES"));
+    }
+    match params.kdf {
+        Kdf::Pbkdf2(p) => {
+            if !matches!(
+                p.prf,
+                Pbkdf2Prf::HmacWithSha256 | Pbkdf2Prf::HmacWithSha384 | Pbkdf2Prf::HmacWithSha512
+            ) {
+                return Err(unsupported("PKCS#8 key using PBKDF2 with SHA-1"));
+            }
+            if p.iteration_count > MAX_PBKDF2_ITERATIONS {
+                return Err(unsupported(
+                    "PKCS#8 key with extreme passphrase-hashing cost",
+                ));
+            }
+        }
+        Kdf::Scrypt(p) => {
+            let memory = 128u128 * u128::from(p.cost_parameter) * u128::from(p.block_size);
+            if memory > MAX_SCRYPT_MEMORY_BYTES || p.parallelization > MAX_SCRYPT_PARALLELISM {
+                return Err(unsupported(
+                    "PKCS#8 key with extreme passphrase-hashing cost",
+                ));
+            }
+        }
+        _ => return Err(unsupported("PKCS#8 key with an unknown passphrase scheme")),
+    }
+    Ok(())
+}
+
+/// Checks an `OPENSSH PRIVATE KEY` block: returns whether it is encrypted, refusing
+/// ciphers that cannot be decrypted and absurd bcrypt costs before decrypting.
+fn check_openssh(block: &Block) -> Result<bool, KeyError> {
+    let key =
+        PrivateKey::from_openssh(block.pem(70).as_bytes()).map_err(|e| KeyError::Corrupt {
+            message: e.to_string(),
+        })?;
+    if !key.is_encrypted() {
+        return Ok(false);
+    }
+    let cipher = key.cipher().as_str();
+    if !(cipher.starts_with("aes") || cipher == "chacha20-poly1305@openssh.com") {
+        return Err(unsupported(format!(
+            "OpenSSH key encrypted with {}",
+            display_token(&cipher.to_uppercase(), 32)
+        )));
+    }
+    if let russh::keys::ssh_key::Kdf::Bcrypt { rounds, .. } = key.kdf() {
+        if *rounds > MAX_BCRYPT_ROUNDS {
+            return Err(unsupported(
+                "OpenSSH key with extreme passphrase-hashing cost",
+            ));
+        }
+    }
+    Ok(true)
+}
+
+/// Decodes one importable block (the supported formats are OpenSSH, PKCS#1 RSA and
+/// SEC1 EC PEM, PKCS#8 plain and encrypted, and RSA PEM encrypted with AES-128-CBC).
+fn decode_block(block: &Block, passphrase: Option<&str>) -> Result<PrivateKey, KeyError> {
+    let legacy = block.header_value("DEK-Info:").is_some()
+        || block
+            .header_value("Proc-Type:")
+            .is_some_and(|v| v.contains("ENCRYPTED"));
+    let encrypted = if legacy {
+        check_legacy_pem(block)?;
+        true
+    } else if block.label == "ENCRYPTED PRIVATE KEY" {
+        check_pkcs8_encryption(block)?;
+        true
+    } else if block.label == "OPENSSH PRIVATE KEY" {
+        check_openssh(block)?
+    } else {
+        false
+    };
+    let pass = if encrypted {
         Some(passphrase.ok_or(KeyError::PassphraseRequired)?)
     } else {
         None
     };
-    // Legacy PEM encryption other than AES-128-CBC cannot be decrypted.
-    if let Some(dek) = text.lines().find(|l| l.starts_with("DEK-Info:")) {
-        if !dek.starts_with("DEK-Info: AES-128-CBC,") {
-            let cipher = dek["DEK-Info:".len()..]
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim();
-            return Err(KeyError::UnsupportedFormat {
-                format: format!("PEM key encrypted with {cipher}"),
-            });
-        }
-    }
-    // The decoders are third-party and have panicking branches; never unwind into Swift.
-    let decoded =
-        std::panic::catch_unwind(|| decode_secret_key(&text, passphrase)).map_err(|_| {
-            KeyError::Corrupt {
-                message: "decoder failure".to_string(),
-            }
-        })?;
-    decoded.map_err(|e| match e {
-        // A decrypt that fails after the key's encryption was recognised means the
-        // passphrase was wrong (a wrong one yields padding or structure errors).
-        _ if encrypted && !is_unsupported(&e) => KeyError::WrongPassphrase,
+    let pem = if block.label == "OPENSSH PRIVATE KEY" {
+        block.pem(70)
+    } else {
+        block.pem(64)
+    };
+    decode_secret_key(&pem, pass).map_err(|e| match e {
+        // The scheme was verified as supported above, so a failed decrypt means the
+        // passphrase was wrong (or the body damaged, which looks the same).
+        e if encrypted && !is_unsupported_key(&e) => KeyError::WrongPassphrase,
         e => map_decode_error(e),
     })
 }
 
-fn is_unsupported(error: &DecodeError) -> bool {
+fn is_unsupported_key(error: &DecodeError) -> bool {
     matches!(
         error,
         DecodeError::UnsupportedKeyType { .. } | DecodeError::UnknownAlgorithm(_)
     )
 }
 
+/// Finds and decodes the first importable private key in `text`.
+fn parse_private_key(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, KeyError> {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    reject_non_key_text(text)?;
+    let blocks = pem_blocks(text);
+    if blocks.is_empty() {
+        return Err(KeyError::Parse {
+            message: "no private key header found".to_string(),
+        });
+    }
+    let mut first_problem = None;
+    for block in &blocks {
+        if IMPORTABLE_LABELS.contains(&block.label.as_str()) {
+            return decode_block(block, passphrase);
+        }
+        first_problem.get_or_insert_with(|| block_problem(block));
+    }
+    Err(first_problem.unwrap_or(KeyError::Parse {
+        message: "no private key found".to_string(),
+    }))
+}
+
 /// Imports a private key given as text (OpenSSH or PEM), returning its OpenSSH form.
+/// The whole import runs behind a panic guard: the decoders are third-party and have
+/// panicking branches that must never unwind into Swift.
 #[uniffi::export]
 pub fn import_private_key(
     openssh: String,
     passphrase: Option<String>,
 ) -> Result<KeyMaterial, KeyError> {
-    let key = parse_private_key(&openssh, passphrase.as_deref())?;
-    material(&key)
+    guarded(|| {
+        let key = parse_private_key(&openssh, passphrase.as_deref())?;
+        material(&key)
+    })
+}
+
+/// Runs `f`, turning a panic inside a third-party decoder into a `Corrupt` error.
+fn guarded<T>(
+    f: impl FnOnce() -> Result<T, KeyError> + std::panic::UnwindSafe,
+) -> Result<T, KeyError> {
+    std::panic::catch_unwind(f).unwrap_or_else(|_| {
+        Err(KeyError::Corrupt {
+            message: "decoder failure".to_string(),
+        })
+    })
 }
 
 #[cfg(test)]
@@ -289,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn import_encrypted_key_without_passphrase_is_a_decrypt_error() {
+    fn import_encrypted_key_without_passphrase_requires_one() {
         // An encrypted key generated for this test:
         let enc = encrypted_fixture();
         let err = import_private_key(enc, None).unwrap_err();
@@ -297,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn import_encrypted_key_with_wrong_passphrase_is_a_decrypt_error() {
+    fn import_encrypted_key_with_wrong_passphrase_is_named_wrong() {
         let enc = encrypted_fixture();
         let err = import_private_key(enc, Some("wrong".to_string())).unwrap_err();
         assert!(matches!(err, KeyError::WrongPassphrase), "{err:?}");
@@ -597,6 +821,326 @@ mod tests {
             import_err("hello world", None),
             KeyError::Parse { .. }
         ));
+    }
+
+    // ---- Classification before decrypting, multi-block text, guards ----
+
+    use pkcs8::{der::Decode, der::Encode, EncryptedPrivateKeyInfoOwned};
+
+    // russh writes MIME-wrapped (76 column) PEM; `pem_blocks` re-wraps to 64.
+
+    fn der_pem(label: &str, der: &[u8]) -> String {
+        pkcs8::der::pem::encode_string(label, pkcs8::LineEnding::LF, der).expect("pem")
+    }
+
+    /// An ENCRYPTED PRIVATE KEY (PBES2, PBKDF2-SHA256, AES) rebuilt after `change`.
+    fn pkcs8_encrypted_with(change: impl FnOnce(&mut pkcs8::pkcs5::pbes2::Parameters)) -> String {
+        let ed = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let pem = pkcs8_encrypted_pem(&ed, "hunter2");
+        let (_, der) = pkcs8::der::pem::decode_vec(pem_blocks(&pem)[0].pem(64).as_bytes()).unwrap();
+        let mut info = EncryptedPrivateKeyInfoOwned::from_der(&der).unwrap();
+        let pkcs8::pkcs5::EncryptionScheme::Pbes2(params) = &mut info.encryption_algorithm else {
+            panic!("expected PBES2");
+        };
+        change(params);
+        der_pem("ENCRYPTED PRIVATE KEY", &info.to_der().unwrap())
+    }
+
+    fn unsupported_format(err: KeyError) -> String {
+        match err {
+            KeyError::UnsupportedFormat { format } => format,
+            other => panic!("expected UnsupportedFormat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pkcs8_with_a_sha1_prf_is_named_unsupported_not_a_wrong_passphrase() {
+        let pem = pkcs8_encrypted_with(|p| {
+            if let pkcs8::pkcs5::pbes2::Kdf::Pbkdf2(k) = &mut p.kdf {
+                k.prf = pkcs8::pkcs5::pbes2::Pbkdf2Prf::HmacWithSha1;
+            }
+        });
+        assert_eq!(
+            unsupported_format(import_err(&pem, Some("hunter2"))),
+            "PKCS#8 key using PBKDF2 with SHA-1"
+        );
+        // Checked before the passphrase is asked for.
+        assert_eq!(
+            unsupported_format(import_err(&pem, None)),
+            "PKCS#8 key using PBKDF2 with SHA-1"
+        );
+    }
+
+    #[test]
+    fn pkcs8_kdf_cost_boundaries() {
+        let at_cap = pkcs8_encrypted_with(|p| {
+            if let pkcs8::pkcs5::pbes2::Kdf::Pbkdf2(k) = &mut p.kdf {
+                k.iteration_count = MAX_PBKDF2_ITERATIONS;
+            }
+        });
+        // At the cap the scheme is accepted (the passphrase is then simply required).
+        assert!(matches!(
+            import_err(&at_cap, None),
+            KeyError::PassphraseRequired
+        ));
+        let over = pkcs8_encrypted_with(|p| {
+            if let pkcs8::pkcs5::pbes2::Kdf::Pbkdf2(k) = &mut p.kdf {
+                k.iteration_count = MAX_PBKDF2_ITERATIONS + 1;
+            }
+        });
+        assert_eq!(
+            unsupported_format(import_err(&over, Some("hunter2"))),
+            "PKCS#8 key with extreme passphrase-hashing cost"
+        );
+    }
+
+    #[test]
+    fn pkcs8_scrypt_memory_cap() {
+        let pem = pkcs8_encrypted_with(|p| {
+            let salt = match &p.kdf {
+                pkcs8::pkcs5::pbes2::Kdf::Pbkdf2(k) => k.salt,
+                _ => unreachable!(),
+            };
+            p.kdf = pkcs8::pkcs5::pbes2::Kdf::Scrypt(pkcs8::pkcs5::pbes2::ScryptParams {
+                salt,
+                cost_parameter: 1 << 30,
+                block_size: 8,
+                parallelization: 1,
+                key_length: None,
+            });
+        });
+        assert_eq!(
+            unsupported_format(import_err(&pem, Some("hunter2"))),
+            "PKCS#8 key with extreme passphrase-hashing cost"
+        );
+    }
+
+    /// An OpenSSH key encrypted with `pass`, as PEM text.
+    fn encrypted_openssh(pass: &str) -> String {
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        key.encrypt(&mut SysRng, pass.as_bytes())
+            .unwrap()
+            .to_openssh(LineEnding::LF)
+            .unwrap()
+            .to_string()
+    }
+
+    /// Rewrites the cipher name (and optionally the bcrypt rounds) inside an OpenSSH
+    /// private key blob.
+    fn patch_openssh(pem: &str, cipher: Option<&str>, rounds: Option<u32>) -> String {
+        let (_, mut blob) =
+            pkcs8::der::pem::decode_vec(pem_blocks(pem)[0].pem(64).as_bytes()).unwrap();
+        let magic = b"openssh-key-v1\0".len();
+        let read =
+            |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let cipher_len = read(&blob, magic);
+        if let Some(name) = cipher {
+            let mut patched = blob[..magic].to_vec();
+            patched.extend((name.len() as u32).to_be_bytes());
+            patched.extend(name.as_bytes());
+            patched.extend(&blob[magic + 4 + cipher_len..]);
+            blob = patched;
+        }
+        if let Some(rounds) = rounds {
+            let cipher_len = read(&blob, magic);
+            let kdf_at = magic + 4 + cipher_len;
+            let kdf_len = read(&blob, kdf_at);
+            let opts_at = kdf_at + 4 + kdf_len;
+            let opts_len = read(&blob, opts_at);
+            let end = opts_at + 4 + opts_len;
+            blob[end - 4..end].copy_from_slice(&rounds.to_be_bytes());
+        }
+        der_pem("OPENSSH PRIVATE KEY", &blob)
+    }
+
+    #[test]
+    fn openssh_3des_is_named_unsupported_not_a_wrong_passphrase() {
+        let pem = patch_openssh(&encrypted_openssh("pw"), Some("3des-cbc"), None);
+        assert_eq!(
+            unsupported_format(import_err(&pem, Some("pw"))),
+            "OpenSSH key encrypted with 3DES-CBC"
+        );
+    }
+
+    #[test]
+    fn openssh_bcrypt_rounds_over_the_cap_are_refused() {
+        let pem = patch_openssh(&encrypted_openssh("pw"), None, Some(MAX_BCRYPT_ROUNDS + 1));
+        assert_eq!(
+            unsupported_format(import_err(&pem, Some("pw"))),
+            "OpenSSH key with extreme passphrase-hashing cost"
+        );
+    }
+
+    #[test]
+    fn double_spaced_openssh_still_asks_for_the_passphrase() {
+        let spaced = encrypted_openssh("pw")
+            .lines()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert!(matches!(
+            import_err(&spaced, None),
+            KeyError::PassphraseRequired
+        ));
+        assert_eq!(import_ok(&spaced, Some("pw")).algorithm, "ed25519");
+    }
+
+    #[test]
+    fn legacy_ec_pem_is_unsupported_even_with_the_right_passphrase() {
+        let pem = pem_text(
+            "EC PRIVATE KEY",
+            "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\nQUJDREVGR0hJSktMTU5PUA==",
+        );
+        for pass in [Some("hunter2"), None] {
+            assert_eq!(
+                unsupported_format(import_err(&pem, pass)),
+                "passphrase-protected EC PRIVATE KEY PEM"
+            );
+        }
+    }
+
+    #[test]
+    fn dek_info_without_proc_type_is_still_legacy_encryption() {
+        let pem = pem_text(
+            "RSA PRIVATE KEY",
+            "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\nQUJDREVGR0hJSktMTU5PUA==",
+        );
+        assert!(matches!(
+            import_err(&pem, None),
+            KeyError::PassphraseRequired
+        ));
+    }
+
+    #[test]
+    fn hostile_dek_info_cipher_text_is_never_echoed() {
+        let pem = pem_text(
+            "RSA PRIVATE KEY",
+            "Proc-Type: 4,ENCRYPTED\nDEK-Info: <script>alert(1)</script>,00\n\nQUJD",
+        );
+        assert_eq!(
+            unsupported_format(import_err(&pem, Some("x"))),
+            "PEM key encrypted with an unrecognised format"
+        );
+    }
+
+    /// A PKCS#1 RSA key encrypted the legacy OpenSSL way (AES-128-CBC, MD5 key schedule).
+    fn legacy_encrypted_rsa_pem(key: &PrivateKey, pass: &str) -> String {
+        use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
+        use pkcs1::EncodeRsaPrivateKey;
+        let sk = rsa::RsaPrivateKey::try_from(key.key_data().rsa().unwrap()).unwrap();
+        let mut buf = sk.to_pkcs1_der().unwrap().as_bytes().to_vec();
+        let len = buf.len();
+        buf.resize(len + 16, 0);
+        let iv: [u8; 16] = *b"0123456789abcdef";
+        let mut ctx = md5::Context::new();
+        ctx.consume(pass.as_bytes());
+        ctx.consume(&iv[..8]);
+        let k = ctx.finalize().0;
+        let ct = cbc::Encryptor::<aes::Aes128>::new_from_slices(&k, &iv)
+            .unwrap()
+            .encrypt_padded::<Pkcs7>(&mut buf, len)
+            .unwrap()
+            .to_vec();
+        let iv_hex: String = iv.iter().map(|b| format!("{b:02X}")).collect();
+        let body = der_pem("RSA PRIVATE KEY", &ct);
+        let body = body.lines().skip(1).collect::<Vec<_>>().join("\n");
+        format!(
+            "{PEM_DASHES}BEGIN RSA PRIVATE KEY{PEM_DASHES}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,{iv_hex}\n\n{body}\n"
+        )
+    }
+
+    #[test]
+    fn legacy_aes128_rsa_pem_decrypts_with_the_right_passphrase() {
+        let key = rsa_key();
+        let pem = legacy_encrypted_rsa_pem(&key, "hunter2");
+        let m = import_ok(&pem, Some("hunter2"));
+        assert_eq!(m.fingerprint_sha256, fingerprint(&key));
+        assert!(matches!(
+            import_err(&pem, Some("wrong")),
+            KeyError::WrongPassphrase
+        ));
+    }
+
+    #[test]
+    fn certificate_then_key_imports_the_key() {
+        let ed = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let text = format!(
+            "Bag Attributes\n    friendlyName: x\n{}\n{}",
+            pem_text("CERTIFICATE", "AAAA"),
+            pkcs8_pem(&ed)
+        );
+        assert_eq!(import_ok(&text, None).fingerprint_sha256, fingerprint(&ed));
+    }
+
+    #[test]
+    fn only_a_certificate_is_named_a_certificate() {
+        assert_eq!(
+            unsupported_format(import_err(&pem_text("CERTIFICATE", "AAAA"), None)),
+            "certificate"
+        );
+    }
+
+    #[test]
+    fn any_public_key_label_is_a_public_key() {
+        for label in [
+            "PUBLIC KEY",
+            "RSA PUBLIC KEY",
+            "EC PUBLIC KEY",
+            "X PUBLIC KEY",
+        ] {
+            assert!(
+                matches!(
+                    import_err(&pem_text(label, "AAAA"), None),
+                    KeyError::PublicKeyPasted
+                ),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_labels_are_named_and_hostile_ones_are_not_echoed() {
+        assert_eq!(
+            unsupported_format(import_err(&pem_text("PGP PRIVATE KEY BLOCK", "AAAA"), None)),
+            "PGP PRIVATE KEY BLOCK"
+        );
+        assert_eq!(
+            unsupported_format(import_err(&pem_text("evil <b>", "AAAA"), None)),
+            "an unrecognised format"
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_ignored() {
+        let ed = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let text = format!("\u{feff}{}", pkcs8_pem(&ed));
+        assert_eq!(import_ok(&text, None).algorithm, "ed25519");
+    }
+
+    #[test]
+    fn decode_errors_map_to_the_right_classes() {
+        let oid = |s: &str| DecodeError::UnknownAlgorithm(pkcs8::ObjectIdentifier::new_unwrap(s));
+        assert!(matches!(
+            map_decode_error(oid("1.3.132.0.10")),
+            KeyError::UnsupportedAlgorithm { algorithm } if algorithm == "secp256k1"
+        ));
+        assert!(matches!(
+            map_decode_error(oid("1.2.3.4")),
+            KeyError::UnsupportedAlgorithm { algorithm } if algorithm == "1.2.3.4"
+        ));
+        assert!(matches!(
+            map_decode_error(DecodeError::KeyIsEncrypted),
+            KeyError::PassphraseRequired
+        ));
+        assert!(matches!(
+            map_decode_error(DecodeError::CouldNotReadKey),
+            KeyError::Corrupt { .. }
+        ));
+    }
+
+    #[test]
+    fn a_panic_in_the_decoder_becomes_a_corrupt_error() {
+        let result = guarded(|| -> Result<KeyMaterial, KeyError> { panic!("decoder bug") });
+        assert!(matches!(result, Err(KeyError::Corrupt { .. })));
     }
 
     /// Generates an in-test passphrase-encrypted ed25519 key (`hunter2`) in
