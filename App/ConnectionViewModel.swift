@@ -494,7 +494,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// True while tmux is actually ON SCREEN (the same Kit rule the gestures use,
     /// `GestureScreen`): a Mosh in-band launch keeps the controller after tmux exits back to
     /// the shell, and the pane menu's sequences would then land at the prompt. Gates the
-    /// keybar's pane menu and its marker.
+    /// keybar's pane menu and its marker. Under Mosh the client itself runs on the alternate
+    /// screen, so the terminal mode cannot tell tmux from the shell there and this stays true
+    /// while the controller exists (device follow-up: a tmux probe result would narrow it).
     @Published private(set) var tmuxOnScreen = false
 
     /// Recomputes `tmuxOnScreen` from the controller and the terminal's current mode.
