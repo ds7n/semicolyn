@@ -142,7 +142,7 @@ struct TabSlotView: View {
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
         .accessibilityActions {
             if tabLongPressAction(inTmux: inTmux) == .paneMenu {
-                Button(paneMenuActionName) { showPaneMenu = true }
+                Button(paneMenuActionName) { vm.showingPaneMenu = true }
             }
         }
         .onInputClickTap { vm.keybar.tapTab() }
@@ -166,7 +166,7 @@ struct TabSlotView: View {
 }
 
 extension View {
-    /// The tmux pane menu (Split Right, Split Down, New Window, Zoom, Close Pane with
+    /// The tmux pane menu (Split Right, Split Down, New Window, Next/Previous Window, Zoom, Close Pane with
     /// a second confirmation), shown while `vm.showingPaneMenu`. Attach it to a view in the
     /// app window (the session view); the keybar only raises the flag.
     func paneMenu(vm: ConnectionViewModel) -> some View {
@@ -180,13 +180,15 @@ private struct PaneMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .confirmationDialog("Pane", isPresented: $vm.showingPaneMenu, titleVisibility: .visible) {
-                Button("Split Right") { vm.windowAction(.splitHorizontal) }
-                Button("Split Down") { vm.windowAction(.splitVertical) }
-                Button("New Window") { vm.windowAction(.newWindow) }
+                Button(WindowMenuAction.splitHorizontal.title) { vm.windowAction(.splitHorizontal) }
+                Button(WindowMenuAction.splitVertical.title) { vm.windowAction(.splitVertical) }
+                Button(WindowMenuAction.newWindow.title) { vm.windowAction(.newWindow) }
+                Button(WindowMenuAction.nextWindow.title) { vm.windowAction(.nextWindow) }
+                Button(WindowMenuAction.previousWindow.title) { vm.windowAction(.previousWindow) }
                 // tmux zoom is a toggle and the app does not track the zoom state, so the
-                // label names both directions.
-                Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
-                Button("Close Pane", role: .destructive) { vm.confirmingClosePane = true }
+                // title names both directions (Kit `WindowMenuAction.title`).
+                Button(WindowMenuAction.zoom.title) { vm.windowAction(.zoom) }
+                Button(WindowMenuAction.closePane.title, role: .destructive) { vm.confirmingClosePane = true }
                 Button("Cancel", role: .cancel) { }
             }
             .confirmationDialog("Close this pane?", isPresented: $vm.confirmingClosePane,
@@ -789,7 +791,7 @@ struct PadView: View {
                         InputClickFeedback.play()
                         vm.keybar.arrow(direction)
                     case .paneMenu:
-                        showWindowMenu = true
+                        vm.showingPaneMenu = true
                     }
                 }
             }
