@@ -1628,7 +1628,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "getrandom 0.4.3",
+ "p256",
+ "pkcs1",
  "rand_core",
+ "rsa",
  "russh",
  "ssh-key",
  "thiserror",

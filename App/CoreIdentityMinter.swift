@@ -13,7 +13,8 @@ private struct UnmodeledAlgorithm: Error, CustomStringConvertible {
 
 /// `IdentityMinter` backed by the Rust SSH core. Translates the UniFFI
 /// `KeyMaterial`/`KeyError` into SemicolynKit's pure value types. Errors propagate
-/// as-is; `IdentityService` wraps them in `IdentityServiceError.minting`.
+/// as-is except import failures, which become `KeyImportError` (plain-language
+/// messages); `IdentityService` wraps other errors in `IdentityServiceError.minting`.
 ///
 /// Generated Swift field names (confirmed from `uniffi-bindgen` output):
 ///   `fingerprintSha256`, `privateKeyOpenssh`, `publicKeyOpenssh` (lower-camel).
@@ -25,7 +26,26 @@ struct CoreIdentityMinter: IdentityMinter {
     }
 
     func importPrivateKey(_ openssh: String, passphrase: String?) throws -> SemicolynKit.KeyMaterial {
-        try map(SemicolynSSHCoreFFI.importPrivateKey(openssh: openssh, passphrase: passphrase))
+        do {
+            return try map(SemicolynSSHCoreFFI.importPrivateKey(openssh: openssh, passphrase: passphrase))
+        } catch let error as SemicolynSSHCoreFFI.KeyError {
+            throw Self.importError(error)
+        }
+    }
+
+    /// The user-facing class of a core import failure. A generation failure
+    /// cannot happen on import in practice and reads as a damaged key.
+    static func importError(_ error: SemicolynSSHCoreFFI.KeyError) -> Error {
+        switch error {
+        case .PassphraseRequired: return KeyImportError.passphraseRequired
+        case .WrongPassphrase: return KeyImportError.wrongPassphrase
+        case .PublicKeyPasted: return KeyImportError.publicKeyPasted
+        case .Parse: return KeyImportError.notAKey
+        case .Corrupt: return KeyImportError.corrupted
+        case .UnsupportedFormat(let format): return KeyImportError.unsupportedFormat(format)
+        case .UnsupportedAlgorithm(let algorithm): return KeyImportError.unsupportedAlgorithm(algorithm)
+        case .Generation: return KeyImportError.corrupted
+        }
     }
 
     /// Maps a UniFFI `KeyMaterial` record to a `SemicolynKit.KeyMaterial` value.

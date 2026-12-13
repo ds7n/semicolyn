@@ -3,24 +3,30 @@
 import SwiftUI
 import UIKit
 import LocalAuthentication
+import UniformTypeIdentifiers
 import SemicolynKit
 
 /// Half-sheet SSH key picker opened from the Auth section's "Add SSH Key" button
 /// (the model calls a key an `Identity`).
 ///
 /// **Saved** lists existing keys, **Create** mints an Ed25519 key and **Import**
-/// ingests an OpenSSH private key blob. After "Generate & Save" the sheet shows the
-/// new public key with "Copy" (M-70) before closing. Settings > SSH Keys opens it
+/// ingests a private key (OpenSSH or PEM), pasted or picked from a file. After
+/// "Generate & Save" the sheet shows the new public key with Copy and Share (M-70)
+/// before closing. Settings > SSH Keys opens it
 /// without the Saved tab.
 struct IdentityPickerSheet: View {
     /// False hides the Saved tab (adding a key from Settings > SSH Keys).
     let showsSavedTab: Bool
+    /// Keys the host already has: shown ticked and not tappable in the Saved list.
+    let alreadyUsed: Set<IdentityRef>
     /// Called with the picked, generated or imported identity. A generated key is
     /// reported as soon as it is saved, so closing the public-key view any way keeps it.
     let onPick: (Identity) -> Void
 
-    init(showsSavedTab: Bool = true, onPick: @escaping (Identity) -> Void) {
+    init(showsSavedTab: Bool = true, alreadyUsed: Set<IdentityRef> = [],
+         onPick: @escaping (Identity) -> Void) {
         self.showsSavedTab = showsSavedTab
+        self.alreadyUsed = alreadyUsed
         self.onPick = onPick
         _selectedTab = State(initialValue: showsSavedTab ? 0 : 1)
     }
@@ -45,6 +51,7 @@ struct IdentityPickerSheet: View {
     @State private var pastedKey = ""
     @State private var passphrase = ""
     @State private var errorText: String?
+    @State private var choosingFile = false
 
     var body: some View {
         NavigationStack {
@@ -105,17 +112,27 @@ struct IdentityPickerSheet: View {
                 Text(publicKeyShareText(identity) ?? "This key's public key couldn't be read.")
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
-                Button(copied ? "Copied" : "Copy") {
+                Button {
                     InputClickFeedback.play()
                     guard let text = publicKeyShareText(identity) else { return }
                     copyToClipboard(text, source: .app)
                     copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                if let text = publicKeyShareText(identity) {
+                    ShareLink(item: text) {
+                        Label("Share Public Key", systemImage: "square.and.arrow.up")
+                    }
                 }
                 if let command = authorizedKeysInstallCommand(identity) {
-                    Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                    Button {
                         InputClickFeedback.play()
                         copyToClipboard(command, source: .app)
                         copiedInstall = true
+                    } label: {
+                        Label(copiedInstall ? "Copied" : "Copy Install Command",
+                              systemImage: copiedInstall ? "checkmark" : "terminal")
                     }
                 }
             } header: {
@@ -141,7 +158,8 @@ struct IdentityPickerSheet: View {
                 emptyState
             } else {
                 List(identities, id: \.id) { identity in
-                    IdentityRow(identity: identity, theme: theme) {
+                    IdentityRow(identity: identity, theme: theme,
+                                isOnHost: alreadyUsed.contains(identity.id)) {
                         onPick(identity)
                         dismiss()
                     }
@@ -188,8 +206,22 @@ struct IdentityPickerSheet: View {
     private var importExistingTab: some View {
         Form {
             Section("Display name") { TextField("Display name", text: $importName) }
-            Section("Private key (OpenSSH)") {
-                TextEditor(text: $pastedKey).font(.caption.monospaced()).frame(minHeight: 120)
+            Section {
+                TextEditor(text: $pastedKey)
+                    .font(.caption.monospaced())
+                    .frame(minHeight: 120)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button {
+                    InputClickFeedback.play()
+                    choosingFile = true
+                } label: {
+                    Label("Choose File\u{2026}", systemImage: "doc")
+                }
+            } header: {
+                Text("Private key")
+            } footer: {
+                Text("Paste the key, or choose the file (for example id_ed25519 or a .pem file). OpenSSH and PEM formats work. PuTTY .ppk files need converting first.")
             }
             Section("Passphrase (if the key is encrypted)") {
                 SecureField("Optional", text: $passphrase)
@@ -201,6 +233,36 @@ struct IdentityPickerSheet: View {
             } footer: {
                 if let errorText { Text(errorText).foregroundStyle(.red) }
             }
+        }
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
+            loadKeyFile(result)
+        }
+    }
+
+    /// Reads the picked key file (security-scoped) into the paste box, so it goes through
+    /// the same parser as pasted text.
+    private func loadKeyFile(_ result: Result<URL, Error>) {
+        errorText = nil
+        guard case .success(let url) = result else {
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                errorText = KeyImportError.fileUnreadable.message
+            }
+            return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            errorText = KeyImportError.fileUnreadable.message
+            return
+        }
+        switch keyFileText(from: data) {
+        case .success(let text):
+            pastedKey = text
+            if importName.trimmingCharacters(in: .whitespaces).isEmpty {
+                importName = importedKeyName(fromFileName: url.lastPathComponent)
+            }
+        case .failure(let problem):
+            errorText = problem.message
         }
     }
 
@@ -233,7 +295,8 @@ struct IdentityPickerSheet: View {
     /// User-facing message for a service error.
     private func friendly(_ error: Error) -> String {
         switch error as? IdentityServiceError {
-        case .minting(let m): return "Couldn't read that key: \(m)"
+        case .keyImport(let problem): return problem.message
+        case .minting: return "That key couldn't be read. Check that it is a complete private key."
         case nil: return "Couldn't save the key: \(error.localizedDescription)"
         }
     }
@@ -246,6 +309,7 @@ struct IdentityPickerSheet: View {
 private struct IdentityRow: View {
     let identity: Identity
     let theme: Theme
+    let isOnHost: Bool
     let onTap: () -> Void
 
     var body: some View {
@@ -264,6 +328,13 @@ private struct IdentityRow: View {
 
                 Spacer()
 
+                if isOnHost {
+                    Label("On this host", systemImage: "checkmark")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(Color(theme.accent.primary))
+                        .accessibilityLabel("Already on this host")
+                }
+
                 // Flavor badge
                 flavorBadge
 
@@ -273,6 +344,7 @@ private struct IdentityRow: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+        .disabled(isOnHost)
     }
 
     // Show first 20 chars of the fingerprint string (e.g. "SHA256:AbCdEf123456789")
@@ -316,13 +388,15 @@ private struct IdentityRow: View {
             // No glyph for .never per spec
             EmptyView()
         case .anyUse:
-            Image(systemName: "touchid")
+            Image(systemName: BiometricPolicyPicker.biometryIcon)
                 .font(.body)
                 .foregroundStyle(Color(theme.text.secondary))
+                .accessibilityLabel(biometricPolicyGlyphLabel(.anyUse, biometryName: BiometricPolicyPicker.biometryName) ?? "")
         case .afterUnlock:
             Image(systemName: "lock.open")
                 .font(.body)
                 .foregroundStyle(Color(theme.text.secondary))
+                .accessibilityLabel(biometricPolicyGlyphLabel(.afterUnlock, biometryName: BiometricPolicyPicker.biometryName) ?? "")
         }
     }
 }
@@ -341,9 +415,15 @@ struct BiometricPolicyPicker: View {
     }
 
     /// "Touch ID" on Touch ID devices, otherwise "Face ID".
-    static var biometryName: String {
+    static var biometryName: String { hasTouchID ? "Touch ID" : "Face ID" }
+
+    /// The SF Symbol for the device's biometry: the fingerprint on Touch ID devices,
+    /// otherwise the Face ID glyph.
+    static var biometryIcon: String { hasTouchID ? "touchid" : "faceid" }
+
+    private static var hasTouchID: Bool {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return context.biometryType == .touchID ? "Touch ID" : "Face ID"
+        return context.biometryType == .touchID
     }
 }

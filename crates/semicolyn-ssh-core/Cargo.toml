@@ -26,6 +26,10 @@ thiserror = "2"
 bindgen = ["uniffi/cli"]
 
 [dev-dependencies]
+# Key-import tests build PEM keys at run time (PKCS#1, SEC1) instead of committing key files.
+rsa = { version = "=0.10.0-rc.18", default-features = false, features = ["encoding"] }
+pkcs1 = { version = "=0.8.0-rc.4", default-features = false, features = ["alloc", "pem"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "pem"] }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
