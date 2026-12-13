@@ -16,6 +16,8 @@ struct FkeySlotView: View {
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
             Text("F\(n)").font(.caption).foregroundStyle(Color(theme.text.primary))
         }
+        .keyAccessibility(label: "F\(n)")
+        .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
         .fixedKeySwipes(secondaries) { v in vm.keybar.emitSecondary(v) }
         .keyTap { vm.fnTapFKey(n) }   // sends F-key + consumes one-shot Fn (Task 5)
     }
@@ -55,8 +57,7 @@ struct FnSlotView: View {
             }
             .foregroundStyle(Color(theme.text.primary))
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(fnAccessibilityLabel)
+        .keyAccessibility(label: fnAccessibilityLabel)
         .keyTap { vm.fnTap() }
     }
 }
