@@ -21,6 +21,8 @@ public enum AuthAttempt: Equatable, Sendable {
     case publickey(IdentityRef)
     /// A password attempt.
     case password
+    /// A keyboard-interactive attempt (server prompts, for example a one-time code).
+    case keyboardInteractive
 }
 
 /// What `authenticateInOrder` did and how it ended.
@@ -45,8 +47,23 @@ public struct AuthSequenceOutcome: Equatable, Sendable {
     }
 }
 
+/// Whether to offer the server's keyboard-interactive prompts after `result`.
+///
+/// True when the server listed `keyboard-interactive` as a way to continue and either
+/// it wants a further step after a partial success (a second factor), or it does not
+/// accept `password` at all (the prompts are then the only way to type a password, as
+/// on servers that disable password authentication for PAM). A server that still
+/// accepts `password` is not asked again: a wrong password must not turn into a second,
+/// confusing prompt.
+public func shouldTryKeyboardInteractive(after result: AuthAttemptResult,
+                                         remainingMethods: [String]) -> Bool {
+    guard result != .success, remainingMethods.contains("keyboard-interactive") else { return false }
+    return result == .partialSuccess || !remainingMethods.contains("password")
+}
+
 /// Authenticate by trying each resolved identity's key in order, then the
-/// password.
+/// password, then (when the server asks for it, see `shouldTryKeyboardInteractive`)
+/// keyboard-interactive prompts.
 ///
 /// - Each identity whose private key is on this device (`loadKey` returns
 ///   non-nil) is tried with `tryKey`, in the order given. The first `.success`
@@ -67,6 +84,10 @@ public struct AuthSequenceOutcome: Equatable, Sendable {
 /// every key attempt threw (no server verdict at all, e.g. the connection dropped),
 /// the last key error propagates rather than reading as a plain auth failure.
 ///
+/// `tryKeyboardInteractive` runs last, only when `remainingMethods` (the methods the
+/// server named after the latest attempt) say so; without it the sequence ends after
+/// the password as before.
+///
 /// A `KeyAccessError` from `loadKey` (the identity's Face ID / passcode check was
 /// cancelled, failed or can't run) is different: it ends the sequence and propagates,
 /// with no later key or password tried, since the user refused this sign-in.
@@ -76,6 +97,8 @@ public func authenticateInOrder(
     loadKey: (IdentityRef) async throws -> String?,
     tryKey: (IdentityRef, String) async throws -> AuthAttemptResult,
     tryPassword: (String) async throws -> AuthAttemptResult,
+    remainingMethods: () -> [String] = { [] },
+    tryKeyboardInteractive: (() async throws -> AuthAttemptResult)? = nil,
     onKeyError: (IdentityRef, any Error) -> Void = { _, _ in },
     isolation: isolated (any Actor)? = #isolation
 ) async throws -> AuthSequenceOutcome {
@@ -120,9 +143,15 @@ public func authenticateInOrder(
     let triedKey = !attempts.isEmpty
     if triedKey && password.isEmpty {
         if !gotKeyVerdict, let lastKeyError { throw lastKeyError }
-        return outcome(last)
+    } else {
+        attempts.append(.password)
+        last = try await tryPassword(password)
+        if last == .success { return outcome(.success) }
     }
-    attempts.append(.password)
-    last = try await tryPassword(password)
+    if let tryKeyboardInteractive,
+       shouldTryKeyboardInteractive(after: last, remainingMethods: remainingMethods()) {
+        attempts.append(.keyboardInteractive)
+        last = try await tryKeyboardInteractive()
+    }
     return outcome(last)
 }
