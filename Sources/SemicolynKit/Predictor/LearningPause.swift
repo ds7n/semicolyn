@@ -16,6 +16,9 @@ public enum LearningPause: Equatable, Sendable {
     case repl(command: String)
     /// No tmux: the terminal itself is on the alternate screen.
     case altScreen
+    /// "Show suggestions" is off: the strip is hidden, so nothing may be learned from
+    /// typing the user cannot see being learned.
+    case suggestionsOff
 
     /// Short kind label for decision-line logging.
     public var logKind: String {
@@ -23,6 +26,7 @@ public enum LearningPause: Equatable, Sendable {
         case .fullScreen: return "fullScreen"
         case .repl:       return "repl"
         case .altScreen:  return "altScreen"
+        case .suggestionsOff: return "suggestionsOff"
         }
     }
 
@@ -30,7 +34,7 @@ public enum LearningPause: Equatable, Sendable {
     public var command: String? {
         switch self {
         case let .fullScreen(command), let .repl(command): return command
-        case .altScreen: return nil
+        case .altScreen, .suggestionsOff: return nil
         }
     }
 }
@@ -70,11 +74,15 @@ public func displayTitle(fromTmuxTitle title: String) -> String {
     return String(title.dropLast(tmuxFullScreenTitleSuffix.count))
 }
 
-/// The pause in effect for a session. Under tmux only the title counts (the outer
-/// terminal is on the alternate screen all session); without tmux only the terminal's
-/// alternate screen counts (titles are not ours, so REPLs there are not detected).
+/// The pause in effect for a session. With suggestions off, learning is always paused
+/// (`.suggestionsOff` wins over everything else). Otherwise, under tmux only the title
+/// counts (the outer terminal is on the alternate screen all session); without tmux
+/// only the terminal's alternate screen counts (titles are not ours, so REPLs there are
+/// not detected).
 public func resolvedLearningPause(tmuxAttached: Bool, titlePause: LearningPause?,
-                                  alternateScreen: Bool) -> LearningPause? {
+                                  alternateScreen: Bool,
+                                  suggestionsShown: Bool = true) -> LearningPause? {
+    if !suggestionsShown { return .suggestionsOff }
     if tmuxAttached { return titlePause }
     return alternateScreen ? .altScreen : nil
 }

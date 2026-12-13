@@ -23,7 +23,7 @@ actor PredictorActor {
     func setLearningPause(_ pause: LearningPause?) async {
         guard pause != currentPause else { return }
         currentPause = pause
-        engine.learningPaused = pause != nil
+        engine.apply(learningPause: pause)
         let line = decisionLine(
             "predictor:learn",
             inputs: [("pause", pause?.logKind ?? "none"), ("cmd", pause?.command ?? "-")],

@@ -43,6 +43,12 @@ public struct PredictorEngine: Sendable {
     /// keep working. Defaults to `false`.
     public var learningPaused = false
 
+    /// Applies the session's resolved pause (`resolvedLearningPause`): any pause stops
+    /// recording and harvesting; `nil` resumes learning.
+    public mutating func apply(learningPause pause: LearningPause?) {
+        learningPaused = pause != nil
+    }
+
     /// An engine for the single ranker (``suggestions(line:lineOptedOut:limit:)``),
     /// reading the shipped English dictionary and command tree. Either may be `nil`
     /// (that source then adds nothing). `learns: false` makes a private engine
