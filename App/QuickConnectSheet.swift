@@ -51,13 +51,35 @@ struct QuickConnectSheet: View {
 /// Hosts → "Connect to user@host…": type `[user@]host[:port]` (or an `ssh://` link)
 /// and connect. The host is saved to the list on connect (the same find-or-create
 /// as a tapped ssh:// link), so an existing match is reused instead of duplicated.
+/// With no user typed and no default user, the sheet asks for one (a host with no user
+/// can never connect), and text it can't use gets a message under the field.
 struct QuickConnectEntrySheet: View {
     let onConnect: (SSHConnectTarget) -> Void
     let onCancel: () -> Void
     @State private var address = ""
+    @State private var user = ""
     @FocusState private var focused: Bool
 
-    private var target: SSHConnectTarget? { parseQuickConnectAddress(address) }
+    /// The Connection Defaults user, read when the sheet opens.
+    private let defaultUser: String? = (try? AppStores.shared.hosts.defaults())?.user.value
+
+    private var input: QuickConnectInput { quickConnectInput(address, defaultUser: defaultUser) }
+
+    /// The target to connect to, once the address (and a user, when needed) is usable.
+    private var target: SSHConnectTarget? {
+        switch input {
+        case .ready(let target): return target
+        case .needsUser(let target):
+            let filled = quickConnectTarget(target, user: user)
+            return filled.user == nil ? nil : filled
+        case .empty, .invalid: return nil
+        }
+    }
+
+    private var needsUser: Bool {
+        if case .needsUser = input { return true }
+        return false
+    }
 
     var body: some View {
         NavigationStack {
@@ -70,9 +92,16 @@ struct QuickConnectEntrySheet: View {
                         .keyboardType(.URL)
                         .submitLabel(.go)
                         .focused($focused)
-                        .onSubmit { if let target { InputClickFeedback.play(); onConnect(target) } }
+                        .onSubmit { connect() }
+                    if needsUser {
+                        TextField("User", text: $user)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.go)
+                            .onSubmit { connect() }
+                    }
                 } footer: {
-                    Text("For example alice@example.com or example.com:2222. It's saved to your hosts so you can connect again.")
+                    footer
                 }
             }
             .navigationTitle("Connect to user@host")
@@ -82,17 +111,31 @@ struct QuickConnectEntrySheet: View {
                     Button("Cancel") { InputClickFeedback.play(); onCancel() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Connect") {
-                        guard let target else { return }
-                        InputClickFeedback.play()
-                        onConnect(target)
-                    }
-                    .bold()
-                    .disabled(target == nil)
+                    Button("Connect") { connect() }
+                        .bold()
+                        .disabled(target == nil)
                 }
             }
             .onAppear { focused = true }
         }
         .presentationDetents([.medium])
+    }
+
+    private func connect() {
+        guard let target else { return }
+        InputClickFeedback.play()
+        onConnect(target)
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        switch input {
+        case .invalid(let message):
+            Text(message).foregroundStyle(.red)
+        case .needsUser:
+            Text("No default user is set, so enter the user to sign in as. You can set one in Settings > Connection Defaults.")
+        case .empty, .ready:
+            Text("For example alice@example.com or example.com:2222. It's saved to your hosts so you can connect again.")
+        }
     }
 }

@@ -120,7 +120,7 @@ final class HostLibraryTests: XCTestCase {
         let id = UUID()
         let h = newHost(for: SSHConnectTarget(host: "nas.local", user: "alice", port: 2200), id: id)
         XCTAssertEqual(h.id, id)
-        XCTAssertEqual(h.label, "nas.local")
+        XCTAssertEqual(h.label, "alice@nas.local")
         XCTAssertEqual(h.hostName, "nas.local")
         XCTAssertEqual(h.user, .explicit("alice"))
         XCTAssertEqual(h.port, .explicit(2200))
