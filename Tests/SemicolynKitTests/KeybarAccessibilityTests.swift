@@ -22,12 +22,30 @@ final class KeybarAccessibilityTests: XCTestCase {
         XCTAssertEqual(spokenSymbolName(""), "")
     }
 
-    func testEveryDefaultKeybarSymbolHasAName() {
-        let defaults = ["-", "|", "/", "$", "\"", ".", ":", "'", "`", "=", "*", "[", "<", "_", ">", ";",
-                        "\\", "(", ")", "{", "}", "~", "+", "^", "]"]
-        for s in defaults {
-            XCTAssertNotEqual(spokenSymbolName(s), s, "no spoken name for \(s)")
+    func testEveryDefaultKeybarSymbolAndSecondaryHasItsExactName() {
+        let expected: [String: String] = [
+            "-": "dash", "|": "pipe", "/": "slash", "$": "dollar sign", "\"": "double quote", ".": "dot",
+            "_": "underscore", "=": "equals", ">": "greater than", ";": "semicolon", "\\": "backslash",
+            "*": "asterisk", "(": "open parenthesis", ")": "close parenthesis", "'": "apostrophe",
+            ":": "colon", "{": "open brace", "}": "close brace",
+        ]
+        var seen = Set<String>()
+        for slot in KeybarLayout.default.allSlots {
+            guard case .symbol(let s) = slot else { continue }
+            seen.insert(s)
+            let sec = FixedKeyDefaults.defaults(for: .symbol(s))
+            for case .literal(let l)? in [sec.up, sec.down] { seen.insert(l) }
         }
+        XCTAssertEqual(seen, Set(expected.keys))
+        for s in seen { XCTAssertEqual(spokenSymbolName(s), expected[s], "name for \(s)") }
+    }
+
+    func testUpperCaseLettersAreSpokenAsCapitals() {
+        XCTAssertEqual(spokenSymbolName("G"), "capital G")
+        XCTAssertEqual(spokenSymbolName("g"), "g")
+        XCTAssertEqual(spokenSymbolName("7"), "7")
+        XCTAssertEqual(spokenName(for: .key(.char("G"), KeyModifiers())), "capital G")
+        XCTAssertEqual(macroEventSpokenName(MacroEvent(key: .char("G"))), "capital G")
     }
 
     func testSecondaryNames() {
@@ -36,7 +54,7 @@ final class KeybarAccessibilityTests: XCTestCase {
         XCTAssertEqual(spokenName(for: .key(.arrow(.left), KeyModifiers())), "left arrow")
         XCTAssertEqual(spokenName(for: .key(.char("c"), KeyModifiers(control: true))), "Control c")
         XCTAssertEqual(spokenName(for: .key(.function(5), KeyModifiers(control: true, option: true, shift: true))),
-                       "Control Option Shift F5")
+                       "Control Alt Shift F5")
         XCTAssertEqual(spokenName(for: .key(.escape, KeyModifiers())), "Escape")
         XCTAssertEqual(spokenName(for: .key(.enter, KeyModifiers())), "Return")
         XCTAssertEqual(spokenName(for: .key(.backspace, KeyModifiers())), "Backspace")
@@ -110,14 +128,25 @@ final class KeybarAccessibilityTests: XCTestCase {
     func testPadAddsPaneMenuUnderTmux() {
         let actions = padAccessibilityActions(tmuxOnScreen: true)
         XCTAssertEqual(actions.last, .paneMenu)
-        XCTAssertEqual(actions.count, 5)
-        XCTAssertEqual(PadAccessibilityAction.paneMenu.name, "Pane menu")
+        XCTAssertEqual(actions, [.arrow(.up), .arrow(.down), .arrow(.left), .arrow(.right), .paneMenu])
+        XCTAssertEqual(actions.map(\.name),
+                       ["Arrow up", "Arrow down", "Arrow left", "Arrow right", "Pane menu"])
     }
 
-    func testEscTextIsFixed() {
-        XCTAssertEqual(escKeyAccessibilityLabel, "Escape")
-        XCTAssertEqual(escKeySettingsActionName, "Settings and session menu")
-        XCTAssertEqual(escKeyAccessibilityHint, "Swipe up or down for settings and the session menu.")
+    func testHintsNameWhatIsInTheActionsNotTheGesture() {
+        XCTAssertEqual(escKeyAccessibilityHint, "Settings and session menu in actions.")
+        XCTAssertEqual(padAccessibilityHint, "Arrow keys in actions.")
+        XCTAssertEqual(tabAccessibilityHint(tmuxOnScreen: true), "Pane menu in actions.")
+        XCTAssertNil(tabAccessibilityHint(tmuxOnScreen: false))
+    }
+
+    func testIdenticalSwipeNamesGetTheirDirection() {
+        let s = SwipeSecondaries(up: .literal("~"), down: .literal("~"))
+        XCTAssertEqual(fixedKeyAccessibilityActions(s), [
+            SwipeAccessibilityAction(direction: .up, name: "Send tilde, up"),
+            SwipeAccessibilityAction(direction: .down, name: "Send tilde, down"),
+        ])
+        XCTAssertEqual(fixedKeyAccessibilityActions(s).map(\.id), [.up, .down])
     }
 
     // MARK: gesture keys
@@ -174,25 +203,39 @@ final class MacroStepAccessibilityTests: XCTestCase {
         XCTAssertEqual(macroStepAccessibilityLabel(index: 9, event: MacroEvent(key: .char(" "))), "Step 10, space")
         XCTAssertEqual(macroEventSpokenName(MacroEvent(key: .function(12))), "F12")
         XCTAssertEqual(macroEventSpokenName(MacroEvent(key: .arrow(.down), modifiers: KeyModifiers(option: true))),
-                       "Option down arrow")
+                       "Alt down arrow")
     }
 
     func testTextEventsCarryModifiersOnTheFirstCharacterOnly() {
         let ctrl = KeyModifiers(control: true)
-        XCTAssertEqual(macroEvents(forText: "ls", modifiers: ctrl), [
-            MacroEvent(key: .char("l"), modifiers: ctrl),
-            MacroEvent(key: .char("s")),
-        ])
+        let r = macroEvents(forText: "ls", modifiers: ctrl)
+        XCTAssertEqual(r.events, [MacroEvent(key: .char("l"), modifiers: ctrl), MacroEvent(key: .char("s"))])
+        XCTAssertEqual(r.remaining, KeyModifiers())
+    }
+
+    func testOneCharacterWithSeveralModifiers() {
+        let r = macroEvents(forText: "r", modifiers: KeyModifiers(control: true, option: true, shift: true))
+        // Ctrl wins over Shift in encodeKey, so Shift is not claimed and stays armed.
+        XCTAssertEqual(r.events, [MacroEvent(key: .char("r"), modifiers: KeyModifiers(control: true, option: true))])
+        XCTAssertEqual(r.remaining, KeyModifiers(shift: true))
+    }
+
+    func testUnsupportedModifiersStayArmedAndAreNotRecorded() {
+        let r = macroEvents(forText: "5", modifiers: KeyModifiers(control: true, option: true, shift: true))
+        XCTAssertEqual(r.events, [MacroEvent(key: .char("5"), modifiers: KeyModifiers(option: true))])
+        XCTAssertEqual(r.remaining, KeyModifiers(control: true, shift: true))
     }
 
     func testTextEventsWithoutModifiersAreLiteral() {
-        XCTAssertEqual(macroEvents(forText: "a b", modifiers: KeyModifiers()), [
-            MacroEvent(key: .char("a")), MacroEvent(key: .char(" ")), MacroEvent(key: .char("b")),
-        ])
+        let r = macroEvents(forText: "a b", modifiers: KeyModifiers())
+        XCTAssertEqual(r.events, [MacroEvent(key: .char("a")), MacroEvent(key: .char(" ")), MacroEvent(key: .char("b"))])
+        XCTAssertEqual(r.remaining, KeyModifiers())
     }
 
-    func testEmptyTextRecordsNothing() {
-        XCTAssertEqual(macroEvents(forText: "", modifiers: KeyModifiers(control: true)), [])
+    func testEmptyTextRecordsNothingAndKeepsModifiersArmed() {
+        let r = macroEvents(forText: "", modifiers: KeyModifiers(control: true))
+        XCTAssertEqual(r.events, [])
+        XCTAssertEqual(r.remaining, KeyModifiers(control: true))
     }
 }
 

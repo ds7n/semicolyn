@@ -42,7 +42,12 @@ public func spokenSymbolName(_ symbol: String) -> String {
     case ">":  return "greater than"
     case "/":  return "slash"
     case "?":  return "question mark"
-    default:   return symbol
+    default:
+        // An upper-case letter is "capital G": a bare "G" is read like a lower-case one.
+        if symbol.count == 1, let c = symbol.first, c.isLetter, c.isUppercase, c.lowercased() != symbol {
+            return "capital \(symbol)"
+        }
+        return symbol
     }
 }
 
@@ -55,7 +60,7 @@ public func spokenName(for value: SecondaryValue) -> String {
     case .key(let input, let mods):
         var parts: [String] = []
         if mods.control { parts.append("Control") }
-        if mods.option { parts.append("Option") }
+        if mods.option { parts.append("Alt") }
         if mods.shift { parts.append("Shift") }
         parts.append(_spokenKeyInput(input))
         return parts.joined(separator: " ")
@@ -75,7 +80,8 @@ private func _spokenKeyInput(_ input: KeyInput) -> String {
 }
 
 /// One named VoiceOver action standing in for a swipe on a fixed key.
-public struct SwipeAccessibilityAction: Equatable, Sendable {
+public struct SwipeAccessibilityAction: Equatable, Sendable, Identifiable {
+    public var id: KeySwipeDirection { direction }
     public let direction: KeySwipeDirection
     /// The action's name, e.g. "Send underscore".
     public let name: String
@@ -83,13 +89,18 @@ public struct SwipeAccessibilityAction: Equatable, Sendable {
 
 /// The named actions for a fixed key's bound swipe secondaries: up first, then down, each
 /// only when bound.
+/// When both directions send the same thing, each name gets its direction ("Send tilde, up")
+/// so the two stay distinct in the rotor.
 public func fixedKeyAccessibilityActions(_ secondaries: SwipeSecondaries) -> [SwipeAccessibilityAction] {
+    let up = secondaries.up.map { "Send \(spokenName(for: $0))" }
+    let down = secondaries.down.map { "Send \(spokenName(for: $0))" }
+    let clash = up != nil && up == down
     var actions: [SwipeAccessibilityAction] = []
-    if let up = secondaries.up {
-        actions.append(SwipeAccessibilityAction(direction: .up, name: "Send \(spokenName(for: up))"))
+    if let up {
+        actions.append(SwipeAccessibilityAction(direction: .up, name: clash ? "\(up), up" : up))
     }
-    if let down = secondaries.down {
-        actions.append(SwipeAccessibilityAction(direction: .down, name: "Send \(spokenName(for: down))"))
+    if let down {
+        actions.append(SwipeAccessibilityAction(direction: .down, name: clash ? "\(down), down" : down))
     }
     return actions
 }
@@ -110,10 +121,11 @@ public func modifierAccessibilityValue(_ state: ModifierState) -> String {
 }
 
 /// The non-default modifier a VoiceOver action toggles (Control is the key's own tap).
-public enum ModifierToggle: Equatable, Sendable { case alt, shift }
+public enum ModifierToggle: Equatable, Hashable, Sendable { case alt, shift }
 
 /// One named action on the modifier key.
-public struct ModifierAccessibilityAction: Equatable, Sendable {
+public struct ModifierAccessibilityAction: Equatable, Sendable, Identifiable {
+    public var id: ModifierToggle { toggle }
     public let toggle: ModifierToggle
     public let name: String
 }
@@ -131,15 +143,16 @@ public func modifierAccessibilityActions(_ state: ModifierState) -> [ModifierAcc
 
 /// The Esc pill's label.
 public let escKeyAccessibilityLabel = "Escape"
-/// Tells a VoiceOver user the long press exists: it is a named action.
-public let escKeyAccessibilityHint = "Swipe up or down for settings and the session menu."
+/// Tells a VoiceOver user the long press exists: it is a named action. Hints say what is
+/// available, not which gesture reaches it.
+public let escKeyAccessibilityHint = "Settings and session menu in actions."
 /// The action standing in for the Esc pill's long press.
 public let escKeySettingsActionName = "Settings and session menu"
 
 // MARK: - Pad
 
 /// An action on the pad: an arrow key, or the pane menu (the pad's long press).
-public enum PadAccessibilityAction: Equatable, Sendable {
+public enum PadAccessibilityAction: Equatable, Hashable, Sendable {
     case arrow(ArrowDirection)
     case paneMenu
 
@@ -154,8 +167,13 @@ public enum PadAccessibilityAction: Equatable, Sendable {
 
 /// The pad's label.
 public let padAccessibilityLabel = "Arrow keys"
-/// The pad's hint: it is a swipe control for sighted use.
-public let padAccessibilityHint = "Swipe up or down for an arrow key."
+/// The pad's hint: the arrows are named actions.
+public let padAccessibilityHint = "Arrow keys in actions."
+
+/// Tab's hint: set only while it has the Pane menu action (tmux on screen).
+public func tabAccessibilityHint(tmuxOnScreen: Bool) -> String? {
+    tmuxOnScreen ? "Pane menu in actions." : nil
+}
 /// The name of the pane menu action (Tab's and the pad's long press under tmux).
 public let paneMenuActionName = "Pane menu"
 
@@ -169,7 +187,8 @@ public func padAccessibilityActions(tmuxOnScreen: Bool) -> [PadAccessibilityActi
 // MARK: - Gesture keys
 
 /// One named action on a gesture key (a custom slot).
-public struct CustomSlotAccessibilityAction: Equatable, Sendable {
+public struct CustomSlotAccessibilityAction: Equatable, Sendable, Identifiable {
+    public var id: CustomSlotGesture { gesture }
     public let gesture: CustomSlotGesture
     /// e.g. "Swipe up: Git status".
     public let name: String
@@ -208,13 +227,20 @@ public func macroStepAccessibilityLabel(index: Int, event: MacroEvent) -> String
     "Step \(index + 1), \(macroEventSpokenName(event))"
 }
 
-/// The events typing `text` records in "Build it". `modifiers` apply to the FIRST character
-/// only (they arm one key, like the keybar's modifiers), so Ctrl with "r" is Ctrl+R and
-/// Ctrl with "ls" is Ctrl+L then S. Empty text records nothing.
-public func macroEvents(forText text: String, modifiers: KeyModifiers) -> [MacroEvent] {
-    text.enumerated().map { index, ch in
-        MacroEvent(key: .char(ch), modifiers: index == 0 ? modifiers : KeyModifiers())
+/// The events typing `text` records in "Build it", and the modifiers still armed after.
+/// `modifiers` arm ONE key, the first character, and only the ones `encodeKey` honours for
+/// it (Kit `applyModifiers`); the rest stay armed for a later key. Empty text records
+/// nothing and keeps every modifier armed.
+public func macroEvents(forText text: String,
+                        modifiers: KeyModifiers) -> (events: [MacroEvent], remaining: KeyModifiers) {
+    var remaining = modifiers
+    let events = text.enumerated().map { index, ch -> MacroEvent in
+        guard index == 0 else { return MacroEvent(key: .char(ch)) }
+        let split = applyModifiers(modifiers, to: .char(ch))
+        remaining = split.kept
+        return MacroEvent(key: .char(ch), modifiers: split.applied)
     }
+    return (events, remaining)
 }
 
 // MARK: - Appearance pickers
