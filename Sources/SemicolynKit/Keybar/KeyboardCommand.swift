@@ -123,7 +123,7 @@ public enum KeyboardCommandCatalog {
         }
     }
 
-    /// The entries Tips and Settings > Keyboard list, in catalog order. `tmuxOnScreen`:
+    /// The entries Tips and Settings > Keyboard & Shortcuts list, in catalog order. `tmuxOnScreen`:
     /// true shows every shortcut, false hides the tmux-only ones, and nil (Settings
     /// opened with no session) shows them all too, since they will apply once a tmux
     /// session is on screen.

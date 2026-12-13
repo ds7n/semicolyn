@@ -18,24 +18,36 @@ public enum TipsCatalog {
     /// Touch gestures on the terminal and keybar.
     public static let touchGestures: [Tip] = [
         Tip("Scroll", "Drag up or down on the terminal. In tmux and full-screen programs the drag scrolls them."),
-        Tip("Move the cursor or change pane",
-            "Tap the terminal. At a shell prompt, a tap on the prompt line moves the cursor there. "
-            + "In tmux, a tap moves to the next pane. A tap that brings the keyboard back does neither, "
-            + "and the first tap of a double or triple tap never moves anything."),
+        Tip("Tap at a shell prompt",
+            "Tap the prompt line to move the cursor there. A tap that only brings the keyboard back "
+            + "moves nothing, and the first tap of a double or triple tap never moves the cursor."),
+        Tip("Tap in tmux",
+            "If tmux has its mouse on, a tap clicks the pane you tapped and selects it, even when it only "
+            + "brings the keyboard back. If tmux's mouse is off, a tap moves to the next pane instead, "
+            + "unless it only brought the keyboard back or starts a double or triple tap."),
+        Tip("Tap in full-screen programs",
+            "Programs that use the mouse, such as vim or htop, get a click where you tap."),
         Tip("Switch tmux windows",
             "Swipe left or right on the terminal when the session has more than one tmux window. "
             + "A bar shows on the edge once the swipe is far enough to switch."),
         Tip("Select text",
             "Double-tap a word or triple-tap a line, then drag the handles. A triple-tap in tmux stops at the "
-            + "pane's border. You can also touch and hold, then tap Select."),
-        Tip("Copy and paste",
-            "Touch and hold the terminal until the menu appears, then tap Copy or Paste. "
-            + "With text selected, a two-finger tap or a tap on the selection opens the menu again."),
+            + "pane's border. Tapping outside the selection clears it; tapping inside opens the menu."),
+        Tip("Touch and hold menu",
+            "Touch and hold the terminal until the menu appears. It offers Select, Select All at a shell "
+            + "prompt, Paste when the clipboard has text, and Zoom Pane in tmux. Once text is selected "
+            + "the menu offers Copy. A two-finger tap also opens the menu for a selection."),
         Tip("Zoom a pane",
             "Touch and hold in tmux until the menu appears, then tap Zoom Pane. Do it again to unzoom."),
         Tip("Panes and windows",
             "In tmux, long-press Tab or the arrow pad for Split Right, Split Down, New Window, "
             + "Next Window, Previous Window, Zoom Pane and Close Pane."),
+        Tip("Arrow pad",
+            "Swipe the pad in a direction to send that arrow key. Keep holding to repeat; the farther you "
+            + "swipe, the faster it repeats. It has no tap."),
+        Tip("Control, Alt and Shift",
+            "Tap the Control key to arm Control for the next key. Swipe it up to arm Alt or down to arm Shift. "
+            + "An armed key is outlined."),
         Tip("Move the cursor by sliding",
             "Touch and hold the space bar, then slide. Slide slowly for single characters, faster to travel further."),
         Tip("Settings and the session menu",
@@ -47,8 +59,8 @@ public enum TipsCatalog {
             "Add the Hide keyboard key in Settings > Keybar > Add. Tap the terminal to bring the keyboard back."),
         Tip("Text size", "Pinch the terminal. The size shows while you pinch."),
         Tip("Bell",
-            "A bell from the server flashes a halo and gives a tap. Turn either off in "
-            + "Settings > Terminal > Bell."),
+            "A bell from the server flashes a halo and gives a tap. Turn either off, or have VoiceOver "
+            + "announce it, in Settings > Terminal > Bell."),
     ]
 
     /// Keybar and suggestion settings.
@@ -83,10 +95,13 @@ public enum TipsCatalog {
     /// VoiceOver equivalents of the gestures above.
     public static let voiceOver: [Tip] = [
         Tip("Terminal actions",
-            "With VoiceOver on, focus the terminal and swipe up or down to choose an action: Copy, Paste, "
-            + "Select line, Select screen, scrolling, and in tmux the next and previous window and Zoom pane."),
+            "With VoiceOver on, focus the terminal and swipe up or down to choose an action. At a shell "
+            + "prompt: Copy (once text is selected), Select all and Paste (when the clipboard has text). "
+            + "In tmux, full-screen programs and Mosh: Select line and Select screen instead of Select all, "
+            + "Scroll up and Scroll down, and in tmux Next window, Previous window and Zoom pane."),
         Tip("Keybar actions",
             "Each key is a labeled button. Swipe up or down on a key for its other actions, such as the "
             + "second characters, the pane menu on Tab and Settings on Esc."),
+        Tip("Bell announcement", "Turn on Settings > Terminal > Bell > Announce with VoiceOver to hear \"Bell\"."),
     ]
 }

@@ -40,7 +40,6 @@ final class BellStateMachineTests: XCTestCase {
 
     func testFeedbackHonorsEachSetting() {
         let allOn = BellFeedback(throttleAllows: true, halo: true, haptic: true, announce: true)
-        XCTAssertEqual(allOn, BellFeedback(throttleAllows: true, halo: true, haptic: true, announce: true))
         XCTAssertTrue(allOn.halo)
         XCTAssertTrue(allOn.haptic)
         XCTAssertEqual(allOn.announcement, "Bell")

@@ -395,26 +395,26 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
         for entry in entries {
             switch entry {
             case .copy:
-                items.append(UIAction(title: "Copy") { [weak view] _ in view?.copy(nil) })
+                items.append(UIAction(title: entry.title) { [weak view] _ in view?.copy(nil) })
             case .select:
                 // iOS text views offer Select on a long press; it then reopens with Copy.
                 guard let cell = menuSelectCell, let point = menuPoint else { continue }
-                items.append(UIAction(title: "Select") { [weak self] _ in
+                items.append(UIAction(title: entry.title) { [weak self] _ in
                     guard let self, let view = self.terminal else { return }
                     self.selectWord(at: cell, in: view)
                     self.presentMenu(at: point, in: view)
                 })
             case .selectAll:
-                items.append(UIAction(title: "Select All") { [weak self] _ in
+                items.append(UIAction(title: entry.title) { [weak self] _ in
                     guard let self, let view = self.terminal else { return }
                     self.selectAll(in: view)
                 })
             case .paste:
                 items.append(Self.systemPaste(in: suggestedActions)
-                    ?? UICommand(title: "Paste", action: #selector(UIResponderStandardEditActions.paste(_:))))
+                    ?? UICommand(title: entry.title, action: #selector(UIResponderStandardEditActions.paste(_:))))
             case .zoomPane:
                 // Custom command after the system ones (HIG). Acts on tmux's active pane.
-                items.append(UIAction(title: "Zoom Pane") { [weak self] _ in
+                items.append(UIAction(title: entry.title) { [weak self] _ in
                     guard let self else { return }
                     self.onScreenTmux()?.onZoomPane()
                     // Zooming redraws the pane, so a selection would cover different text.
