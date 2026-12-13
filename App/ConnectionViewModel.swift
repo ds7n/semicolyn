@@ -766,8 +766,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     func perform(_ command: KeyboardCommand) {
         DebugLog.shared.log(.input, "input:command \(command)")
         switch command {
-        case .newWindow, .closeWindow, .switchWindow, .prevWindow, .nextWindow,
-             .prevPane, .nextPane, .splitVertical, .splitHorizontal:
+        case .newWindow, .prevWindow, .nextWindow, .nextPane, .splitVertical, .splitHorizontal:
             let action = keyboardTmuxAction(for: command, plainTmuxAttached: plainTmux != nil)
             DebugLog.shared.log(.tmux, decisionLine(
                 "input:shortcut",
@@ -935,6 +934,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                                     tmuxSessionName: plainTmux != nil ? tmuxSessionNameForConnection : nil,
                                     showsTmux: true),
             hostLabel: host.label,
+            tmuxOnScreen: tmuxOnScreen,
             onReconnect: { [weak self] in self?.reconnect() },
             onDisconnect: { [weak self] in self?.disconnect() })
     }
@@ -957,6 +957,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         guard sessionEnd == nil else { return }   // an ended session takes no input
         keyboardFocusRequestToken &+= 1
         DebugLog.shared.log(.input, "key:requestKeyboardFocus token=\(keyboardFocusRequestToken)")
+    }
+
+    /// Lowers the software keyboard (the keybar's Hide keyboard key). The terminal gives
+    /// up first responder, which also takes the keybar with it; a tap on the terminal makes
+    /// it first responder again (`keyboardRestoreAction`), so the keyboard is never lost.
+    func hideKeyboard() {
+        DebugLog.shared.log(.input, "key:hideKeyboard isFirstResponder=\(mountedTerminalView?.isFirstResponder ?? false)")
+        mountedTerminalView?.resignFirstResponder()
     }
 
     // MARK: - Teardown
@@ -2599,10 +2607,29 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
         let pause = resolvedLearningPause(tmuxAttached: plainTmux != nil,
                                           titlePause: titleLearningPause,
-                                          alternateScreen: alternate)
+                                          alternateScreen: alternate,
+                                          suggestionsShown: suggestionsShown)
         guard let predictor, pause != appliedLearningPause else { return }
         appliedLearningPause = pause
         Task { await predictor.setLearningPause(pause) }
+    }
+
+    /// "Show suggestions" (Settings > Keyboard). Off hides the strip and, through the
+    /// `.suggestionsOff` learning pause, stops all learning.
+    private var suggestionsShown: Bool {
+        AppStores.shared.keybarSettings.settings.showSuggestions
+    }
+
+    /// The "Show suggestions" setting changed (reported by the keybar accessory root).
+    /// Applies the learning pause at once and, when turned off, drops any chips on screen.
+    func suggestionsSettingChanged() {
+        DebugLog.shared.log(.predictor, "predictor:suggestions shown=\(suggestionsShown)")
+        updateLearningPause()
+        if suggestionsShown {
+            refreshPredictorSuggestions()
+        } else {
+            clearPredictorChips()
+        }
     }
 
     /// The mounted terminal's mouse reporting changed (`TerminalScreen`'s mode hook). Only
@@ -3092,7 +3119,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
 
     private func refreshPredictorSuggestions() {
-        guard let predictor else { clearPredictorChips(); return }
+        guard let predictor, suggestionsShown else { clearPredictorChips(); return }
         let line = tracker.line
         let prefix = tracker.current
         let optedOut = tracker.lineOptedOut

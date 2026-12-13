@@ -12,6 +12,10 @@ struct FixedKeySecondaryEditorView: View {
     @ObservedObject var store: KeybarSettingsStore
     let id: FixedKeyID
     @Environment(\.dismiss) private var dismiss
+    /// Directions switched to "Text" whose field is still empty. Empty text is stored as
+    /// no swipe (Kit `SecondaryValue.normalized`), so without this the picker would fall
+    /// back to None the moment Text is chosen.
+    @State private var emptyTextDirections: Set<WritableKeyPath<SwipeSecondaries, SecondaryValue?>> = []
 
     private var effective: SwipeSecondaries {
         resolveSecondaries(for: id, overrides: store.settings.fixedKeySecondaries)
@@ -23,6 +27,7 @@ struct FixedKeySecondaryEditorView: View {
             Section("Swipe down"){ directionEditor(\.down) }
             Section {
                 Button("Restore Default Swipes") {
+                    emptyTextDirections = []
                     store.settings.fixedKeySecondaries[id] = nil
                 }
             }
@@ -46,19 +51,29 @@ struct FixedKeySecondaryEditorView: View {
         let current = effective[keyPath: dir]
         // Mode picker: None / Text / Key
         Picker("Action", selection: Binding(
-            get: { mode(of: current) },
+            get: { emptyTextDirections.contains(dir) ? 1 : mode(of: current) },
             set: { setMode($0, dir: dir) })) {
                 Text("None").tag(0); Text("Text").tag(1); Text("Key").tag(2)
         }.pickerStyle(.segmented)
 
-        if case .literal(let s)? = binding(dir).wrappedValue {
+        if isTextMode(dir) {
             TextField("Text to type", text: Binding(
-                get: { s },
+                get: { if case .literal(let s)? = binding(dir).wrappedValue { return s } else { return "" } },
                 set: { writeOverride(dir: dir, .literal($0)) }))
                 .autocorrectionDisabled()
         } else if case .key(let input, let mods)? = binding(dir).wrappedValue {
             keyPicker(input: input, mods: mods, dir: dir)
+            Text("For a letter combination such as Ctrl+C, make a gesture key and bind a macro to it.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    /// Whether `dir` is in Text mode: it holds text, or Text was chosen and is still empty.
+    private func isTextMode(_ dir: WritableKeyPath<SwipeSecondaries, SecondaryValue?>) -> Bool {
+        if emptyTextDirections.contains(dir) { return true }
+        if case .literal(_)? = binding(dir).wrappedValue { return true }
+        return false
     }
 
     // Helpers: mode(of:), setMode, writeOverride, binding, keyPicker.
@@ -67,21 +82,27 @@ struct FixedKeySecondaryEditorView: View {
     }
     private func setMode(_ m: Int, dir: WritableKeyPath<SwipeSecondaries, SecondaryValue?>) {
         switch m {
-        case 0: writeOverride(dir: dir, nil)
-        case 1: writeOverride(dir: dir, .literal(""))
-        default: writeOverride(dir: dir, .key(.tab, KeyModifiers()))
+        case 0:
+            emptyTextDirections.remove(dir)
+            writeOverride(dir: dir, nil)
+        case 1:
+            emptyTextDirections.insert(dir)
+            writeOverride(dir: dir, nil)   // no text yet: nothing to send until some is typed
+        default:
+            emptyTextDirections.remove(dir)
+            writeOverride(dir: dir, .key(.tab, KeyModifiers()))
         }
     }
     /// The current override pair for this key (seeded from effective so editing
     /// starts from what the user sees), used to read the live per-direction value.
     private func binding(_ dir: WritableKeyPath<SwipeSecondaries, SecondaryValue?>) -> Binding<SecondaryValue?> {
         Binding(
-            get: { (store.settings.fixedKeySecondaries[id] ?? effective)[keyPath: dir] },
+            get: { (store.settings.fixedKeySecondaries[id] ?? effective)[keyPath: dir]?.normalized },
             set: { writeOverride(dir: dir, $0) })
     }
     private func writeOverride(dir: WritableKeyPath<SwipeSecondaries, SecondaryValue?>, _ v: SecondaryValue?) {
         var pair = store.settings.fixedKeySecondaries[id] ?? effective
-        pair[keyPath: dir] = v
+        pair[keyPath: dir] = v?.normalized
         store.settings.fixedKeySecondaries[id] = pair
     }
     @ViewBuilder

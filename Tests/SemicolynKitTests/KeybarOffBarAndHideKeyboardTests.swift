@@ -55,6 +55,26 @@ final class KeybarOffBarAndHideKeyboardTests: XCTestCase {
         XCTAssertFalse(settings(layout: layout, macros: [macroA]).isPinned(MacroID("other")))
     }
 
+    // MARK: - editing a macro keeps its id (KEYBAR-3)
+
+    /// Saving an edit upserts under the same id: the name and body change, the macro
+    /// stays pinned and bound, and no second copy appears.
+    func testEditingAMacroKeepsItsKeysAndDoesNotDuplicate() {
+        let key = gesture("k")   // binds macro "a" on tap
+        let layout = KeybarLayout.default.appending(.pinnedMacro(macroA.id), to: .middle)
+            .appending(.custom(key.id), to: .middle)
+        var s = settings(layout: layout, slots: [key], macros: [macroA])
+        XCTAssertEqual(s.keyCount(using: macroA.id), 2)
+
+        let edited = Macro(id: macroA.id, name: "Deploy", body: [MacroEvent(key: .char("z"))])
+        s.library.upsertMacro(edited)
+
+        XCTAssertEqual(s.library.macros, [edited])
+        XCTAssertEqual(s.library.macro(macroA.id)?.name, "Deploy")
+        XCTAssertEqual(s.keyCount(using: macroA.id), 2, "both keys still use the edited macro")
+        XCTAssertTrue(s.isPinned(macroA.id))
+    }
+
     // MARK: - addable built-ins and Hide keyboard (NEW-5)
 
     func testHideKeyboardIsNotOnTheDefaultBarButIsAddable() {

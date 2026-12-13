@@ -11,24 +11,24 @@ import SwiftUI
 /// suggestion tick grew the whole input accessory (40→74pt) and jumped the terminal
 /// (device 2026-07-24). A fixed height keeps the terminal grid constant in every
 /// prediction state; words fade in/out WITHIN the reserved row, never resizing it.
+/// With "Show suggestions" off the whole row is absent (no height at all) and nothing is
+/// learned (Kit `resolvedLearningPause`).
 struct PredictorStripView: View {
     /// Fixed row height (pt). Reserved whether or not suggestions are present, so the
     /// input-accessory height, and thus the terminal grid, never changes. Each slot is the
     /// full row height, so the whole strip is the touch target.
-    static let rowHeight: CGFloat = 34
-
-    /// Outer horizontal padding of the slot group (8 each side).
-    private static let outerPadding: CGFloat = 16
-    /// Width reserved for the trailing eraser button.
-    private static let eraserWidth: CGFloat = 27
-    private static let slotFontSize: CGFloat = 15
+    static let rowHeight = CGFloat(PredictorStripLayout.rowHeight)
 
     /// Actions (accept a slot, forget the last line) still route through the VM;
     /// only the observed *suggestion state* comes from the split-out slice, so a
     /// suggestion tick re-renders this strip alone (Plan B §B1).
     let vm: ConnectionViewModel
     @ObservedObject var predictorVM: PredictorViewModel
+    /// Read for "Show suggestions" (off removes the row).
+    @ObservedObject var keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
+    /// Shared with the keybar's keys, so a suggestion is the same size as a key label.
+    @Environment(\.keybarTypography) private var typography
 
     @State private var showForgetToast = false
     /// The word under the finger since touch-down; a re-render mid-press cannot change it.
@@ -37,6 +37,10 @@ struct PredictorStripView: View {
     private var hasSuggestions: Bool { !predictorVM.suggestions.isEmpty }
 
     var body: some View {
+        if keybarSettings.settings.showSuggestions { row }
+    }
+
+    private var row: some View {
         GeometryReader { geo in
             strip(width: geo.size.width)
                 // GeometryReader places its child top-leading; keep the slots vertically centred.
@@ -53,7 +57,7 @@ struct PredictorStripView: View {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Color(theme.predictor.stripBg))
                     .clipShape(Capsule())
-                    .padding(.trailing, 34)
+                    .padding(.trailing, CGFloat(PredictorStripLayout.eraserWidth) + 6)
                     .transition(.opacity)
             }
         }
@@ -64,8 +68,8 @@ struct PredictorStripView: View {
     }
 
     private func strip(width: CGFloat) -> some View {
-        let available = width - Self.outerPadding - (hasSuggestions ? Self.eraserWidth : 0)
-        let count = suggestionSlotCount(width: Double(available))
+        let available = PredictorStripLayout.slotWidth(stripWidth: Double(width), eraserShown: hasSuggestions)
+        let count = suggestionSlotCount(width: available)
         let words = predictorVM.suggestions.map(\.text)
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -81,7 +85,7 @@ struct PredictorStripView: View {
                     slot(index: index, word: words.indices.contains(index) ? words[index] : nil)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, CGFloat(PredictorStripLayout.leadingPadding))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Trailing forget-last-line affordance (L7 surgical forget). Only tappable
@@ -94,10 +98,13 @@ struct PredictorStripView: View {
                         withAnimation { showForgetToast = false }
                     }
                 } label: {
+                    // The glyph is small, the touch target is the full 44 pt width of the
+                    // row, so the last suggestion sits well clear of it.
                     Image(systemName: "eraser")
                         .font(.system(size: 11))
                         .foregroundStyle(Color(theme.predictor.suggestionText))
-                        .padding(.horizontal, 8)
+                        .frame(width: CGFloat(PredictorStripLayout.eraserWidth), height: Self.rowHeight)
+                        .contentShape(Rectangle())
                         .accessibilityLabel("Forget what I just typed")
                 }
                 .buttonStyle(.plain)
@@ -120,7 +127,7 @@ struct PredictorStripView: View {
                 vm.acceptSuggestion(index: accepted)
             } label: {
                 Text(word)
-                    .font(.system(size: Self.slotFontSize, design: .monospaced))
+                    .font(.system(size: typography.suggestionSize, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(Color(theme.predictor.suggestionText))

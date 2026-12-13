@@ -27,14 +27,29 @@ func macroEventLabel(_ event: MacroEvent) -> String {
 /// body. "Type it" parses `{Ctrl+R}docker{Enter}` syntax live (`${...}` is plain
 /// text); "Build it" builds a chip sequence from a text field + special-key
 /// buttons (live-keybar capture during a session is a follow-up). On Save the
-/// macro is persisted to the library and handed to `onSaved`.
+/// macro is persisted to the library and handed to `onSaved`. With `editing` set it
+/// opens prefilled (in "Build it", whose steps are the macro's body) and saves under the
+/// SAME id, so every key that uses the macro follows the edit.
 /// (keybar-customization spec "Macro creation".)
 struct MacroCreationView: View {
     @ObservedObject var store: KeybarSettingsStore
     @Environment(\.dismiss) private var dismiss
+    /// The macro being edited, nil when creating a new one.
+    let editing: Macro?
     /// Receives the saved (already-persisted) macro, e.g. to pre-assign it to a
     /// slot binding the caller is editing.
-    var onSaved: (Macro) -> Void = { _ in }
+    let onSaved: (Macro) -> Void
+
+    init(store: KeybarSettingsStore, editing: Macro? = nil, onSaved: @escaping (Macro) -> Void = { _ in }) {
+        self.store = store
+        self.editing = editing
+        self.onSaved = onSaved
+        if let editing {
+            _name = State(initialValue: editing.name)
+            _mode = State(initialValue: .record)
+            _recorder = State(initialValue: MacroRecorder(events: editing.body))
+        }
+    }
 
     enum Mode: String, CaseIterable, Identifiable {
         case template = "Type it", record = "Build it"
@@ -85,7 +100,7 @@ struct MacroCreationView: View {
             if mode == .template { templateSection } else { recordSection }
             previewSection
         }
-        .navigationTitle("New Macro")
+        .navigationTitle(editing == nil ? "New Macro" : "Edit Macro")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -228,7 +243,7 @@ struct MacroCreationView: View {
 
     private func save() {
         guard let body = parsedBody, !body.isEmpty else { return }
-        let macro = Macro(id: store.mintMacroID(),
+        let macro = Macro(id: editing?.id ?? store.mintMacroID(),
                           name: name.trimmingCharacters(in: .whitespaces), body: body)
         store.saveMacro(macro)
         onSaved(macro)

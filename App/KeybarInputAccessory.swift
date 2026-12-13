@@ -19,7 +19,7 @@ struct KeybarAccessoryRoot: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PredictorStripView(vm: vm, predictorVM: vm.predictorVM)
+            PredictorStripView(vm: vm, predictorVM: vm.predictorVM, keybarSettings: keybarSettings)
             KeybarView(keybarSettings: keybarSettings, vm: vm,
                        hardwareKeyboard: hardwareKeyboard)
         }
@@ -31,14 +31,44 @@ struct KeybarAccessoryRoot: View {
             GeometryReader { geo in
                 if let preview {
                     KeyFlickBubble(label: preview.label, keyRect: geo[preview.anchor],
-                                   containerWidth: geo.size.width)
+                                   containerWidth: geo.size.width,
+                                   stripShown: keybarSettings.settings.showSuggestions)
                         .transition(.opacity)
                 }
             }
         }
+        .keybarStyle(largerKeys: keybarSettings.settings.largerKeys)
         .environment(\.theme, theme)
         .tint(Color(theme.accent.primary))
         .background(Color(theme.surface.panel))
+        // The suggestion setting decides learning too: tell the session when it flips.
+        .onChange(of: keybarSettings.settings.showSuggestions) { _, _ in
+            vm.suggestionsSettingChanged()
+        }
+    }
+}
+
+/// The off-screen strip measurement root. Observes the settings itself so the measured
+/// height follows "Show suggestions" and "Larger keys" (the host is never re-created).
+private struct StripMeasureRoot: View {
+    let vm: ConnectionViewModel
+    @ObservedObject var keybarSettings: KeybarSettingsStore
+
+    var body: some View {
+        PredictorStripView(vm: vm, predictorVM: vm.predictorVM, keybarSettings: keybarSettings)
+            .keybarStyle(largerKeys: keybarSettings.settings.largerKeys)
+    }
+}
+
+/// The off-screen keybar measurement root; see `StripMeasureRoot`.
+private struct BarMeasureRoot: View {
+    let vm: ConnectionViewModel
+    @ObservedObject var keybarSettings: KeybarSettingsStore
+    let hardwareKeyboard: HardwareKeyboardMonitor
+
+    var body: some View {
+        KeybarView(keybarSettings: keybarSettings, vm: vm, hardwareKeyboard: hardwareKeyboard)
+            .keybarStyle(largerKeys: keybarSettings.settings.largerKeys)
     }
 }
 
@@ -111,7 +141,7 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
         // the live host's frame-feedback (see property doc). Same env/theme as the live
         // graph so the measurement matches what renders.
         self.stripMeasureHost = UIHostingController(
-            rootView: Self.stripMeasureRoot(vm: vm, theme: theme))
+            rootView: Self.stripMeasureRoot(vm: vm, keybarSettings: keybarSettings, theme: theme))
         self.barMeasureHost = UIHostingController(
             rootView: Self.barMeasureRoot(vm: vm, keybarSettings: keybarSettings, theme: theme,
                                           hardwareKeyboard: hardwareKeyboard))
@@ -126,6 +156,11 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
 
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
+        // With "Show suggestions" off the flick bubble rises above the accessory, over the
+        // terminal's bottom edge, so neither view may clip to its bounds (device check:
+        // the keyboard host may still clip it).
+        clipsToBounds = false
+        host.view.clipsToBounds = false
         addSubview(host.view)
         // Pin leading/trailing/top only, NOT bottom. Pinning the bottom too would
         // force host.view to fill the input view's (seeded 88pt) height, and since
@@ -156,21 +191,21 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
         host.rootView = KeybarAccessoryRoot(vm: vm, keybarSettings: keybarSettings,
                                             theme: theme,
                                             hardwareKeyboard: hardwareKeyboard)
-        stripMeasureHost.rootView = Self.stripMeasureRoot(vm: vm, theme: theme)
+        stripMeasureHost.rootView = Self.stripMeasureRoot(vm: vm, keybarSettings: keybarSettings, theme: theme)
         barMeasureHost.rootView = Self.barMeasureRoot(vm: vm, keybarSettings: keybarSettings,
                                                       theme: theme,
                                                       hardwareKeyboard: hardwareKeyboard)
     }
 
-    private static func stripMeasureRoot(vm: ConnectionViewModel, theme: Theme) -> AnyView {
-        AnyView(PredictorStripView(vm: vm, predictorVM: vm.predictorVM)
+    private static func stripMeasureRoot(vm: ConnectionViewModel, keybarSettings: KeybarSettingsStore,
+                                         theme: Theme) -> AnyView {
+        AnyView(StripMeasureRoot(vm: vm, keybarSettings: keybarSettings)
             .environment(\.theme, theme))
     }
 
     private static func barMeasureRoot(vm: ConnectionViewModel, keybarSettings: KeybarSettingsStore,
                                        theme: Theme, hardwareKeyboard: HardwareKeyboardMonitor) -> AnyView {
-        AnyView(KeybarView(keybarSettings: keybarSettings, vm: vm,
-                           hardwareKeyboard: hardwareKeyboard)
+        AnyView(BarMeasureRoot(vm: vm, keybarSettings: keybarSettings, hardwareKeyboard: hardwareKeyboard)
             .environment(\.theme, theme))
     }
 

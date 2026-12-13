@@ -15,6 +15,7 @@ struct KeybarView: View {
     @ObservedObject var hardwareKeyboard: HardwareKeyboardMonitor
     private var hardwareKeyboardConnected: Bool { hardwareKeyboard.isConnected }
     @Environment(\.theme) private var theme
+    @Environment(\.keybarMetrics) private var metrics
     /// Opens Settings→Keybar (long-press the Esc pill). Seed of the spec's
     /// unified picker; the rest of that picker is a later slice.
     @State private var showingSettings = false
@@ -54,46 +55,55 @@ struct KeybarView: View {
     /// probe on the inner ScrollView was the wrong element; this is the real fix).
     @ViewBuilder private func barChrome<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         content()
-            .padding(.horizontal, 4).padding(.vertical, 2)   // tightened input area (2026-07-24): 3→2; sides 8→4 (2026-10-12)
+            // Tightened input area (2026-07-24): 3→2; sides 8→4 (2026-10-12). Each key now
+            // carries half the gap and the vertical padding as touch area (`SlotChrome`), so
+            // the bar's own padding is the remainder: the same pixels as before.
+            .padding(.horizontal, 4 - metrics.hitOutsetX)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(theme.surface.panel))
     }
 
     /// Full bar: fixed left + horizontally scrolling middle + fixed right.
     /// The middle ScrollView takes `maxWidth: .infinity`, so it owns all slack and
-    /// both fixed regions pack tight against their edges. A hairline divider is
-    /// overlaid in the 3pt gap at each region boundary, so it takes no space.
+    /// both fixed regions pack tight against their edges. The 3pt gap between keys is
+    /// each key's own touch margin (`SlotChrome`), so the stacks have no spacing; a
+    /// hairline divider is overlaid on the boundary between regions and takes no space.
     private var fullContent: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 0) {
             if !layout.left.isEmpty {
-                HStack(spacing: 3) {
+                HStack(spacing: 0) {
                     ForEach(Array(layout.left.enumerated()), id: \.offset) { _, slot in
                         slotView(slot)
                     }
                 }
-                .overlay(alignment: .trailing) { regionDivider.offset(x: 2) }
+                .overlay(alignment: .trailing) { regionDivider.offset(x: 0.5) }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
-                    ForEach(Array(scrollItems.enumerated()), id: \.offset) { _, item in
-                        scrollItemView(item)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            fKeyScroller(scrollItems)
             if !layout.right.isEmpty {
-                HStack(spacing: 3) {
+                HStack(spacing: 0) {
                     ForEach(Array(layout.right.enumerated()), id: \.offset) { _, slot in
                         slotView(slot)
                     }
                 }
-                .overlay(alignment: .leading) { regionDivider.offset(x: -2) }
+                .overlay(alignment: .leading) { regionDivider.offset(x: -0.5) }
             }
         }
     }
 
-    /// A subtle 1pt line centered in the gap between two regions (offset ±2 from
-    /// the region edge = half the 3pt spacing plus half the line).
+    /// The horizontally scrolling row of keys (the middle region, or the F-keys).
+    private func fKeyScroller(_ items: [KeybarScrollItem]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    scrollItemView(item)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A subtle 1pt line centered on the boundary between two regions (the keys' own
+    /// touch margins make up the gap there; offset ±0.5 puts the line's centre on the edge).
     private var regionDivider: some View {
         Capsule()
             .fill(Color(theme.text.secondary).opacity(0.35))
@@ -138,6 +148,7 @@ struct KeybarView: View {
         case .modifier:       ModifierSlotView(modifiers: vm.keybar.modifiers, vm: vm)
         case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.tmuxOnScreen)
         case .fn:             FnSlotView(mode: vm.fnState.mode, vm: vm)
+        case .hideKeyboard:   HideKeyboardSlotView(vm: vm)
         case .symbol(let s):  SymbolSlotView(symbol: s, vm: vm, keybarSettings: keybarSettings)
         case .pinnedMacro(let id):
             if let macro = keybarSettings.settings.library.macro(id) {
