@@ -22,8 +22,13 @@ private struct ResumeTarget: Identifiable {
 /// Edit / Delete, or long-pressed for Connect / Edit / Duplicate / Delete. The
 /// toolbar also offers "Connect to user@host…" (`QuickConnectEntrySheet`).
 struct HostListView: View {
+    /// True when this list is the picker opened from inside a live session (⇧⌘N): it never
+    /// runs the launch-resume sweep (the live session's own record would be offered back to
+    /// it) and has a Cancel button.
+    var isSessionPicker = false
     @StateObject private var vm = HostListViewModel()
     @Environment(\.theme) private var theme
+    @Environment(\.dismiss) private var dismiss
     /// `nil` means the editor is closed; `.creating` opens it for a new host;
     /// `.editing(host)` opens it for an existing host.
     @State private var editorMode: HostEditorMode?
@@ -37,6 +42,9 @@ struct HostListView: View {
     /// Guards the once-per-launch resume sweep so re-entering `onAppear` (e.g. after a
     /// sheet dismiss) never re-triggers it.
     @State private var didRunResume = false
+    /// The sweep reads records that belong to the PREVIOUS process, so it runs once per
+    /// process, whichever list appears first.
+    private static var sweptThisProcess = false
     /// A host swiped for Delete, awaiting confirmation.
     @State private var pendingDelete: Host?
     /// The Hosts search text (`filterHosts`).
@@ -58,6 +66,9 @@ struct HostListView: View {
             .navigationTitle("Hosts")
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarLeading) {
+                    if isSessionPicker {
+                        Button("Cancel") { InputClickFeedback.play(); dismiss() }
+                    }
                     Button {
                         InputClickFeedback.play()
                         showingSettings = true
@@ -178,8 +189,9 @@ struct HostListView: View {
     /// the App only ever handles the cold + prompt cases here. A `.none` result (or an
     /// unresolvable host) leaves the user on the host list. Idempotent via `didRunResume`.
     private func runLaunchResumeIfNeeded() {
-        guard !didRunResume else { return }
+        guard !isSessionPicker, !didRunResume, !Self.sweptThisProcess else { return }
         didRunResume = true
+        Self.sweptThisProcess = true
         let action = AppStores.shared.resume.resumeOnLaunch(isWarm: false)
         switch action {
         case .coldReattach(let record), .promptRaw(let record):
