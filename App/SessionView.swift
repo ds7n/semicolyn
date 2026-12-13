@@ -30,7 +30,7 @@ struct SessionView: View {
     /// The host being edited from the older-algorithms failure (nil = no editor sheet).
     @State private var algorithmEditorHost: IdentifiableHost?
     @State private var algorithmEditorHostID: UUID?
-    @State private var algorithmEditorPolicy = AlgorithmPolicy.modern
+    @State private var algorithmEditorBefore: SemicolynKit.Host?
     @StateObject private var hardwareKeyboard = HardwareKeyboardMonitor()
     /// Observed so a font-face/size change in the Terminal settings picker
     /// invalidates `body` and re-applies live to the active terminal (via
@@ -282,34 +282,38 @@ struct SessionView: View {
             if case .shell = newState { DebugLog.shared.logConfig(reason: "connect") }
         }
         // Host-key prompt sheet.
-        // `onDismiss` fails closed: if the sheet is dismissed without an explicit
-        // button tap, treat it as rejection so the continuation is never leaked.
-        .sheet(item: $vm.pendingPrompt, onDismiss: { vm.resolvePrompt(false) }) { prompt in
+        // Going away without a button tap fails closed (see `onDisappear` below), so the
+        // continuation is never leaked.
+        .sheet(item: $vm.pendingPrompt) { prompt in
             Group {
                 switch prompt {
                 case let .firstTrust(hostLabel, keyType, offered):
                     FirstTrustModal(hostLabel: hostLabel, keyType: keyType, offered: offered,
-                                    onDecision: { vm.resolvePrompt($0) })
+                                    onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 case let .newKeyType(hostLabel, keyType, offered, knownTypes):
                     NewKeyTypeModal(hostLabel: hostLabel, keyType: keyType, offered: offered,
-                                    knownTypes: knownTypes, onDecision: { vm.resolvePrompt($0) })
+                                    knownTypes: knownTypes, onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 case let .mismatch(hostLabel, keyType, stored, offered):
                     MismatchModal(hostLabel: hostLabel, keyType: keyType, stored: stored,
-                                  offered: offered, onDecision: { vm.resolvePrompt($0) })
+                                  offered: offered, onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 case let .outdatedAlgorithms(hostLabel, algorithms):
                     OutdatedAlgorithmsModal(hostLabel: hostLabel, algorithms: algorithms,
-                                            onDecision: { vm.resolvePrompt($0) })
+                                            onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 }
             }
             .interactiveDismissDisabled()
+            // Fails closed if the sheet goes away without a tap. Keyed to this prompt's id,
+            // so the first sheet closing after "Trust" cannot decline the next prompt.
+            .onDisappear { vm.resolvePrompt(id: prompt.id, accept: false) }
         }
         // Host editor opened from the "needs older algorithms" failure, at its older-algorithms
         // section. Saving there and closing it tries the connection again.
         .sheet(item: $algorithmEditorHost, onDismiss: {
-            if let id = algorithmEditorHostID {
-                vm.retryAfterHostEdit(hostID: id, algorithmsBefore: algorithmEditorPolicy)
+            if let id = algorithmEditorHostID, let before = algorithmEditorBefore {
+                vm.retryAfterHostEdit(hostID: id, before: before)
             }
             algorithmEditorHostID = nil
+            algorithmEditorBefore = nil
         }) { wrapper in
             HostEditorView(editing: wrapper.host, expandOlderAlgorithms: true)
         }
@@ -487,15 +491,6 @@ struct SessionView: View {
 
     /// Connects with what the host already has (a key or a stored password), or shows the
     /// password form when it has neither. Also what Retry runs.
-    /// Opens this host's editor at its older-algorithms section (the failure screen's
-    /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
-    private func openAlgorithmEditor() {
-        guard let stored = vm.algorithmRetryHostFromStore() else { return }
-        algorithmEditorHostID = stored.id
-        algorithmEditorPolicy = resolveAlgorithmPolicy(host: stored)
-        algorithmEditorHost = IdentifiableHost(stored)
-    }
-
     private func connectFromCredentials() {
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         let storedPassword = storedPassword()
@@ -507,24 +502,37 @@ struct SessionView: View {
             // `authenticate` tries each resolved key in order, then this password
             // (a stored one, if any). With no stored password it is empty and the
             // password step is skipped once a key has been tried.
-            vm.connect(savedHost: host, password: storedPassword ?? "")
+            vm.connect(savedHost: currentHost, password: storedPassword ?? "")
         case .connectWithStoredPassword:
             password = storedPassword ?? ""
-            vm.connect(savedHost: host, password: password)
+            vm.connect(savedHost: currentHost, password: password)
         case .promptForPassword:
             needsPasswordEntry = true
         }
     }
 
+    /// Opens this host's editor at its older-algorithms section (the failure screen's
+    /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
+    private func openAlgorithmEditor() {
+        guard let stored = vm.algorithmRetryHostFromStore() else { return }
+        algorithmEditorHostID = stored.id
+        algorithmEditorBefore = stored
+        algorithmEditorHost = IdentifiableHost(stored)
+    }
+
+    /// The host as stored now: the editor can change it (or the older-algorithms sheet can)
+    /// while this screen is up, and `host` is only the copy it was opened with.
+    private var currentHost: Host { vm.storedHost(id: host.id) ?? host }
+
     /// The host's non-empty stored password, or nil (absent, unreadable, or empty).
     private func storedPassword() -> String? {
-        ConnectionViewModel.storedPassword(for: host)
+        ConnectionViewModel.storedPassword(for: currentHost)
     }
 
     /// True if any identity the host resolves to has its private key on this
     /// device, the same check `ConnectionViewModel.authenticate` gates on.
     private func hostHasUsableKey(defaults: Defaults) -> Bool {
-        ConnectionViewModel.hasUsableKey(host: host, defaults: defaults)
+        ConnectionViewModel.hasUsableKey(host: currentHost, defaults: defaults)
     }
 
     // MARK: - Password prompt
@@ -609,7 +617,7 @@ struct SessionView: View {
         guard !password.isEmpty, vm.state != .connecting else { return }
         InputClickFeedback.play()
         credentialsResolved = true
-        vm.connect(savedHost: host, password: password)
+        vm.connect(savedHost: currentHost, password: password)
     }
 
     // MARK: - Status / connecting / error
@@ -688,7 +696,7 @@ struct SessionView: View {
                             } else {
                                 // A typed password the server accepted earlier (the session
                                 // later dropped): reuse it. A rejected one is cleared, never here.
-                                vm.connect(savedHost: host, password: password)
+                                vm.connect(savedHost: currentHost, password: password)
                             }
                         }
                         .buttonStyle(.borderedProminent)

@@ -34,6 +34,9 @@ final class HostEditorViewModel: ObservableObject {
     /// existing one (controls the sheet title and Delete-row visibility).
     let isNew: Bool
 
+    /// The host as it was when the editor opened (nil when creating).
+    private let original: Host?
+
     /// Working-copy password entered via the "Use password" toggle. Not stored
     /// on `host` until Save so the Keychain is only written on explicit commit.
     @Published var passwordText: String = ""
@@ -50,6 +53,7 @@ final class HostEditorViewModel: ObservableObject {
     /// Opens the editor for a brand-new host.
     init(creating: Bool) {
         self.isNew = creating
+        self.original = nil
         self.host = Host(id: UUID(), label: "", hostName: "")
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
     }
@@ -57,6 +61,7 @@ final class HostEditorViewModel: ObservableObject {
     /// Opens the editor for an existing host.
     init(editing host: Host) {
         self.isNew = false
+        self.original = host
         self.host = host
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         // Restore toggle state from stored passwordRef.
@@ -125,6 +130,10 @@ final class HostEditorViewModel: ObservableObject {
             throw EditorSaveError.hardBlocksPresent(hardBlocks)
         }
 
+        // Outdated-encryption warnings the user accepted were for the old endpoint.
+        if let original {
+            host = forgettingAcceptedAlgorithmsIfEndpointChanged(old: original, new: host)
+        }
         let outcome = try AppStores.shared.hosts.saveHost(host)
 
         // Cleanup (spec): editing an existing host can change its endpoint

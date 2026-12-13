@@ -118,12 +118,12 @@ struct HostListView: View {
                     onCancel: { showingQuickConnect = false })
             }
             // Session cover, Task 8: tap a saved host to connect.
-            .fullScreenCover(item: $connectingHost) { wrapper in
+            .fullScreenCover(item: $connectingHost, onDismiss: { vm.reload() }) { wrapper in
                 SessionView(host: wrapper.host)
             }
             // Launch-resume cover: opens a session that executes the resolved
             // ResumeAction (cold Mosh reattach, or the raw-SSH reconnect prompt).
-            .fullScreenCover(item: $resumeTarget) { target in
+            .fullScreenCover(item: $resumeTarget, onDismiss: { vm.reload() }) { target in
                 SessionView(host: target.host, resume: target.action)
             }
             // Host editor sheet, Task 3.

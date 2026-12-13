@@ -525,18 +525,6 @@ impl Connection {
         *self.tier3_in_use.accepted.lock().unwrap() = Some(names);
     }
 
-    /// Whether signing in with an RSA key would need the Tier-3 SHA-1 signature: the host
-    /// allows Tier 3 and the server accepts no SHA-2 RSA signature (or never said). The
-    /// app asks before sign-in so the warning can come before anything is signed.
-    pub async fn rsa_sha1_signature_needed(&self) -> bool {
-        if !self.tier3_in_use.allow_deprecated {
-            return false;
-        }
-        let handle = self.handle.lock().await;
-        let best = handle.best_supported_rsa_hash().await.ok().flatten();
-        crate::algorithms::rsa_auth_hash(best, true).sha1
-    }
-
     /// The numeric IP this connection's TCP socket reached (IPv6 without
     /// brackets), or `None` when connected through a jump host. Mosh uses it so
     /// its UDP session goes to the server SSH verified instead of a fresh DNS
@@ -564,6 +552,18 @@ impl Connection {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl Connection {
+    /// Whether signing in with an RSA key would need the Tier-3 SHA-1 signature: the host
+    /// allows Tier 3 and the server accepts no SHA-2 RSA signature (or never said). The
+    /// app asks before sign-in so the warning can come before anything is signed.
+    pub async fn rsa_sha1_signature_needed(&self) -> bool {
+        if !self.tier3_in_use.allow_deprecated {
+            return false;
+        }
+        let handle = self.handle.lock().await;
+        let best = handle.best_supported_rsa_hash().await.ok().flatten();
+        crate::algorithms::rsa_auth_hash(best, true).sha1
+    }
+
     /// Password authentication. Returns the typed outcome; a wrong password is
     /// `Failure`, not an error.
     pub async fn authenticate_password(
