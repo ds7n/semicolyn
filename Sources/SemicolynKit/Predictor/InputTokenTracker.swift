@@ -184,14 +184,45 @@ public struct InputTokenTracker: Equatable, Sendable {
     /// sends, so the gate does not depend on the bytes carrying bracketed-paste markers
     /// (a program with mode 2004 off gets none). The markers, when present, drive the
     /// same transitions, so calling both is harmless.
+    ///
+    /// While an app-driven paste is open the tracker is authoritative: in-band paste markers
+    /// (a clipboard can carry `ESC[201~`-lookalikes the sanitizer let through, e.g. via a
+    /// UTF-8 byte that reads as a C1 introducer) are ignored, so the pasted text cannot end
+    /// its own gate.
     public mutating func beginPaste() {
+        appPasteActive = true
+        enterPasteSuppression()
+    }
+
+    /// Leave paste suppression. A word still open at the end of the paste is dropped
+    /// (and counted), so pasted text never reaches the next typed token. After an
+    /// app-driven paste the parser is returned to ground, so a sequence the pasted bytes left
+    /// open (an unterminated OSC or CSI) cannot swallow the user's next keystrokes.
+    public mutating func endPaste() {
+        let wasAppPaste = appPasteActive
+        appPasteActive = false
+        leavePasteSuppression()
+        if wasAppPaste {
+            backToGround()
+            utf8Pending = 0
+            expectingPrefixCommand = false
+        }
+    }
+
+    /// True while an app-driven paste (`beginPaste` ... `endPaste`) is open.
+    private var appPasteActive = false
+
+    /// Continuation bytes still owed by the UTF-8 lead byte just seen in ground state. A
+    /// byte 0x80-0x9F inside a multi-byte character (ś = C5 9B, 丛 = E4 B8 9B, ” = E2 80 9D)
+    /// is text, not a C1 control (CSI 0x9B, OSC 0x9D).
+    private var utf8Pending = 0
+
+    private mutating func enterPasteSuppression() {
         withinPaste = true
         editBuffer.markUnusable()
     }
 
-    /// Leave paste suppression. A word still open at the end of the paste is dropped
-    /// (and counted), so pasted text never reaches the next typed token.
-    public mutating func endPaste() {
+    private mutating func leavePasteSuppression() {
         if withinPaste {
             if !current.isEmpty { droppedInPaste += 1 }
             current = ""
@@ -262,9 +293,20 @@ public struct InputTokenTracker: Equatable, Sendable {
         // swallow ate the leading ESC, the sequence body would fall through as garbage
         // text (the exact poisoning the sanitizer prevents). So transition FIRST; the
         // arm still catches the next real ground byte (the actual binding key).
+        let continuesUTF8 = utf8Pending > 0 && (0x80...0xBF).contains(b)
+        if continuesUTF8 {
+            utf8Pending -= 1
+        } else {
+            switch b {
+            case 0xC2...0xDF: utf8Pending = 1
+            case 0xE0...0xEF: utf8Pending = 2
+            case 0xF0...0xF4: utf8Pending = 3
+            default: utf8Pending = 0
+            }
+        }
         if b == 0x1b { enterState(.escape); return }
-        if b == 0x9b { enterState(.csi(hadPrivateMarker: false, paramBytes: [])); return }
-        if b == 0x9d { enterState(.osc); return }
+        if !continuesUTF8 && b == 0x9b { enterState(.csi(hadPrivateMarker: false, paramBytes: [])); return }
+        if !continuesUTF8 && b == 0x9d { enterState(.osc); return }
         // One-shot: the byte right after the tmux prefix is a binding key (a command),
         // not typed text. Swallow it, clear the arm, and do nothing else.
         if expectingPrefixCommand {
@@ -475,9 +517,10 @@ public struct InputTokenTracker: Equatable, Sendable {
         case .responseOrFormat:
             break   // swallow, `current` untouched
         case .pasteEnter:
-            beginPaste()
+            // Ignored during an app-driven paste: the app, not the bytes, decides its extent.
+            if !appPasteActive { enterPasteSuppression() }
         case .pasteExit:
-            endPaste()
+            if !appPasteActive { leavePasteSuppression() }
         }
     }
 
@@ -697,6 +740,8 @@ public struct InputTokenTracker: Equatable, Sendable {
     public mutating func reset() {
         current = ""; line = ""; previous = nil; previous2 = nil; secretCheckPrev = nil; credentialFollowsScheme = false
         withinPaste = false
+        appPasteActive = false
+        utf8Pending = 0
         parseState = .ground
         sequenceLength = 0
         expectingPrefixCommand = false
