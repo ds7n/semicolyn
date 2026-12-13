@@ -40,8 +40,9 @@ struct TerminalScreen: UIViewRepresentable {
     var vm: ConnectionViewModel
     /// Keybar customization store, passed to the inputAccessory-hosted keybar.
     var keybarSettings: KeybarSettingsStore = AppStores.shared.keybarSettings
-    /// Whether a hardware keyboard is connected (drives the keybar's compact/hidden mode).
-    var hardwareKeyboardConnected: Bool = false
+    /// The hardware-keyboard monitor the keybar observes live (drives its compact/hidden mode,
+    /// including a keyboard being detached mid-session).
+    var hardwareKeyboard: HardwareKeyboardMonitor
     /// `vm.keyboardFocusRequestToken`, passed BY VALUE: SwiftUI only re-runs `updateUIView`
     /// when this representable's inputs change, and `vm` is the same reference across a token
     /// bump, so reading the token through `vm` alone never fired on sheet dismiss (device
@@ -60,7 +61,7 @@ struct TerminalScreen: UIViewRepresentable {
         // Build + retain the keybar audio-feedback accessory for this terminal.
         c.keybarAccessory = KeybarInputAccessory(vm: vm, keybarSettings: keybarSettings,
                                                  theme: theme,
-                                                 hardwareKeyboardConnected: hardwareKeyboardConnected)
+                                                 hardwareKeyboard: hardwareKeyboard)
         return c
     }
 
@@ -400,6 +401,9 @@ struct TerminalScreen: UIViewRepresentable {
         /// restores the keyboard when the terminal lost focus or the keyboard is hidden,
         /// device build 172).
         func apply(_ action: KeyboardRestoreAction, to terminal: TerminalView, reason: String) {
+            // An ended session takes no input: the keyboard stays down.
+            let ended = MainActor.assumeIsolated { vm?.sessionEnd != nil }
+            guard !ended else { return }
             switch action {
             case .none:
                 return

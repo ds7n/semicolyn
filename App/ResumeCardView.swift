@@ -3,72 +3,66 @@
 import SwiftUI
 import SemicolynKit
 
-/// Shown when a cold Mosh resume reattach fails on launch. Mirrors `CrashBanner`:
-/// red, top-of-screen, persists until the
-/// user picks an action. The persisted record is already cleared; the VM holds the
-/// reattach info in memory so Retry works for this banner's lifetime.
-struct ResumeFailureBanner: View {
-    let hostLabel: String
-    let onRetry: () -> Void
-    let onStartFresh: () -> Void
-    let onBackToHosts: () -> Void
-    @Environment(\.theme) private var theme
+/// One button on a resume card.
+struct ResumeCardButton: Identifiable {
+    let id = UUID()
+    let label: String
+    var isPrimary = false
+    let action: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "xmark.octagon.fill")
-                Text("Couldn't resume \(hostLabel).").font(.caption).bold()
-                Spacer()
-            }
-            HStack(spacing: 12) {
-                // White pill on the red banner needs a DARK label to stay legible
-                // (the banner's .foregroundStyle(.white) would make it invisible).
-                Button("Retry") { InputClickFeedback.play(); onRetry() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.white)
-                    .foregroundStyle(Color(theme.state.broken))
-                Button("Start fresh") { InputClickFeedback.play(); onStartFresh() }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                Spacer()
-                Button("Back to hosts") { InputClickFeedback.play(); onBackToHosts() }.buttonStyle(.plain)
-            }
-            .font(.caption)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .foregroundStyle(.white)
-        .background(Color(theme.state.broken).opacity(0.95))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .padding(.horizontal, 12)
+    init(label: String, isPrimary: Bool = false, action: @escaping () -> Void) {
+        self.label = label; self.isPrimary = isPrimary; self.action = action
     }
 }
 
-/// Lighter inline prompt (NOT the failure banner) shown on launch when the resumed
-/// record is raw SSH: a raw session is client-side, so reconnecting is a fresh shell
-/// and must be confirmed. "Reconnect to <host>?" with Reconnect / Not now.
-struct ResumeRawPrompt: View {
-    let hostLabel: String
-    let onReconnect: () -> Void
-    let onNotNow: () -> Void
+/// The screen shown on launch when a saved session needs a decision: a cold Mosh resume
+/// that failed ("Couldn't resume <host>", with the reason), or a saved SSH session waiting
+/// for "Reconnect to <host>?". Centered over the screen's own background rather than a
+/// strip over a blank page, so it reads as the screen and not as something broken. All of
+/// its words come from SemicolynKit (`resumeFailureCard`, `resumePromptCard`).
+struct ResumeCardView: View {
+    let icon: String
+    let title: String
+    let message: String
+    let buttons: [ResumeCardButton]
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.clockwise.circle.fill")
-            Text("Reconnect to \(hostLabel)?").font(.caption)
-            Spacer()
-            Button("Reconnect") { InputClickFeedback.play(); onReconnect() }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(theme.accent.primary))
-            Button("Not now") { InputClickFeedback.play(); onNotNow() }
-                .buttonStyle(.plain)
+        ZStack {
+            Color(theme.surface.bg).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: icon)
+                    .font(.largeTitle)
+                    .foregroundStyle(Color(theme.accent.primary))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color(theme.text.primary))
+                Text(message)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color(theme.text.secondary))
+                VStack(spacing: 10) {
+                    ForEach(buttons) { button in
+                        if button.isPrimary {
+                            Button(button.label) { InputClickFeedback.play(); button.action() }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color(theme.accent.primary))
+                                .frame(minHeight: 44)
+                        } else {
+                            Button(button.label) { InputClickFeedback.play(); button.action() }
+                                .buttonStyle(.bordered)
+                                .tint(Color(theme.accent.primary))
+                                .frame(minHeight: 44)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 32)
+            .frame(maxWidth: 420)
         }
-        .font(.caption)
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .foregroundStyle(Color(theme.text.primary))
-        .background(Color(theme.surface.panelHigh).opacity(0.96))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
     }
 }
