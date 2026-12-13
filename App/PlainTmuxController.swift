@@ -74,6 +74,8 @@ final class PlainTmuxController {
         case .closePane:       tmuxAction = .closePane
         case .newWindow:       tmuxAction = .newWindow
         case .zoom:            tmuxAction = .zoom
+        case .nextWindow:      tmuxAction = .nextWindow
+        case .previousWindow:  tmuxAction = .previousWindow
         }
         sendAction(tmuxAction)
         DebugLog.shared.log(.tmux, "plainTmux:windowAction \(action)")
