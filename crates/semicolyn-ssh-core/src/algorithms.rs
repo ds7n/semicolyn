@@ -307,4 +307,15 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn tier2_algorithms_are_not_classified_tier3() {
+        // Tier 2 (no warning) must never trip the Tier-3 warning hook.
+        for name in [T2_KEX, T2_CIPHER].concat() {
+            assert!(
+                !is_tier3(name),
+                "Tier-2 algorithm {name} must not be Tier-3"
+            );
+        }
+    }
 }
