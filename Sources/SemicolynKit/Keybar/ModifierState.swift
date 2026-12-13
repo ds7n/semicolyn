@@ -25,11 +25,12 @@ public struct ModifierState: Equatable, Sendable {
         }
     }
 
-    /// Swipe-up arms Alt for one keystroke (no lock).
-    public mutating func armAlt() { altArmed = true }
+    /// Swipe-up arms Alt for one keystroke (no lock); flicking again before a key is typed
+    /// disarms it, like tapping an armed Ctrl.
+    public mutating func toggleAlt() { altArmed.toggle() }
 
-    /// Swipe-down arms Shift for one keystroke (no lock).
-    public mutating func armShift() { shiftArmed = true }
+    /// Swipe-down arms Shift for one keystroke (no lock); a repeat flick disarms it.
+    public mutating func toggleShift() { shiftArmed.toggle() }
 
     /// The modifiers to apply to the next keystroke.
     public func current() -> KeyModifiers {

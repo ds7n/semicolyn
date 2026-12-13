@@ -506,36 +506,45 @@ private struct KeyPressRecognizer: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Modifier slot: tap=arm Ctrl (one-shot), swipe-up=Alt, swipe-down=Shift.
-/// A single tap recognizer, no double-tap sibling, so the arm fires the instant
-/// the finger lifts (a `count:2` sibling forced SwiftUI to wait out the
-/// double-tap window first, which felt laggy).
+/// Modifier slot: tap=arm Ctrl (one-shot), swipe-up=Alt, swipe-down=Shift; flicking Alt or
+/// Shift again before typing disarms it. A single tap recognizer, no double-tap sibling, so
+/// the arm fires the instant the finger lifts (a `count:2` sibling forced SwiftUI to wait
+/// out the double-tap window first, which felt laggy). Every armed modifier shows: the
+/// accent outline for any, plus a ⌥ / ⇧ badge for Alt / Shift (Ctrl's own glyph is the key).
 struct ModifierSlotView: View {
-    let ctrl: CtrlState
+    let modifiers: ModifierState
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
     private var bg: Color {
-        switch ctrl {
-        case .armed: return Color(theme.keybar.slotBgArmed)
-        case .off:   return Color(theme.keybar.slotBg)
-        }
+        modifiers.hasArmedModifier ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)
+    }
+    /// The armed Alt / Shift glyphs, e.g. "⌥⇧"; empty when neither is armed.
+    private var badge: String {
+        (modifiers.altArmed ? "⌥" : "") + (modifiers.shiftArmed ? "⇧" : "")
     }
     var body: some View {
         SlotChrome(bg: bg) {
-            Text("⌃").foregroundStyle(Color(theme.text.primary))
+            ZStack(alignment: .topTrailing) {
+                Text("⌃").foregroundStyle(Color(theme.text.primary))
+                if !badge.isEmpty {
+                    Text(badge).font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(theme.accent.primary))
+                        .offset(x: 4, y: -3)
+                }
+            }
         }
         // The armed tint alone is ~1.3:1 against an idle key, too faint to read; the
         // accent outline makes the state visible (WCAG non-text contrast).
         .overlay {
-            if ctrl == .armed {
+            if modifiers.hasArmedModifier {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color(theme.accent.primary), lineWidth: 1.5)
             }
         }
         .flickKey("modifier", up: "Alt", down: "Shift") { dir in
             switch dir {
-            case .up:   vm.keybar.armAlt()
-            case .down: vm.keybar.armShift()
+            case .up:   vm.keybar.toggleAlt()
+            case .down: vm.keybar.toggleShift()
             }
         }
         .keyTap { vm.keybar.tapCtrl() }

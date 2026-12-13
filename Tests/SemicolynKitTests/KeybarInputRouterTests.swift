@@ -63,7 +63,7 @@ final class KeybarInputRouterTests: XCTestCase {
 
     func testAltSymbolEmitsMetaEscapeOnce() {
         let (r, spy) = make()
-        r.armAlt()
+        r.toggleAlt()
         r.tapSymbol("x")
         XCTAssertEqual(spy.sent, [[0x1b, 0x78]])        // Alt+x
         r.tapSymbol("x")
