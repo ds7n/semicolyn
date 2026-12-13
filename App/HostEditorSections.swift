@@ -590,32 +590,35 @@ extension HostEditorView {
     /// edit when the host sets either.
     var tmuxSection: some View {
         DisclosureGroup(isExpanded: $tmuxExpanded) {
-            // Use tmux, default true per resolution. Shown for all transports:
-            // native gestures (swipe, long-press, tap) drive plain tmux over
-            // SSH and Mosh alike.
-            Toggle(isOn: Binding(
-                get: { vm.host.semicolyn.value?.tmux?.useTmux ?? true },
-                set: { newUseTmux in
-                    var cfg = vm.host.semicolyn.value ?? SemicolynConfig()
-                    var tmux = cfg.tmux ?? TmuxConfig()
-                    tmux.useTmux = newUseTmux
-                    cfg.tmux = tmux
-                    vm.host.semicolyn = .explicit(cfg)
-                    vm.revalidate()
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
+            // Use tmux: Default (the Connection Defaults value, else on) / On / Off.
+            // Shown for all transports: gestures drive plain tmux over SSH and Mosh alike.
+            VStack(alignment: .leading, spacing: 2) {
+                Picker(selection: Binding(
+                    get: { vm.host.semicolyn.value?.tmux?.useTmux },
+                    set: { newUseTmux in
+                        var cfg = vm.host.semicolyn.value ?? SemicolynConfig()
+                        var tmux = cfg.tmux ?? TmuxConfig()
+                        tmux.useTmux = newUseTmux
+                        cfg.tmux = tmux
+                        vm.host.semicolyn = .explicit(cfg)
+                        vm.revalidate()
+                    }
+                )) {
+                    Text(defaultChoiceLabel(onOffLabel(fallbacks.useTmux))).tag(Bool?.none)
+                    Text("On").tag(Bool?.some(true))
+                    Text("Off").tag(Bool?.some(false))
+                } label: {
                     Text("Use tmux")
                         .foregroundStyle(Color(theme.text.primary))
-                    Text(useTmuxCaption)
-                        .font(.caption)
-                        .foregroundStyle(Color(theme.text.secondary))
                 }
+                Text(useTmuxCaption)
+                    .font(.caption)
+                    .foregroundStyle(Color(theme.text.secondary))
             }
 
             // tmux session name, Inherited via the nested leaf. Blank = inherit
-            // (→ Defaults → "semicolyn"). Disabled when tmux is off.
-            let useTmuxOn = (vm.host.semicolyn.value?.tmux?.useTmux ?? true)
+            // (Defaults, then "semicolyn"). Disabled when tmux is off.
+            let useTmuxOn = vm.host.semicolyn.value?.tmux?.useTmux ?? fallbacks.useTmux
             LabeledContent {
                 TextField(
                     defaultPlaceholder(fallbacks.tmuxSessionName),
@@ -638,7 +641,7 @@ extension HostEditorView {
                     .foregroundStyle(Color(theme.text.primary))
             }
             .disabled(!useTmuxOn)
-            Text(tmuxSessionNameCaption)
+            Text(hostTmuxSessionNameCaption)
                 .font(.caption)
                 .foregroundStyle(Color(theme.text.secondary))
 
