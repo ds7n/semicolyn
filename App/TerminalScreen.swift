@@ -485,14 +485,12 @@ struct TerminalScreen: UIViewRepresentable {
             let cols = max(grid.cols, 1), rows = max(grid.rows, 1)
             // True cell height: caretFrame is exactly one cell tall; bounds/rows overestimates.
             // NOT its width: SwiftTerm widens the caret to cellW * columnWidth on a wide (CJK)
-            // cursor cell. Cell width = SwiftTerm's own computeFontDimensions width: the "W"
-            // advance of the terminal font, snapped to the pixel grid (the display scale,
-            // as SwiftTerm's iOS backingScaleFactor). Falls back to bounds/cols.
+            // cursor cell. Cell width = SwiftTerm's own pixel-snapped cell width (read from the
+            // view, not recomputed, so it always matches the layout's screen scale; placeholder
+            // 1 before the font is applied). Falls back to bounds/cols.
             let caret = terminal.caretFrame
-            let scale = max(terminal.traitCollection.displayScale, 1)
-            let advance = ("W" as NSString).size(withAttributes: [.font: terminal.font]).width
-            let cellW = advance > 0 ? max(1, (advance * scale).rounded() / scale)
-                                    : terminal.bounds.width / CGFloat(cols)
+            let snapped = terminal.snappedCellWidth
+            let cellW = snapped > 1 ? snapped : terminal.bounds.width / CGFloat(cols)
             let cellH = caret.height > 0 ? caret.height : terminal.bounds.height / CGFloat(rows)
             let mode = modeTracker.mode
             let keys = currentAltScrollDecision().keys
