@@ -33,6 +33,7 @@ struct IdentityPickerSheet: View {
     /// The key just generated; non-nil shows its public key instead of the tabs.
     @State private var created: Identity?
     @State private var copied = false
+    @State private var copiedInstall = false
 
     // All identities loaded once on appear.
     @State private var identities: [Identity] = []
@@ -110,10 +111,16 @@ struct IdentityPickerSheet: View {
                     copyToClipboard(text, source: .app)
                     copied = true
                 }
+                Button(copiedInstall ? "Copied" : "Copy Install Command") {
+                    InputClickFeedback.play()
+                    guard let command = authorizedKeysInstallCommand(identity) else { return }
+                    copyToClipboard(command, source: .app)
+                    copiedInstall = true
+                }
             } header: {
                 Text("Public Key")
             } footer: {
-                Text("Add this line to ~/.ssh/authorized_keys on the server. The private key stays in your Keychain.")
+                Text("Add this line to ~/.ssh/authorized_keys on the server, or paste the install command into a session on that server. The private key stays in your Keychain.")
             }
         }
         .navigationTitle(identity.displayName)
