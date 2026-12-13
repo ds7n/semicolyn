@@ -27,6 +27,25 @@ enum HostKeyPrompt: Identifiable, Equatable {
     }
 }
 
+// MARK: - Fingerprint
+
+/// A host-key fingerprint shown in full as `SHA256:<base64>`: monospaced, wrapped onto
+/// as many lines as it needs, and selectable. Never truncated, because the user is
+/// asked to compare it character by character with the one on the server.
+private struct FingerprintText: View {
+    let fingerprint: String
+    let color: Color
+
+    var body: some View {
+        Text(Fingerprint(fingerprint).sha256Display)
+            .font(.system(.body, design: .monospaced))
+            .foregroundStyle(color)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: - First-trust modal
 
 /// "Trust this host?", shown when no stored key exists for the offered
@@ -39,7 +58,6 @@ struct FirstTrustModal: View {
     let onDecision: (Bool) -> Void
 
     @Environment(\.theme) private var theme
-    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -60,18 +78,12 @@ struct FirstTrustModal: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(Color(theme.text.primary))
 
-                    Text(keyType)
+                    Text(hostKeyTypeLabel(keyType))
                         .font(.subheadline)
                         .foregroundStyle(Color(theme.text.secondary))
 
-                    // Fingerprint
-                    let fp = Fingerprint(offered)
-                    Text(expanded ? fp.full : fp.truncated)
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(Color(theme.text.primary))
-                        .textSelection(.enabled)
-                        .onTapGesture { expanded.toggle() }
-                        .animation(.default, value: expanded)
+                    // Fingerprint, in full: the user is asked to compare it.
+                    FingerprintText(fingerprint: offered, color: Color(theme.text.primary))
 
                     // Body copy (menu review M-102)
                     Text(
@@ -126,7 +138,6 @@ struct NewKeyTypeModal: View {
     let onDecision: (Bool) -> Void
 
     @Environment(\.theme) private var theme
-    @State private var expanded = false
 
     private var knownList: String {
         knownTypes.map(hostKeyTypeLabel).joined(separator: ", ")
@@ -161,13 +172,7 @@ struct NewKeyTypeModal: View {
                         Text("Now offering:")
                             .font(.caption)
                             .foregroundStyle(Color(theme.text.secondary))
-                        let fp = Fingerprint(offered)
-                        Text(expanded ? fp.full : fp.truncated)
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(Color(theme.text.primary))
-                            .textSelection(.enabled)
-                            .onTapGesture { expanded.toggle() }
-                            .animation(.default, value: expanded)
+                        FingerprintText(fingerprint: offered, color: Color(theme.text.primary))
                     }
                 }
                 .padding()
@@ -213,8 +218,6 @@ struct MismatchModal: View {
     let onDecision: (Bool) -> Void
 
     @Environment(\.theme) private var theme
-    @State private var expandedStored = false
-    @State private var expandedOffered = false
     @State private var showReplaceConfirm = false
 
     var body: some View {
@@ -235,7 +238,7 @@ struct MismatchModal: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(Color(theme.text.primary))
 
-                    Text(keyType)
+                    Text(hostKeyTypeLabel(keyType))
                         .font(.subheadline)
                         .foregroundStyle(Color(theme.text.secondary))
 
@@ -253,13 +256,7 @@ struct MismatchModal: View {
                             .font(.caption)
                             .foregroundStyle(Color(theme.text.secondary))
 
-                        let storedFp = Fingerprint(stored)
-                        Text(expandedStored ? storedFp.full : storedFp.truncated)
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(Color(theme.text.secondary))
-                            .textSelection(.enabled)
-                            .onTapGesture { expandedStored.toggle() }
-                            .animation(.default, value: expandedStored)
+                        FingerprintText(fingerprint: stored, color: Color(theme.text.secondary))
                     }
 
                     // Offered fingerprint
@@ -268,13 +265,7 @@ struct MismatchModal: View {
                             .font(.caption)
                             .foregroundStyle(Color(theme.text.secondary))
 
-                        let offeredFp = Fingerprint(offered)
-                        Text(expandedOffered ? offeredFp.full : offeredFp.truncated)
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(Color(theme.text.primary))
-                            .textSelection(.enabled)
-                            .onTapGesture { expandedOffered.toggle() }
-                            .animation(.default, value: expandedOffered)
+                        FingerprintText(fingerprint: offered, color: Color(theme.text.primary))
                     }
                 }
                 .padding()

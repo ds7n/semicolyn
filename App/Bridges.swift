@@ -105,6 +105,28 @@ final class TofuHostKeyVerifier: HostKeyVerifier {
     }
 }
 
+/// Bridges the Rust keyboard-interactive callback to the SwiftUI sign-in form. Each
+/// server round is shown through `present`, which returns the user's answers (one per
+/// prompt) or nil when they cancel. The answers are secrets: this class never logs,
+/// stores or inspects them, it only hands them back to the core.
+final class KeyboardInteractiveBridge: KeyboardInteractiveResponder {
+    private let present: @MainActor @Sendable (KeyboardInteractiveRound) async -> [String]?
+
+    init(present: @escaping @MainActor @Sendable (KeyboardInteractiveRound) async -> [String]?) {
+        self.present = present
+    }
+
+    func respond(request: KeyboardInteractiveRequest) async -> [String]? {
+        let round = KeyboardInteractiveRound(
+            name: request.name, instructions: request.instructions,
+            fields: request.prompts.map { KeyboardInteractiveField(prompt: $0.prompt, echo: $0.echo) })
+        await DebugLog.shared.log(.connect, "kbdint: round with \(round.fields.count) prompt(s) → asking user")
+        let answers = await present(round)
+        await DebugLog.shared.log(.connect, "kbdint: user \(answers == nil ? "CANCELLED" : "answered")")
+        return answers
+    }
+}
+
 /// Receives merged stdout/stderr from the Rust PTY pump and forwards it to the
 /// UI. The Rust side invokes these callbacks off the main thread, so every
 /// hand-off hops to main before touching UIKit/SwiftTerm. Decoupled from the

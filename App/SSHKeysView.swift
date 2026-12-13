@@ -144,6 +144,15 @@ final class SSHKeysModel: ObservableObject {
         }
         copyToClipboard(text, source: .app)
     }
+
+    /// Put the shell command that installs the key on a server on the clipboard.
+    func copyInstallCommand(_ identity: Identity) {
+        guard let command = authorizedKeysInstallCommand(identity) else {
+            errorText = "This key's public key couldn't be read."
+            return
+        }
+        copyToClipboard(command, source: .app)
+    }
 }
 
 /// Copy / Share / Rename / Delete, for the row context menu and the detail screen.
@@ -154,6 +163,11 @@ private struct SSHKeyActions: View {
     var body: some View {
         Button { InputClickFeedback.play(); model.copyPublicKey(identity) } label: {
             Label("Copy Public Key", systemImage: "doc.on.doc")
+        }
+        if authorizedKeysInstallCommand(identity) != nil {
+            Button { InputClickFeedback.play(); model.copyInstallCommand(identity) } label: {
+                Label("Copy Install Command", systemImage: "terminal")
+            }
         }
         if let text = publicKeyShareText(identity) {
             ShareLink(item: text) {
@@ -205,7 +219,7 @@ private struct SSHKeyDetailView: View {
                     } header: {
                         Text("Public Key")
                     } footer: {
-                        Text("Add this line to ~/.ssh/authorized_keys on the server.")
+                        Text("Add this line to ~/.ssh/authorized_keys on the server, or use Copy Install Command and paste it into a session on that server.")
                     }
                     Section {
                         LabeledContent("Type", value: identity.algorithm.displayName)

@@ -567,12 +567,20 @@ private struct IdentityPill: View {
     let onRemove: () -> Void
     @Environment(\.theme) private var theme
 
-    private var label: String {
+    private var identity: Identity? {
         let all = (try? AppStores.shared.hosts.allIdentities()) ?? []
-        if let identity = all.first(where: { $0.id == identityRef }) {
-            return identity.displayName
-        }
-        return String(identityRef.uuidString.prefix(8).lowercased())
+        return all.first(where: { $0.id == identityRef })
+    }
+
+    private var label: String {
+        identity?.displayName ?? String(identityRef.uuidString.prefix(8).lowercased())
+    }
+
+    /// Puts the key's public line (or its install command) on the clipboard, with the
+    /// same local-only policy as the SSH Keys screen.
+    private func copy(_ text: String?) {
+        guard let text else { return }
+        copyToClipboard(text, source: .app)
     }
 
     var body: some View {
@@ -580,6 +588,18 @@ private struct IdentityPill: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(Color(theme.text.primary))
+            if let identity, publicKeyShareText(identity) != nil {
+                Button {
+                    InputClickFeedback.play()
+                    copy(publicKeyShareText(identity))
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption)
+                        .foregroundStyle(Color(theme.text.secondary))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Copy public key for \(label)")
+            }
             Button {
                 InputClickFeedback.play()
                 onRemove()
@@ -597,6 +617,18 @@ private struct IdentityPill: View {
         .background(Color(theme.surface.panelHigh))
         .clipShape(Capsule())
         .contextMenu {
+            if let identity {
+                if let line = publicKeyShareText(identity) {
+                    Button { copy(line) } label: {
+                        Label("Copy Public Key", systemImage: "doc.on.doc")
+                    }
+                }
+                if let command = authorizedKeysInstallCommand(identity) {
+                    Button { copy(command) } label: {
+                        Label("Copy Install Command", systemImage: "terminal")
+                    }
+                }
+            }
             Button(role: .destructive) { onRemove() } label: {
                 Label("Remove from Host", systemImage: "minus.circle")
             }
