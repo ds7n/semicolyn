@@ -295,6 +295,9 @@ struct TerminalScreen: UIViewRepresentable {
         /// Debounces rapid resize events (rotation / keyboard show-hide) into a
         /// single remote window-change once the grid is stable for ~100ms.
         private var resizeDebounce: ResizeDebounce = ResizeDebounce()
+        /// The hosting window's size at the last grid change, to tell a window resize
+        /// (Split View / Stage Manager drag, rotation) from a keyboard-driven one.
+        private var lastWindowSize: CGSize?
         /// Long-press gesture recognizer used for text selection. Suspended while
         /// the terminal's mouse mode is active so mouse events reach the app.
         var selectionLongPress: UILongPressGestureRecognizer?
@@ -503,14 +506,12 @@ struct TerminalScreen: UIViewRepresentable {
             let cols = max(grid.cols, 1), rows = max(grid.rows, 1)
             // True cell height: caretFrame is exactly one cell tall; bounds/rows overestimates.
             // NOT its width: SwiftTerm widens the caret to cellW * columnWidth on a wide (CJK)
-            // cursor cell. Cell width = SwiftTerm's own computeFontDimensions width: the "W"
-            // advance of the terminal font, snapped to the pixel grid (UIScreen.main.scale,
-            // as SwiftTerm's iOS backingScaleFactor). Falls back to bounds/cols.
+            // cursor cell. Cell width = SwiftTerm's own pixel-snapped cell width (read from the
+            // view, not recomputed, so it always matches the layout's screen scale; placeholder
+            // 1 before the font is applied). Falls back to bounds/cols.
             let caret = terminal.caretFrame
-            let scale = UIScreen.main.scale
-            let advance = ("W" as NSString).size(withAttributes: [.font: terminal.font]).width
-            let cellW = advance > 0 ? max(1, (advance * scale).rounded() / scale)
-                                    : terminal.bounds.width / CGFloat(cols)
+            let snapped = terminal.snappedCellWidth
+            let cellW = snapped > 1 ? snapped : terminal.bounds.width / CGFloat(cols)
             let cellH = caret.height > 0 ? caret.height : terminal.bounds.height / CGFloat(rows)
             let mode = modeTracker.mode
             let keys = currentAltScrollDecision().keys
@@ -567,10 +568,24 @@ struct TerminalScreen: UIViewRepresentable {
                         + "accFrame=\(source.inputAccessoryView.map { "\(Int($0.frame.width))x\(Int($0.frame.height))@y\(Int($0.frame.minY))" } ?? "none")")
                 }
             }
-            resizeDebounce.note(cols: newCols, rows: newRows, at: Date())
+            // A window being dragged (Split View / Stage Manager) waits out the longer
+            // live-resize window so the server sees one resize at the end; rotation does not.
+            let windowSize = MainActor.assumeIsolated { source.window?.bounds.size }
+            let windowResizing = isLiveWindowResize(
+                previous: lastWindowSize.map { (Double($0.width), Double($0.height)) },
+                current: windowSize.map { (Double($0.width), Double($0.height)) })
+            lastWindowSize = windowSize
+            resizeDebounce.note(cols: newCols, rows: newRows, at: Date(), windowResizing: windowResizing)
+            scheduleResizeTick()
+        }
+
+        /// Fire `resizeDebounce.tick` once the burst's quiet window passes. If the tick
+        /// yields nothing while a size is still pending (a newer note, or the wall clock
+        /// stepping back), wait again rather than dropping the resize.
+        private func scheduleResizeTick() {
             let session = self.session
             let onResize = self.onResize
-            DispatchQueue.main.asyncAfter(deadline: .now() + ResizeDebounce.quiet) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + resizeDebounce.pendingQuietWindow + 0.01) { [weak self] in
                 guard let self else { return }
                 if let size = self.resizeDebounce.tick(at: Date()) {
                     if let onResize {
@@ -581,6 +596,8 @@ struct TerminalScreen: UIViewRepresentable {
                         // Raw-SSH path: resize the retained ShellSession directly.
                         Task { try? await session?.resize(cols: UInt32(size.cols), rows: UInt32(size.rows)) }
                     }
+                } else if self.resizeDebounce.hasPending {
+                    self.scheduleResizeTick()
                 }
             }
         }

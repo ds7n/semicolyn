@@ -918,6 +918,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Asks SessionView to show the "Disconnect from <host>?" confirmation (`⇧⌘W`).
     @Published var confirmingDisconnect = false
 
+    /// Asks SessionView to show the tmux pane menu, and (second step) the "Close this pane?"
+    /// confirmation. Presented from the session view in the app window, not from the keybar:
+    /// the keybar lives in the keyboard window, which has no presenting controller, and
+    /// presenting hides the keyboard, taking an iPad popover's anchor with it.
+    @Published var showingPaneMenu = false
+    @Published var confirmingClosePane = false
+
     /// The Session section of the in-session Settings sheet ("<host> · <transport>",
     /// Reconnect, Disconnect), or nil when no live shell is up.
     var sessionControls: SessionSettingsControls? {
