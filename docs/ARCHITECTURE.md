@@ -14,7 +14,7 @@ semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: ter
 ```
 ┌─ Swift (SemicolynKit) ─ platform-agnostic, Linux-tested ─┐   ┌─ Apple-only (macOS-gated) ─┐
 │  model · resolution · storage stack · tmux launch       │   │  SwiftUI · SwiftTerm        │
-│  gesture engine · tmux bindings · predictor engine      │   │  Keychain                    │
+│  gesture engine · tmux bindings · predictor engine      │   │  Keychain                   │
 └───────────────────────────┬─────────────────────────────┘   └──────────────┬─────────────┘
                             UniFFI XCFramework bridge ────────────────────────┘
 ┌───────────────────────────┴──────────────────────────┐
