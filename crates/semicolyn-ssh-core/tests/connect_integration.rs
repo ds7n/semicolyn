@@ -124,6 +124,39 @@ async fn tier3_algorithms_are_detected_when_negotiated() {
     );
 }
 
+/// The legacy fixture offers only Tier-3 algorithms, so neither the default policy nor
+/// Tier 2 alone may connect to it, and the failure must read as "no common algorithm":
+/// the app maps that text to its "Server needs older algorithms" next step.
+#[tokio::test]
+async fn legacy_server_needs_tier3_not_just_tier2() {
+    let Some(addr) = std::env::var("SEMICOLYN_TEST_SSHD_LEGACY").ok() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD_LEGACY");
+        return;
+    };
+    for (legacy, deprecated) in [(false, false), (true, false)] {
+        let v = Arc::new(RecordingVerifier {
+            trust: true,
+            seen: Mutex::new(None),
+        });
+        let err = connect_core(
+            addr.clone(),
+            legacy,
+            deprecated,
+            KeepaliveConfig::default(),
+            v,
+        )
+        .await
+        .unwrap_err();
+        match err {
+            ConnectError::Transport { message: msg } => assert!(
+                msg.contains("No common Kex algorithm"),
+                "legacy={legacy}: expected a no-common-Kex error, got {msg:?}"
+            ),
+            other => panic!("legacy={legacy}: expected Transport, got {other:?}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn modern_session_flags_no_tier3() {
     let Some(addr) = sshd_addr() else {

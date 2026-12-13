@@ -75,9 +75,12 @@ public enum BannerSlot {
     public static let tmuxDegraded = "tmux-degraded"
     public static let resumeNotice = "resume-notice"
     public static let notice = "notice"
+    public static let deprecatedAlgorithms = "deprecated-algorithms"
 
     public static let sessionEndedPriority = 100
     public static let connectionStatusPriority = 80
+    /// Below the link status, above the fallbacks: a weak link is worth seeing all session.
+    public static let deprecatedAlgorithmsPriority = 70
     public static let moshFallbackPriority = 60
     public static let resumeNoticePriority = 50
     public static let tmuxDegradedPriority = 40

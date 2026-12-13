@@ -99,10 +99,24 @@ public struct SemicolynConfig: Codable, Equatable, Sendable {
     public var predictor: PredictorConfig?
     public var tmux: TmuxConfig?
     public var osc52: Osc52Config?
+    /// `semicolyn.allowLegacyAlgorithms`: offer the Tier 2 algorithms (SHA-256 group 14 and
+    /// group-exchange key exchange, AES-CBC). nil = off. Per host only, never inherited.
+    public var allowLegacyAlgorithms: Bool?
+    /// `semicolyn.allowDeprecatedAlgorithms`: offer the Tier 3 algorithms (SHA-1 key
+    /// exchange, `ssh-rsa`, HMAC-SHA1). nil = off. Per host only, never inherited.
+    public var allowDeprecatedAlgorithms: Bool?
+    /// The Tier 3 algorithm names the user has already accepted the warning for on this host.
+    /// Cleared when the Tier 3 toggle is turned off, so turning it back on asks again.
+    public var acknowledgedDeprecatedAlgorithms: [String]?
 
-    public init(predictor: PredictorConfig? = nil, tmux: TmuxConfig? = nil, osc52: Osc52Config? = nil) {
+    public init(predictor: PredictorConfig? = nil, tmux: TmuxConfig? = nil, osc52: Osc52Config? = nil,
+                allowLegacyAlgorithms: Bool? = nil, allowDeprecatedAlgorithms: Bool? = nil,
+                acknowledgedDeprecatedAlgorithms: [String]? = nil) {
         self.predictor = predictor
         self.tmux = tmux
         self.osc52 = osc52
+        self.allowLegacyAlgorithms = allowLegacyAlgorithms
+        self.allowDeprecatedAlgorithms = allowDeprecatedAlgorithms
+        self.acknowledgedDeprecatedAlgorithms = acknowledgedDeprecatedAlgorithms
     }
 }
