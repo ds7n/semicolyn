@@ -36,7 +36,7 @@ by macOS CI, which also archives, signs and uploads each TestFlight build.
   tokens from command output. Write-time privacy filter keeps secrets out of the model.
 - **Security-first, zero-telemetry**, no analytics, crash reporting, ads, or
   third-party SDKs. Saved hosts are encrypted on the device, and keys and
-  passwords live in the Keychain. Erase All Data removes everything the app stores.
+  passwords live in the Keychain. Erase All Data removes everything the app stores on the device; iCloud Keychain items are kept unless you choose to delete them too.
 - **Post-quantum SSH**, `mlkem768x25519` PQC key exchange in the Tier-1 allowlist.
 - **Open source**, GPL-3.0. Planned Supporter extras (themes and icons) are cosmetic only, with no feature paywall.
 
@@ -81,6 +81,6 @@ Semicolyn collects no data: no accounts, analytics or tracking. See the
 ## License
 
 [GPL-3.0-only](LICENSE), copyright **True Positive LLC**, plus an
-[`LICENSE.IOS`](LICENSE.IOS) App Store covenant (the open-source-plus-paid-Pro
-model, following Blink's precedent). Source files carry SPDX headers and the
+[`LICENSE.IOS`](LICENSE.IOS) App Store covenant (so the GPL app can be distributed
+on the App Store, following Blink's precedent). Source files carry SPDX headers and the
 project is REUSE-compliant.

@@ -448,7 +448,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Visual bell | **Halo pulse** on the pane that rang. `bell.edge` token (Bell Bronze maps to `bronze500`), ~3-4pt blur radius outward from the pane border, single 700ms ease-in/out (250 / 200 / 250), 30-35% peak opacity. Outline only, no interior fill. No traveling sweep. |
 | Rapid-bell behavior | Halo doesn't re-trigger from zero; holds at peak until the bell stream goes quiet for ~400ms, then fades. A busy `tput bel` loop produces one held glow, not strobing. |
 | Multi-pane | Halo appears on **the pane that rang**, not always the focused pane. Lets background-task users see which pane finished. |
-| Haptic | `UIImpactFeedbackGenerator(style: .soft)`, Apple's gentlest impact. Rate-limited ~500ms. Respects the App preferences → Haptics master toggle. |
+| Haptic | `UIImpactFeedbackGenerator(style: .soft)`, Apple's gentlest impact. Rate-limited ~500ms. Controlled by Settings → Terminal → Bell → Tap the phone. |
 | Defaults | Halo ON, haptic ON (as shipped), VoiceOver announcement OFF. Each is its own setting. |
 | Audio | **Rejected with prejudice.** No sound option, ever. iOS users expect notifications from notifications; a remote `\x07` playing a ding is alien. |
 | Settings | Settings → Terminal → Bell: Flash the screen edge, Tap the phone, Announce with VoiceOver. |

@@ -7,14 +7,14 @@ The high-level overview of the system. For the full decision log see [docs/brain
 
 ## What it is
 
-semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: terminal work that feels native on a phone, with a context-aware key bar, a snippet launcher, **gesture-driven plain tmux** (windows and panes on SSH and Mosh), an **on-device predictor** that learns your vocabulary, and security-first credential handling with end-to-end-encrypted sync. Open-source (GPL-3.0) with a cosmetic-only one-time Pro.
+semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: terminal work that feels native on a phone, with a customizable key bar, **gesture-driven plain tmux** (windows and panes on SSH and Mosh), an **on-device predictor** that learns your vocabulary, and security-first credential handling. Open-source (GPL-3.0); planned Supporter extras are cosmetic only. Syncing hosts between devices is planned, not built.
 
 ## Layering
 
 ```
 ┌─ Swift (SemicolynKit) ─ platform-agnostic, Linux-tested ─┐   ┌─ Apple-only (macOS-gated) ─┐
 │  model · resolution · storage stack · tmux launch       │   │  SwiftUI · SwiftTerm        │
-│  gesture engine · tmux bindings · predictor engine      │   │  Keychain/SE · CloudKit     │
+│  gesture engine · tmux bindings · predictor engine      │   │  Keychain                    │
 └───────────────────────────┬─────────────────────────────┘   └──────────────┬─────────────┘
                             UniFFI XCFramework bridge ────────────────────────┘
 ┌───────────────────────────┴──────────────────────────┐
@@ -50,9 +50,9 @@ Every v1 subsystem has a locked internal design spec (not published in this repo
 
 **On-device predictor**: `2026-10-17-predictor-rework-design` is the current design: one engine (`PredictorEngine`, `SuggestionRanker`) scores every candidate on one scale from the shipped English dictionary, the command tree, learned words (CMS+Bloom rolling stores, `predictor-learned-store` / `-rolling-serialization`), screen words harvested from output (`predictor-output-harvesting`), bigram context and spelling corrections; `predictor-privacy-filter` and the secret-exclusion layers gate what is learned. Two dictionary files ship in `App/Resources/predictor/`: `english_v2.bin` (GDIC, words and word pairs with 1-byte scores) and `commands_v2.bin` (GCMT, a scored command, subcommand and flag tree), each with a `.provenance.txt` record and REUSE sidecar; attribution is in `SEED_ATTRIBUTION.md`. They are built by `scripts/build-english-dict.sh` and `scripts/build-command-dict.sh` (the `semicolyn-dictbuild` tool, inside the dev container) from sources fetched by `scripts/dict/fetch-sources.sh`; tldr pages held out by `TldrHoldout` give the command tree only their tool name, never their examples. `semicolyn-predeval` replays text through the engine (`replay -t <file> [-l] [-n 5] --english <f> --commands <f>`: keystrokes saved per 100, zero-suggestion rate, hits by slot, p95 latency); `tldr-eval` writes the held-out command lines (`corpora/eval/commands_eval.txt`), and `corpora/eval/dev_v1.txt` + `prompt_v1.txt` are the prose text. Suggestion-surface hygiene (typed-echo-only learning, chip clearing) is `2026-07-07-predictor-suggestion-hygiene-design`.
 
-**Data, host model & sync**, `host-config-model` (schema, resolution, storage backbone) · `identities-keys-management` · `icloud-sync-scope` (what syncs vs stays local).
+**Data, host model & sync**, `host-config-model` (schema, resolution, storage backbone) · `identities-keys-management` · `icloud-sync-scope` (planned: what would sync vs stay local).
 
-**UI, product & ship**, `host-crud` · `multi-connection-switching` · `banner-expanded` · `first-host-onboarding` · `settings-sub-screens` · `pro-paid-scope` · `ipad-scope` · `design-tokens` (theming) · `neon-midnight-theme` (the default theme) · `themed-ansi-palette-infra` (terminal ANSI-16 palette + strict derivation).
+**UI, product & ship**, `host-crud` · `multi-connection-switching` · `banner-expanded` · `first-host-onboarding` · `settings-sub-screens` · `pro-paid-scope` (planned) · `ipad-scope` · `design-tokens` (theming) · `neon-midnight-theme` (the default theme) · `themed-ansi-palette-infra` (terminal ANSI-16 palette + strict derivation).
 
 **Security, privacy & cross-cutting**, `screen-capture-protection` · `privacy-statement` · `testing-standards`.
 
