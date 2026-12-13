@@ -77,6 +77,7 @@ struct ThemeSection: View {
     private func row(for descriptor: ThemeDescriptor) -> some View {
         let locked = descriptor.isPro && !pro.isPro
         let previewing = appearance.previewThemeID == descriptor.id
+        let selected = descriptor.id == appliedID && appearance.previewThemeID == nil
         Button {
             InputClickFeedback.play()
             if locked {
@@ -97,7 +98,7 @@ struct ThemeSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if descriptor.id == appliedID && appearance.previewThemeID == nil {
+                if selected {
                     Image(systemName: "checkmark")
                         .font(.body.weight(.semibold))
                 }
@@ -105,6 +106,10 @@ struct ThemeSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(themeRowAccessibilityLabel(name: descriptor.displayName, locked: locked,
+                                                       previewing: previewing))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

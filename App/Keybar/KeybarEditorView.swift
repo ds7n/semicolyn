@@ -138,6 +138,7 @@ struct KeybarEditorView: View {
             } label: {
                 Image(systemName: "arrow.left.arrow.right").font(.footnote)
             }
+            .accessibilityLabel("Move \(slotLabel(slot))")
         }
     }
 

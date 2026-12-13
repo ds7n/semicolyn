@@ -51,6 +51,49 @@ struct SlotChrome<Label: View>: View {
     }
 }
 
+/// The corner ≡ that marks a key with a long-press menu (Esc, and Tab / Pad under tmux).
+/// Hidden from VoiceOver: the long press is a named action there.
+struct LongPressMarker: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        Text("≡").font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color(theme.text.secondary))
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Makes a keybar key ONE VoiceOver element: a spoken label (not the raw glyph), the
+    /// keyboard-key trait (only for character and modifier keys: `keyboardKey: false` for
+    /// macro and gesture keys, which type no key), and an optional state value and hint. The swipes, long press and
+    /// pad movement a sighted user makes are named actions added next to this (the
+    /// `fixedKeyAccessibility` / per-key `accessibilityActions`). Apply it to the key's
+    /// chrome, BEFORE its gestures, as `FnSlotView` does.
+    func keyAccessibility(label: String, value: String? = nil, hint: String? = nil,
+                          keyboardKey: Bool = true) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(value ?? "")
+            .accessibilityHint(hint ?? "")
+            .accessibilityAddTraits(keyboardKey ? .isKeyboardKey : [])
+    }
+
+    /// A fixed key's swipe secondaries as named actions ("Send underscore"), per Kit
+    /// `fixedKeyAccessibilityActions`.
+    func swipeSecondaryActions(_ secondaries: SwipeSecondaries,
+                               emit: @escaping (SecondaryValue) -> Void) -> some View {
+        accessibilityActions {
+            ForEach(fixedKeyAccessibilityActions(secondaries)) { action in
+                Button(action.name) {
+                    InputClickFeedback.play()
+                    let value = action.direction == .up ? secondaries.up : secondaries.down
+                    if let value { emit(value) }
+                }
+            }
+        }
+    }
+}
+
 /// A plain symbol slot (tap = send the literal character).
 struct SymbolSlotView: View {
     let symbol: String
@@ -64,6 +107,8 @@ struct SymbolSlotView: View {
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
             Text(symbol).font(.system(.body, design: .monospaced)).foregroundStyle(Color(theme.text.primary))
         }
+        .keyAccessibility(label: spokenSymbolName(symbol))
+        .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
         .fixedKeySwipes(secondaries) { v in vm.keybar.emitSecondary(v) }
         .keyTap { if let c = symbol.first { vm.keybar.tapSymbol(c) } }
     }
@@ -89,10 +134,15 @@ struct TabSlotView: View {
             ZStack(alignment: .topTrailing) {
                 Text("⇥").foregroundStyle(Color(theme.text.primary))
                 if tabLongPressAction(inTmux: inTmux) == .paneMenu {
-                    Text("≡").font(.system(size: 8))
-                        .foregroundStyle(Color(theme.text.secondary))
-                        .offset(x: 6, y: -3)
+                    LongPressMarker().offset(x: 7, y: -4)
                 }
+            }
+        }
+        .keyAccessibility(label: "Tab", hint: tabAccessibilityHint(tmuxOnScreen: inTmux))
+        .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
+        .accessibilityActions {
+            if tabLongPressAction(inTmux: inTmux) == .paneMenu {
+                Button(paneMenuActionName) { vm.showingPaneMenu = true }
             }
         }
         .onInputClickTap { vm.keybar.tapTab() }
@@ -116,7 +166,7 @@ struct TabSlotView: View {
 }
 
 extension View {
-    /// The tmux pane menu (Split Right, Split Down, New Window, Zoom, Close Pane with
+    /// The tmux pane menu (Split Right, Split Down, New Window, Next/Previous Window, Zoom, Close Pane with
     /// a second confirmation), shown while `vm.showingPaneMenu`. Attach it to a view in the
     /// app window (the session view); the keybar only raises the flag.
     func paneMenu(vm: ConnectionViewModel) -> some View {
@@ -130,13 +180,15 @@ private struct PaneMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .confirmationDialog("Pane", isPresented: $vm.showingPaneMenu, titleVisibility: .visible) {
-                Button("Split Right") { vm.windowAction(.splitHorizontal) }
-                Button("Split Down") { vm.windowAction(.splitVertical) }
-                Button("New Window") { vm.windowAction(.newWindow) }
+                Button(WindowMenuAction.splitHorizontal.title) { vm.windowAction(.splitHorizontal) }
+                Button(WindowMenuAction.splitVertical.title) { vm.windowAction(.splitVertical) }
+                Button(WindowMenuAction.newWindow.title) { vm.windowAction(.newWindow) }
+                Button(WindowMenuAction.nextWindow.title) { vm.windowAction(.nextWindow) }
+                Button(WindowMenuAction.previousWindow.title) { vm.windowAction(.previousWindow) }
                 // tmux zoom is a toggle and the app does not track the zoom state, so the
-                // label names both directions.
-                Button("Zoom / Unzoom Pane") { vm.windowAction(.zoom) }
-                Button("Close Pane", role: .destructive) { vm.confirmingClosePane = true }
+                // title names both directions (Kit `WindowMenuAction.title`).
+                Button(WindowMenuAction.zoom.title) { vm.windowAction(.zoom) }
+                Button(WindowMenuAction.closePane.title, role: .destructive) { vm.confirmingClosePane = true }
                 Button("Cancel", role: .cancel) { }
             }
             .confirmationDialog("Close this pane?", isPresented: $vm.confirmingClosePane,
@@ -533,6 +585,19 @@ struct ModifierSlotView: View {
                 }
             }
         }
+        .keyAccessibility(label: modifierKeyAccessibilityLabel,
+                          value: modifierAccessibilityValue(modifiers))
+        .accessibilityActions {
+            ForEach(modifierAccessibilityActions(modifiers)) { action in
+                Button(action.name) {
+                    InputClickFeedback.play()
+                    switch action.toggle {
+                    case .alt:   vm.keybar.toggleAlt()
+                    case .shift: vm.keybar.toggleShift()
+                    }
+                }
+            }
+        }
         // The armed tint alone is ~1.3:1 against an idle key, too faint to read; the
         // accent outline makes the state visible (WCAG non-text contrast).
         .overlay {
@@ -564,11 +629,11 @@ struct EscPillView: View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
             ZStack(alignment: .topTrailing) {
                 Text("Esc").font(.caption).foregroundStyle(Color(theme.text.primary))
-                Text("≡").font(.system(size: 8))
-                    .foregroundStyle(Color(theme.text.secondary))
-                    .offset(x: 4, y: -3)
+                LongPressMarker().offset(x: 6, y: -4)
             }
         }
+        .keyAccessibility(label: escKeyAccessibilityLabel, hint: escKeyAccessibilityHint)
+        .accessibilityAction(named: Text(escKeySettingsActionName)) { onOpenSettings() }
         .onInputClickTap { vm.keybar.tapEscape() }
         .onLongPressGesture { onOpenSettings() }
     }
@@ -586,6 +651,7 @@ struct PinnedMacroSlotView: View {
             Text(macro.name).font(.caption).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
+        .keyAccessibility(label: macro.name, keyboardKey: false)
         .keyTap {
             DebugLog.shared.log(.keybar, "keybar:macroResolved events=\(macro.body.count)")
             vm.keybar.fireMacro(macro.body)
@@ -615,16 +681,33 @@ struct CustomSlotView: View {
         vm.keybar.fireMacro(body)
     }
 
+    /// The key's VoiceOver element: its label, with each swipe and the long press as a named
+    /// action (Kit `customSlotAccessibilityActions`); the tap is the default action.
+    private var accessibleKey: some View {
+        let macroName: (MacroID) -> String? = { library.macro($0)?.name }
+        return key
+            .keyAccessibility(label: customSlotAccessibilityLabel(slot, macroName: macroName),
+                              keyboardKey: false)
+            .accessibilityActions {
+                ForEach(customSlotAccessibilityActions(slot, macroName: macroName)) { action in
+                    Button(action.name) {
+                        InputClickFeedback.play()
+                        fire(action.gesture)
+                    }
+                }
+            }
+    }
+
     var body: some View {
         // A bound long press keeps its own action; otherwise a long press is a tap.
         if slot.longPress != nil {
-            key
+            accessibleKey
                 .onInputClickTap { fire(.tap) }
                 .onLongPressGesture { fire(.longPress) }
                 .flickKey("gestureKey", up: flickLabel(.swipeUp), down: flickLabel(.swipeDown), onSwipe: swipe)
                 .keyPressFeedback()
         } else {
-            key
+            accessibleKey
                 .flickKey("gestureKey", up: flickLabel(.swipeUp), down: flickLabel(.swipeDown), onSwipe: swipe)
                 .keyTap { fire(.tap) }
         }
@@ -695,9 +778,21 @@ struct PadView: View {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
                 if inTmux {
-                    Text("≡").font(.system(size: 8))
-                        .foregroundStyle(Color(theme.text.secondary))
-                        .offset(x: 6, y: -3)
+                    LongPressMarker().offset(x: 7, y: -4)
+                }
+            }
+        }
+        .keyAccessibility(label: padAccessibilityLabel, hint: padAccessibilityHint)
+        .accessibilityActions {
+            ForEach(padAccessibilityActions(tmuxOnScreen: inTmux), id: \.self) { action in
+                Button(action.name) {
+                    switch action {
+                    case .arrow(let direction):
+                        InputClickFeedback.play()
+                        vm.keybar.arrow(direction)
+                    case .paneMenu:
+                        vm.showingPaneMenu = true
+                    }
                 }
             }
         }
