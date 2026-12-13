@@ -62,8 +62,9 @@ final class GestureEngineDragTests: XCTestCase {
         d.down(300, 100, at: 1.0)
         d.move(250, 100, at: 1.5)
         XCTAssertEqual(d.engine.stateName, "swiping")
-        d.move(140, 100, at: 2.0)
-        XCTAssertEqual(d.up(140, 100, at: 2.5), [.switchWindow(delta: +1)])   // dx -160 = 40% of 400
+        XCTAssertEqual(d.move(140, 100, at: 2.0), [.swipeCue(delta: +1)])
+        // dx -160 = 40% of 400: the edge cue clears as the switch commits.
+        XCTAssertEqual(d.up(140, 100, at: 2.5), [.swipeCue(delta: 0), .switchWindow(delta: +1)])
     }
 
     func testSwipeSnapsBackBelowDistanceWhenSlow() {

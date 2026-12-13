@@ -25,9 +25,11 @@ public struct GestureEngine: Sendable {
         case longPressed(at: GesturePoint)
         /// `grabOffset`: grabbed cell's centre minus the touch-down point, added to every move
         /// so the grabbed end tracks the finger's travel rather than the cell under it.
+        /// `nextAuto`: when the held handle next auto-scrolls (nil away from the edges).
         case draggingHandle(anchor: GestureCell, grabOffset: GesturePoint, last: GesturePoint,
-                            context: GestureContext)
-        case swiping(start: GesturePoint, samples: [Sample], context: GestureContext)
+                            context: GestureContext, nextAuto: Double?)
+        /// `cue`: the edge cue shown now (-1 / +1 = the window it points at, 0 = none).
+        case swiping(start: GesturePoint, samples: [Sample], context: GestureContext, cue: Int)
         case scrolling(start: GesturePoint, emitted: Int, samples: [Sample], context: GestureContext)
         case flinging(velocity: Double, startTime: Double, lastTick: Double, emitted: Int,
                       at: GestureCell, context: GestureContext)
@@ -67,6 +69,9 @@ public struct GestureEngine: Sendable {
         if let pendingTap { deadlines.append(pendingTap.deadline) }
         if case let .flinging(_, _, lastTick, _, _, _) = state {
             deadlines.append(lastTick + GestureThresholds.flingFrameInterval)
+        }
+        if case let .draggingHandle(_, _, _, _, nextAuto) = state, let nextAuto {
+            deadlines.append(nextAuto)
         }
         return deadlines.min()
     }
@@ -108,10 +113,53 @@ public struct GestureEngine: Sendable {
                 state = .flinging(velocity: velocity, startTime: startTime, lastTick: time,
                                   emitted: step.emitted, at: at, context: ctx)
             }
+        case let .draggingHandle(anchor, offset, last, ctx, nextAuto)
+            where nextAuto != nil && time >= nextAuto!:
+            // A handle held at the top or bottom edge scrolls the local scrollback. The
+            // caller re-reads the geometry afterwards and calls `refreshContext(_:)`, which
+            // re-maps the held finger to a cell and emits the new selection.
+            let step = Self.autoScrollLines(at: last, context: ctx)
+            state = .draggingHandle(anchor: anchor, grabOffset: offset, last: last, context: ctx,
+                                    nextAuto: step == 0 ? nil : time + GestureThresholds.autoScrollInterval)
+            if step != 0 {
+                lastReason = "autoScroll"
+                out.append(.scroll(lines: step, at: GestureGeometry.cell(at: last, in: ctx)))
+            }
         default:
             break
         }
         return out
+    }
+
+    /// The scroll geometry changed under a held selection handle (an auto-scroll step was
+    /// applied): adopt the fresh `topRow` / content offset, then re-map the finger to its
+    /// new cell. A no-op outside a handle drag. Selection anchors are absolute rows, so only
+    /// the viewport mapping goes stale as the view scrolls.
+    public mutating func refreshContext(_ fresh: GestureContext) -> [GestureIntent] {
+        guard case let .draggingHandle(anchor, offset, last, ctx, nextAuto) = state else { return [] }
+        var updated = ctx
+        updated.topRow = fresh.topRow
+        updated.contentOffsetY = fresh.contentOffsetY
+        state = .draggingHandle(anchor: anchor, grabOffset: offset, last: last, context: updated, nextAuto: nextAuto)
+        lastReason = "autoScroll:refresh"
+        return [Self.selectionIntent(anchor: anchor, point: last, offset: offset, context: updated)]
+    }
+
+    /// Signed lines per auto-scroll step for a finger at `p` (positive = older content), 0
+    /// away from the edges or outside the local scrollback (tmux and full-screen apps have no
+    /// local history to scroll).
+    private static func autoScrollLines(at p: GesturePoint, context ctx: GestureContext) -> Int {
+        guard ctx.mode == .local, ctx.screen == .rawShell, ctx.cellHeight > 0 else { return 0 }
+        let edge = GestureThresholds.autoScrollEdge
+        let height = Double(ctx.rows) * ctx.cellHeight
+        let toTop = p.y, toBottom = height - p.y
+        if toTop < edge {
+            return 1 + Int(min(1, (edge - toTop) / edge) * 2)
+        }
+        if toBottom < edge {
+            return -(1 + Int(min(1, (edge - toBottom) / edge) * 2))
+        }
+        return 0
     }
 
     // MARK: events
@@ -119,7 +167,7 @@ public struct GestureEngine: Sendable {
     private mutating func touchDown(_ e: TouchEvent, _ ctx: GestureContext) -> [GestureIntent] {
         if e.touchCount >= 2 {
             var out: [GestureIntent] = []
-            if case let .draggingHandle(_, _, last, _) = state {
+            if case let .draggingHandle(_, _, last, _, _) = state {
                 out.append(.endSelectionDrag(last, showMenu: false))
             }
             if case .twoFinger = state { return out }   // a third finger: keep the two-finger touch
@@ -146,7 +194,8 @@ public struct GestureEngine: Sendable {
                 let anchor = handle == .start ? selection.end : selection.start
                 let grabbed = GestureGeometry.cellCenter(handle == .start ? selection.start : selection.end, in: ctx)
                 let offset = GesturePoint(x: grabbed.x - start.x, y: grabbed.y - start.y)
-                state = .draggingHandle(anchor: anchor, grabOffset: offset, last: e.point, context: ctx)
+                state = .draggingHandle(anchor: anchor, grabOffset: offset, last: e.point, context: ctx,
+                                        nextAuto: Self.nextAuto(at: e.point, time: e.time, nextAuto: nil, context: ctx))
                 lastReason = "handle"
                 return [Self.selectionIntent(anchor: anchor, point: e.point, offset: offset, context: ctx)]
             }
@@ -162,25 +211,31 @@ public struct GestureEngine: Sendable {
                 // Seed the velocity samples with the touch-down point: a fast flick may have
                 // only one move past the dead zone before release.
                 lastReason = "axisLock:swipe"
-                state = .swiping(start: start,
-                                 samples: [Sample(time: startTime, point: start), Sample(time: e.time, point: e.point)],
-                                 context: ctx)
-                return []
+                let samples = [Sample(time: startTime, point: start), Sample(time: e.time, point: e.point)]
+                let cue = Self.swipeCue(dx: e.point.x - start.x, context: ctx)
+                state = .swiping(start: start, samples: samples, context: ctx, cue: cue)
+                return cue == 0 ? [] : [.swipeCue(delta: cue)]
             case .scroll:
                 lastReason = "axisLock:scroll"
-                return scroll(to: e, start: start, emitted: 0,
-                              samples: [Sample(time: startTime, point: start)], context: ctx)
+                // Scrolling in tmux or a full-screen app redraws the screen in place, so a
+                // highlight left behind would cover different text. Local scrollback moves
+                // the highlight with its text, so it stays.
+                let stale: [GestureIntent] = ctx.mode == .app && ctx.selection != nil ? [.clearSelection] : []
+                return stale + scroll(to: e, start: start, emitted: 0,
+                                      samples: [Sample(time: startTime, point: start)], context: ctx)
             }
-        case let .draggingHandle(anchor, offset, _, ctx):
-            state = .draggingHandle(anchor: anchor, grabOffset: offset, last: e.point, context: ctx)
+        case let .draggingHandle(anchor, offset, _, ctx, nextAuto):
+            state = .draggingHandle(anchor: anchor, grabOffset: offset, last: e.point, context: ctx,
+                                    nextAuto: Self.nextAuto(at: e.point, time: e.time, nextAuto: nextAuto, context: ctx))
             lastReason = "handle"
             return [Self.selectionIntent(anchor: anchor, point: e.point, offset: offset, context: ctx)]
-        case let .swiping(start, samples, ctx):
+        case let .swiping(start, samples, ctx, cue):
             lastReason = "swipe"
+            let now = Self.swipeCue(dx: e.point.x - start.x, context: ctx)
             state = .swiping(start: start,
                              samples: Self.trim(samples + [Sample(time: e.time, point: e.point)], now: e.time),
-                             context: ctx)
-            return []
+                             context: ctx, cue: now)
+            return now == cue ? [] : [.swipeCue(delta: now)]
         case let .scrolling(start, emitted, samples, ctx):
             lastReason = "scroll"
             return scroll(to: e, start: start, emitted: emitted, samples: samples, context: ctx)
@@ -213,17 +268,17 @@ public struct GestureEngine: Sendable {
             state = .idle
             lastReason = "handleRelease"
             return [.endSelectionDrag(e.point, showMenu: true)]
-        case let .swiping(start, samples, ctx):
+        case let .swiping(start, samples, ctx, cue):
             state = .idle
             let all = Self.trim(samples + [Sample(time: e.time, point: e.point)], now: e.time)
             switch SwitchCommitDecision.resolve(dx: e.point.x - start.x, width: ctx.viewWidth,
                                                 velocity: Self.velocity(all).x) {
             case let .commit(delta):
                 lastReason = "commit"
-                return [.switchWindow(delta: delta)]
+                return (cue == 0 ? [] : [.swipeCue(delta: 0)]) + [.switchWindow(delta: delta)]
             case .springBack:
                 lastReason = "springBack"
-                return []
+                return cue == 0 ? [] : [.swipeCue(delta: 0)]
             }
         case let .scrolling(start, emitted, samples, ctx):
             let out = scroll(to: e, start: start, emitted: emitted, samples: samples, context: ctx)
@@ -258,10 +313,14 @@ public struct GestureEngine: Sendable {
 
     private mutating func touchCancel(_ e: TouchEvent) -> [GestureIntent] {
         switch state {
-        case let .draggingHandle(_, _, last, _):
+        case let .draggingHandle(_, _, last, _, _):
             state = .idle
             lastReason = "cancel"
             return [.endSelectionDrag(last, showMenu: false)]
+        case let .swiping(_, _, _, cue):
+            state = .idle
+            lastReason = "cancel"
+            return cue == 0 ? [] : [.swipeCue(delta: 0)]
         case .flinging:
             return []   // no finger owns a fling
         default:
@@ -269,6 +328,23 @@ public struct GestureEngine: Sendable {
             lastReason = "cancel"
             return []
         }
+    }
+
+    // MARK: helpers
+
+    /// The edge cue for a window swipe `dx` points from its start: the window the swipe is
+    /// heading to once it is past the commit distance (-1 previous, +1 next), else 0.
+    private static func swipeCue(dx: Double, context ctx: GestureContext) -> Int {
+        guard ctx.viewWidth > 0, abs(dx) >= SwitchCommitDecision.distanceFraction * ctx.viewWidth else { return 0 }
+        return dx > 0 ? -1 : 1
+    }
+
+    /// When a handle drag at `p` next auto-scrolls: keep a running schedule, start one when
+    /// the finger enters an edge zone, cancel it when it leaves.
+    private static func nextAuto(at p: GesturePoint, time: Double, nextAuto: Double?,
+                                 context ctx: GestureContext) -> Double? {
+        guard autoScrollLines(at: p, context: ctx) != 0 else { return nil }
+        return nextAuto ?? time + GestureThresholds.autoScrollInterval
     }
 
     // MARK: scroll
@@ -338,9 +414,18 @@ public struct GestureEngine: Sendable {
                 out.append(GestureGeometry.isInsideSelection(cell, in: ctx) ? .showMenu(p) : .clearSelection)
                 return out
             }
+            // A tap that only brings the keyboard back is consumed by that: it must not
+            // cycle a pane or move the cursor.
+            if ctx.keyboardHidden { return out }
             switch (ctx.screen, ctx.mode) {
             case (.plainTmux, _):
-                out.append(.tap(cell))
+                if ctx.appMouseOn {
+                    out.append(.tap(cell))   // a click on the exact pane: harmless to repeat
+                } else {
+                    // Mouse off cycles to the next pane: wait out the multi-tap window so
+                    // the first tap of a double or triple tap never moves focus.
+                    pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)
+                }
             case (.rawShell, .local):
                 pendingTap = PendingTap(deadline: t + GestureThresholds.multiTapInterval, cell: cell)
             case (.rawShell, .app):
