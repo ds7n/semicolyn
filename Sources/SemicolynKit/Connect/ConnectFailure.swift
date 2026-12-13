@@ -82,6 +82,11 @@ public struct ConnectFailure: Equatable, Sendable {
         self.nextAction = nextAction; self.rawDetail = rawDetail
     }
 
+    /// The host has no user, here or in Connection Defaults: nothing was tried.
+    public static let userUnset = ConnectFailure(
+        cause: .unknown, title: "No user set",
+        message: "Set a user for this host, or in Connection Defaults, then try again.")
+
     /// Title and message as one string, for places that show a single line of text.
     public var summary: String { "\(title). \(message)" }
 
@@ -115,7 +120,7 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
     case .hostKeyRejected:
         return ConnectFailure(
             cause: .hostKeyRejected, title: "Host key not trusted",
-            message: "semicolyn didn't connect because the server's key wasn't trusted. "
+            message: "Semicolyn didn't connect because the server's key wasn't trusted. "
                 + "Connect again and compare the fingerprint with the one on your server.",
             rawDetail: detail)
     case .timeout:
@@ -125,7 +130,7 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
     case .tier3NotAccepted:
         return ConnectFailure(
             cause: .outdatedAlgorithmRefused, title: "Outdated encryption not accepted",
-            message: "semicolyn stopped because the server needed outdated encryption you haven't "
+            message: "Semicolyn stopped because the server needed outdated encryption you haven't "
                 + "accepted. Connect again and choose Continue when asked, or update the server.",
             rawDetail: detail)
     case .transport, .other:
@@ -176,7 +181,7 @@ private func noCommonAlgorithmFailure(raw: String, algorithms: AlgorithmPolicy,
     let title = "Server needs older algorithms"
     let tier2 = ConnectFailure(
         cause: .noCommonAlgorithm, title: title,
-        message: "This server only offers older security algorithms that semicolyn doesn't use by "
+        message: "This server only offers older security algorithms that Semicolyn doesn't use by "
             + "default. You can allow them for this host only.",
         nextAction: .allowOlderAlgorithms, rawDetail: detail)
     let tier3 = ConnectFailure(
@@ -186,7 +191,7 @@ private func noCommonAlgorithmFailure(raw: String, algorithms: AlgorithmPolicy,
         nextAction: .openAlgorithmSettings, rawDetail: detail)
     let neither = ConnectFailure(
         cause: .noCommonAlgorithm, title: "Server's algorithms aren't supported",
-        message: "This server only offers algorithms semicolyn doesn't support (for example "
+        message: "This server only offers algorithms Semicolyn doesn't support (for example "
             + "diffie-hellman-group1-sha1). Update the server's SSH settings to offer current algorithms.",
         rawDetail: detail)
     if let parsed = parseNoCommonAlgorithm(raw) {
@@ -235,7 +240,7 @@ private func dnsFailure(host: String, detail: String?) -> ConnectFailure {
     var action: ConnectFailureAction?
     if isLocalNetworkHost(host) {
         // A denied Local Network permission makes `.local` lookups fail like this too.
-        message += " For a .local name, also check that semicolyn is allowed to use your local network."
+        message += " For a .local name, also check that Semicolyn is allowed to use your local network."
         action = .openLocalNetworkSettings
     }
     return ConnectFailure(cause: .dnsFailure, title: "Can't find that server", message: message,
@@ -246,8 +251,8 @@ private func unreachableFailure(host: String, detail: String?) -> ConnectFailure
     if isLocalNetworkHost(host) {
         return ConnectFailure(
             cause: .localNetworkDenied, title: "Can't reach this device on your local network",
-            message: "semicolyn may not be allowed to use your local network. Turn on Local Network for "
-                + "semicolyn in Settings, then try again. Also check that you are on the same Wi-Fi.",
+            message: "Semicolyn may not be allowed to use your local network. Turn on Local Network for "
+                + "Semicolyn in Settings, then try again. Also check that you are on the same Wi-Fi.",
             nextAction: .openLocalNetworkSettings, rawDetail: detail)
     }
     return ConnectFailure(

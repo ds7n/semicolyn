@@ -184,12 +184,12 @@ final class KeyboardCommandTests: XCTestCase {
     }
 
     func testCatalogStillListsPasteForTheHud() {
-        // Tips and Settings > Keyboard still show ⌘V; only the registration moves.
+        // Tips and Settings > Keyboard & Shortcuts still show ⌘V; only the registration moves.
         XCTAssertEqual(resolve(command: "v"), .paste)
         XCTAssertEqual(resolve(command: "c"), .copy)
     }
 
-    // Tips and Settings > Keyboard list chords as glyphs in Apple's order (⌃⌥⇧⌘).
+    // Tips and Settings > Keyboard & Shortcuts list chords as glyphs in Apple's order (⌃⌥⇧⌘).
     func testChordGlyphs() {
         XCTAssertEqual(KeyboardChord(input: "p", command: true, shift: true).glyphs, "⇧⌘P")
         XCTAssertEqual(KeyboardChord(input: ",", command: true).glyphs, "⌘,")

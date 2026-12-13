@@ -53,7 +53,7 @@ final class MoshBranchOutcomeTests: XCTestCase {
         XCTAssertTrue(moshServerMissingReason.contains("Install mosh"))
         XCTAssertTrue(moshServerMissingReason.contains("Server path"))
         XCTAssertEqual(moshUnresolvedReason(hostName: "box.example"),
-                       "semicolyn couldn't find an address for box.example to start Mosh. Check the host name.")
+                       "Semicolyn couldn't find an address for box.example to start Mosh. Check the host name.")
     }
 
     // The mid-session fallback really does use SSH, and says what to check.

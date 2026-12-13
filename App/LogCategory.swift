@@ -21,22 +21,35 @@ enum LogCategory: String, CaseIterable, Sendable {
     var storageKey: String { "diagnostics.logcat.\(rawValue)" }
 
     /// Human label for the settings row.
-    var label: String { rawValue.capitalized }
+    var label: String {
+        switch self {
+        case .lifecycle: return "Session lifecycle"
+        case .connect:   return "Connecting"
+        case .tmux:      return "tmux"
+        case .gesture:   return "Gestures"
+        case .input:     return "Typing"
+        case .predictor: return "Suggestions"
+        case .keybar:    return "Keybar"
+        case .seed:      return "Startup setup"
+        case .geometry:  return "Screen layout"
+        case .transport: return "Connection handshake"
+        }
+    }
 
     /// One-line description shown under the toggle in Settings → Diagnostics, so a
     /// tester knows what each category records before enabling it.
     var summary: String {
         switch self {
-        case .lifecycle: return "Connect, attach, disconnect, app foreground/background, transport switch."
-        case .connect:   return "Auth, host-key trust, Mosh fallback, reconnect."
-        case .tmux:      return "tmux version probe, launch, gesture commands, and terminal sizing."
-        case .gesture:   return "Tap, pan, long-press, pinch handlers and swipe-vs-scroll classification."
-        case .input:     return "Keystroke structure (length, backspace, modifiers), never key content. Verbose."
-        case .predictor: return "Suggestion lifecycle and secret-exclusion gates. Verbose."
-        case .keybar:    return "Accessory sizing, macro resolution, live-edit apply. Verbose."
-        case .seed:      return "Predictor vocabulary seeding and terminal scroll setup."
-        case .geometry:  return "Container bounds, cell metrics, grid, pane frames, and view identity across connects."
-        case .transport: return "Raw transport handshake structure (Mosh connect). Credential values are masked. Verbose, off by default."
+        case .lifecycle: return "Connecting, disconnecting, and the app moving to the background."
+        case .connect:   return "Sign-in, host-key trust, Mosh fallback and reconnecting."
+        case .tmux:      return "tmux detection, launch and gesture commands."
+        case .gesture:   return "Taps, drags, long-presses and pinches. Verbose."
+        case .input:     return "Each key press's length, backspaces and modifiers. What you typed is recorded only if \"Log keystroke content\" is also on. Verbose."
+        case .predictor: return "How suggestions are chosen and which words are kept out. Verbose."
+        case .keybar:    return "Keybar sizing, macros and edits. Verbose."
+        case .seed:      return "Loading the suggestion dictionary and setting up scrolling."
+        case .geometry:  return "Terminal size, character cells and pane layout."
+        case .transport: return "The Mosh connection handshake, with credentials masked. Verbose."
         }
     }
 

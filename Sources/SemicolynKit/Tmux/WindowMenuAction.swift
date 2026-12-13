@@ -14,15 +14,15 @@ public enum WindowMenuAction: CaseIterable, Sendable {
     case nextWindow
     case previousWindow
 
-    /// The pane menu's entry title. Zoom names both directions: tmux zoom is a toggle and the
-    /// app does not track the zoom state.
+    /// The pane menu's entry title. Zoom is a toggle (the same item unzooms), named as in the
+    /// long-press edit menu.
     public var title: String {
         switch self {
         case .splitHorizontal: return "Split Right"
         case .splitVertical:   return "Split Down"
         case .closePane:       return "Close Pane"
         case .newWindow:       return "New Window"
-        case .zoom:            return "Zoom / Unzoom Pane"
+        case .zoom:            return "Zoom Pane"
         case .nextWindow:      return "Next Window"
         case .previousWindow:  return "Previous Window"
         }

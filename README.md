@@ -5,27 +5,27 @@
 ![Platform: iOS / iPadOS](https://img.shields.io/badge/platform-iOS%20%7C%20iPadOS-lightgrey.svg)
 
 **An iOS SSH / mosh terminal client built for touch.** Semicolyn's wager is that
-terminal work can feel native on a phone: a context-aware key bar, a smart
-snippet launcher, gestures that drive plain tmux windows and panes on every
-transport, an on-device predictor that learns your vocabulary, and security-first
-credential handling with end-to-end-encrypted sync.
+terminal work can feel native on a phone: a customizable key bar with macros,
+gestures that drive plain tmux windows and panes on every transport, an
+on-device predictor that learns your vocabulary, and security-first credential
+handling. Syncing hosts between devices is planned, not built yet.
 
 > The name **semicolyn** is a respell of *semicolon*, the `;` that chains one
 > shell command into the next. The everyday punctuation of the command line,
 > reimagined for touch.
 
-**Status:** design complete; a connect-and-get-a-shell MVP (SSH + mosh, password
-and publickey auth) builds for the iOS Simulator and is now **on TestFlight**,
-the macOS CI runner archives, signs, and uploads a device-installable build. The
-protocol + logic tiers are built and Linux-tested; the app shell is built and
-validated by macOS CI.
+**Status:** on TestFlight, working toward 1.0. SSH and mosh connections (password,
+public-key and keyboard-interactive sign-in), plain tmux driven by gestures, a
+customizable key bar, themes, an on-device predictor and VoiceOver support are
+built. The protocol and logic tiers are Linux-tested; the app shell is validated
+by macOS CI, which also archives, signs and uploads each TestFlight build.
 → **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## What makes it different
 
-- **Touch-native terminal UX**, context-aware key bar (locked-left + scroll,
-  fused Esc pill, arrow Pad, sticky/lockable modifiers), iOS-native selection and
-  a delta-drag cursor halo instead of a joystick.
+- **Touch-native terminal UX**, a customizable key bar (Esc pill, arrow pad,
+  sticky and lockable modifiers, macros, swipe-for-second-character keys),
+  iOS-native selection, and a space-bar trackpad for moving the cursor.
 - **Gesture-driven tmux**: plain tmux on SSH and Mosh, driven
   by swipes, taps, long-presses and hardware-keyboard shortcuts through private
   key bindings (your own tmux keys stay untouched), with a raw-shell fallback
@@ -35,17 +35,17 @@ validated by macOS CI.
   ranks it with bundled English and command dictionaries, and harvests just-seen
   tokens from command output. Write-time privacy filter keeps secrets out of the model.
 - **Security-first, zero-telemetry**, no analytics, crash reporting, ads, or
-  third-party SDKs. Keys live in iCloud Keychain or Secure Enclave; CloudKit
-  records are client-side AES-256-GCM so Apple sees only ciphertext.
+  third-party SDKs. Saved hosts are encrypted on the device, and keys and
+  passwords live in the Keychain. Erase All Data removes everything the app stores on the device; iCloud Keychain items are kept unless you choose to delete them too.
 - **Post-quantum SSH**, `mlkem768x25519` PQC key exchange in the Tier-1 allowlist.
-- **Open-source + one-time Pro**, GPL-3.0; Pro is cosmetic-only (no feature paywall).
+- **Open source**, GPL-3.0. Planned Supporter extras (themes and icons) are cosmetic only, with no feature paywall.
 
 ## Architecture
 
 A Rust SSH core (`crates/semicolyn-ssh-core`, russh) is exposed to Swift through a
 UniFFI XCFramework. The Swift splits into a **platform-agnostic, Linux-tested**
 tier (`Sources/SemicolynKit/`: model, storage, tmux launch and gestures, predictor) and
-a **thin Apple-gated** tier (`App/`, SwiftUI, SwiftTerm, Keychain/SE, CloudKit),
+a **thin Apple-gated** tier (`App/`, SwiftUI, SwiftTerm, Keychain),
 so the maximum surface stays testable off-Mac. Full diagram, rationale, repo
 layout, and the spec/plan map: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
@@ -81,6 +81,6 @@ Semicolyn collects no data: no accounts, analytics or tracking. See the
 ## License
 
 [GPL-3.0-only](LICENSE), copyright **True Positive LLC**, plus an
-[`LICENSE.IOS`](LICENSE.IOS) App Store covenant (the open-source-plus-paid-Pro
-model, following Blink's precedent). Source files carry SPDX headers and the
+[`LICENSE.IOS`](LICENSE.IOS) App Store covenant (so the GPL app can be distributed
+on the App Store, following Blink's precedent). Source files carry SPDX headers and the
 project is REUSE-compliant.

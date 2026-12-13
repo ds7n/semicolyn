@@ -37,4 +37,27 @@ final class BellStateMachineTests: XCTestCase {
         _ = b.ring(at: t0.addingTimeInterval(0.6))   // second ring re-arms peak
         XCTAssertEqual(b.intensity(at: t0.addingTimeInterval(0.6)), 1.0, accuracy: 0.0001)
     }
+
+    func testFeedbackHonorsEachSetting() {
+        let allOn = BellFeedback(throttleAllows: true, halo: true, haptic: true, announce: true)
+        XCTAssertTrue(allOn.halo)
+        XCTAssertTrue(allOn.haptic)
+        XCTAssertEqual(allOn.announcement, "Bell")
+
+        let noHalo = BellFeedback(throttleAllows: true, halo: false, haptic: true, announce: false)
+        XCTAssertFalse(noHalo.halo)
+        XCTAssertTrue(noHalo.haptic)
+        XCTAssertNil(noHalo.announcement)
+
+        let noHaptic = BellFeedback(throttleAllows: true, halo: true, haptic: false, announce: false)
+        XCTAssertTrue(noHaptic.halo)
+        XCTAssertFalse(noHaptic.haptic)
+    }
+
+    func testThrottledBellKeepsTheHaloButNotTheHapticOrAnnouncement() {
+        let f = BellFeedback(throttleAllows: false, halo: true, haptic: true, announce: true)
+        XCTAssertTrue(f.halo)
+        XCTAssertFalse(f.haptic)
+        XCTAssertNil(f.announcement)
+    }
 }

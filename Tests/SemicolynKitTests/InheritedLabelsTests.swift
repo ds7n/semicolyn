@@ -19,6 +19,7 @@ final class InheritedLabelsTests: XCTestCase {
         XCTAssertEqual(b.keepAliveRetries, 3)
         XCTAssertEqual(b.tmuxSessionName, "semicolyn")
         XCTAssertEqual(b.userPlaceholder, "e.g. ubuntu")
+        XCTAssertTrue(b.useTmux)
         XCTAssertFalse(b.privateMode)
         XCTAssertTrue(b.osc52Allow)
         XCTAssertEqual(b.identities, [])
@@ -115,6 +116,14 @@ final class InheritedLabelsTests: XCTestCase {
         var d = Defaults()
         d.mosh = .explicit(MoshConfig(enabled: true, serverPath: "/x"))
         XCTAssertEqual(InheritedFallbacks(defaults: d).transport, .ssh)
+    }
+
+    func testDefaultsTmuxOffFlowsIntoTheUseTmuxFallback() {
+        var d = Defaults()
+        d.semicolyn = .explicit(SemicolynConfig(tmux: TmuxConfig(useTmux: false)))
+        XCTAssertFalse(InheritedFallbacks(defaults: d).useTmux)
+        d.semicolyn = .explicit(SemicolynConfig(tmux: TmuxConfig(useTmux: true)))
+        XCTAssertTrue(InheritedFallbacks(defaults: d).useTmux)
     }
 
     func testBlankDefaultsSessionNameFallsBackToBuiltIn() {

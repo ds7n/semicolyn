@@ -12,10 +12,10 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
     public var hideKeybarWithHardwareKeyboard: Bool
     /// User overrides for fixed-key swipe secondaries (symbol/tab/fkey). Empty = all defaults.
     public var fixedKeySecondaries: [FixedKeyID: SwipeSecondaries] = [:]
-    /// Opt-in "Larger keys" (Settings > Keyboard): a taller bar (44 pt) and larger key
+    /// Opt-in "Larger keys" (Settings > Keyboard & Shortcuts): a taller bar (44 pt) and larger key
     /// and suggestion text. Costs about one terminal row.
     public var largerKeys: Bool
-    /// "Show suggestions" (Settings > Keyboard). Off hides the suggestion strip AND stops
+    /// "Show suggestions" (Settings > Keyboard & Shortcuts). Off hides the suggestion strip AND stops
     /// learning from typing (`resolvedLearningPause`), so nothing is recorded unseen.
     public var showSuggestions: Bool
 

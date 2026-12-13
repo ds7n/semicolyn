@@ -91,6 +91,12 @@ public struct TerminalSettings: Equatable, Sendable, Codable {
     public var scrollbackLines: Int
     public var fontFace: TerminalFont
     public var altScrollMode: AltScrollMode
+    /// Flash the halo when the server rings the bell (default on).
+    public var bellHalo: Bool
+    /// Tap the phone when the server rings the bell (default on).
+    public var bellHaptic: Bool
+    /// Announce the bell to VoiceOver (default off).
+    public var bellAnnounce: Bool
 
     /// Allowed font-point range (touch-legible floor, sane ceiling).
     public static let fontRange: ClosedRange<Double> = 7...24
@@ -131,17 +137,24 @@ public struct TerminalSettings: Equatable, Sendable, Codable {
                 cursorBlink: Bool = false,
                 scrollbackLines: Int = 5000,
                 fontFace: TerminalFont = FontCatalog.default.face,
-                altScrollMode: AltScrollMode = .wheel) {
+                altScrollMode: AltScrollMode = .wheel,
+                bellHalo: Bool = true,
+                bellHaptic: Bool = true,
+                bellAnnounce: Bool = false) {
         self.fontSize = TerminalSettings.roundedFont(fontSize)
         self.cursorStyle = cursorStyle
         self.cursorBlink = cursorBlink
         self.scrollbackLines = scrollbackLines
         self.fontFace = fontFace
         self.altScrollMode = altScrollMode
+        self.bellHalo = bellHalo
+        self.bellHaptic = bellHaptic
+        self.bellAnnounce = bellAnnounce
     }
 
     private enum CodingKeys: String, CodingKey {
         case fontSize, cursorStyle, cursorBlink, scrollbackLines, fontFace, altScrollMode
+        case bellHalo, bellHaptic, bellAnnounce
     }
 
     // Backward-compatible decode: older persisted settings predate altScrollMode
@@ -156,6 +169,9 @@ public struct TerminalSettings: Equatable, Sendable, Codable {
         self.cursorBlink = try c.decodeIfPresent(Bool.self, forKey: .cursorBlink) ?? false
         self.scrollbackLines = try c.decodeIfPresent(Int.self, forKey: .scrollbackLines) ?? 5000
         self.fontFace = try c.decodeIfPresent(TerminalFont.self, forKey: .fontFace) ?? FontCatalog.default.face
+        self.bellHalo = try c.decodeIfPresent(Bool.self, forKey: .bellHalo) ?? true
+        self.bellHaptic = try c.decodeIfPresent(Bool.self, forKey: .bellHaptic) ?? true
+        self.bellAnnounce = try c.decodeIfPresent(Bool.self, forKey: .bellAnnounce) ?? false
         // altScrollMode migrated to a 2-case enum (wheel/pageKeysArrows). A blob persisted with a
         // legacy 4-case value (off/auto/alwaysPageKeys/autoPlusTitle) would throw on the new enum,
         // so decode the raw string and map anything not in the new set to .wheel (the new default).

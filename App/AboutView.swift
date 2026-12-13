@@ -16,18 +16,28 @@ struct AboutView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent("semicolyn", value: versionLabel)
+                LabeledContent("Semicolyn", value: versionLabel)
             }
             Section {
                 NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 NavigationLink("License") { SemicolynLicenseView() }
+                if let url = URL(string: About.privacyPolicyURL) {
+                    Link(destination: url) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                }
+                if let url = URL(string: About.supportURL) {
+                    Link(destination: url) {
+                        Label("Support and Feedback", systemImage: "questionmark.bubble")
+                    }
+                }
                 if let url = URL(string: About.sourceCodeURL) {
                     Link(destination: url) {
                         LabeledContent("Source Code", value: About.license)
                     }
                 }
             } footer: {
-                Text("semicolyn is free software under the GNU General Public License, version 3.")
+                Text("Semicolyn is free software under the GNU General Public License, version 3.")
             }
         }
         .navigationTitle("About")

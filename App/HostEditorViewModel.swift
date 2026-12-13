@@ -151,6 +151,7 @@ final class HostEditorViewModel: ObservableObject {
                 for: .password(id: ref)
             )
             host.passwordRef = .explicit(ref)
+            ConnectionViewModel.notePasswordWritten(for: host.id)
         } else if !usePassword {
             // Toggle is off: clear any existing password ref.
             host.passwordRef = .inherit

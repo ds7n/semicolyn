@@ -18,6 +18,10 @@ struct ConnectFailureView: View {
     /// Opens the host's editor at its older-algorithms section (where Tier 3 is).
     var onOpenAlgorithmSettings: (() -> Void)?
 
+    /// Opens this host's editor (a wrong address, port or user is the usual fix); closing
+    /// it with a change tries again.
+    var onEditHost: (() -> Void)?
+
     @Environment(\.theme) private var theme
     @State private var showDetails = false
 
@@ -72,6 +76,16 @@ struct ConnectFailureView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(theme.accent.primary))
+            }
+            if let onEditHost, failure.nextAction != .openAlgorithmSettings {
+                Button {
+                    InputClickFeedback.play()
+                    onEditHost()
+                } label: {
+                    Text("Edit Host")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
             }
             if let raw = failure.rawDetail {
                 DisclosureGroup("Details", isExpanded: $showDetails) {

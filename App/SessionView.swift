@@ -9,7 +9,14 @@ import SemicolynKit
 private struct IdentifiableHost: Identifiable {
     let id: UUID
     let host: Host
-    init(_ host: Host) { self.id = host.id; self.host = host }
+    /// The editor opens at its older-algorithms section (the algorithm failure) rather
+    /// than plain (Edit Host). Carried in the item so the sheet reads it on first present.
+    var expandOlderAlgorithms = false
+    init(_ host: Host, expandOlderAlgorithms: Bool = false) {
+        self.id = host.id
+        self.host = host
+        self.expandOlderAlgorithms = expandOlderAlgorithms
+    }
 }
 
 /// Presents a live SSH session for a saved `Host`. Resolves credentials in the
@@ -31,6 +38,8 @@ struct SessionView: View {
     @State private var algorithmEditorHost: IdentifiableHost?
     @State private var algorithmEditorHostID: UUID?
     @State private var algorithmEditorBefore: SemicolynKit.Host?
+    /// `ConnectionViewModel.passwordWriteGeneration` when the editor opened.
+    @State private var algorithmEditorPasswordGeneration = 0
     @StateObject private var hardwareKeyboard = HardwareKeyboardMonitor()
     /// Observed so a font-face/size change in the Terminal settings picker
     /// invalidates `body` and re-applies live to the active terminal (via
@@ -123,7 +132,7 @@ struct SessionView: View {
                         // when UDP is blocked), a "Waiting for Mosh" variant says so.
                         .overlay {
                             if vm.connectOverlay {
-                                connectingOverlay(label: "Connecting to \(host.label)…")
+                                connectingOverlay(label: "Connecting to \(currentHost.label)…")
                             } else if vm.moshWaiting {
                                 connectingOverlay(label: "Waiting for Mosh…", showsDisconnect: true)
                             }
@@ -313,12 +322,17 @@ struct SessionView: View {
         // section. Saving there and closing it tries the connection again.
         .sheet(item: $algorithmEditorHost, onDismiss: {
             if let id = algorithmEditorHostID, let before = algorithmEditorBefore {
-                vm.retryAfterHostEdit(hostID: id, before: before)
+                let passwordChanged = ConnectionViewModel.passwordWriteGeneration != algorithmEditorPasswordGeneration
+                if vm.retryAfterHostEdit(hostID: id, before: before, passwordChanged: passwordChanged) == .hostDeleted {
+                    // The host is gone: the password form (if up) must not connect to it.
+                    needsPasswordEntry = false
+                    dismiss()
+                }
             }
             algorithmEditorHostID = nil
             algorithmEditorBefore = nil
         }) { wrapper in
-            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: true)
+            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: wrapper.expandOlderAlgorithms)
         }
         // Keyboard-interactive sign-in (one-time codes, PAM prompts). Closing it by
         // swipe cancels the attempt.
@@ -516,11 +530,17 @@ struct SessionView: View {
 
     /// Opens this host's editor at its older-algorithms section (the failure screen's
     /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
-    private func openAlgorithmEditor() {
+    private func openAlgorithmEditor() { openStoredHostEditor(expandOlderAlgorithms: true) }
+
+    /// Opens this host's editor from the failure screen's "Edit Host".
+    private func openHostEditor() { openStoredHostEditor(expandOlderAlgorithms: false) }
+
+    private func openStoredHostEditor(expandOlderAlgorithms: Bool) {
         guard let stored = vm.algorithmRetryHostFromStore() else { return }
         algorithmEditorHostID = stored.id
         algorithmEditorBefore = stored
-        algorithmEditorHost = IdentifiableHost(stored)
+        algorithmEditorPasswordGeneration = ConnectionViewModel.passwordWriteGeneration
+        algorithmEditorHost = IdentifiableHost(stored, expandOlderAlgorithms: expandOlderAlgorithms)
     }
 
     /// The host as stored now: the editor can change it (or the older-algorithms sheet can)
@@ -587,7 +607,8 @@ struct SessionView: View {
                             ConnectFailureView(failure: failure, centered: false,
                                                onConnectWithSSH: { vm.connectWithSSHThisTime() },
                                                onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
-                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() },
+                                               onEditHost: { openHostEditor() })
                         } else {
                             Text(message)
                                 .font(.caption)
@@ -667,7 +688,7 @@ struct SessionView: View {
                 case .connecting:
                     ProgressView()
                         .scaleEffect(1.5)
-                    Text("Connecting to \(host.label)…")
+                    Text("Connecting to \(currentHost.label)…")
                         .foregroundStyle(Color(theme.text.secondary))
                 case .failed(let message):
                     Image(systemName: "exclamationmark.triangle")
@@ -678,7 +699,8 @@ struct SessionView: View {
                             ConnectFailureView(failure: failure,
                                                onConnectWithSSH: { vm.connectWithSSHThisTime() },
                                                onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
-                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() },
+                                               onEditHost: { openHostEditor() })
                         } else {
                             Text(message)
                                 .multilineTextAlignment(.center)

@@ -24,7 +24,7 @@ final class HostListViewModel: ObservableObject {
     func reload() {
         // A failed reload keeps the hosts already loaded (shown with a notice).
         var readFailed = false
-        do { hosts = try AppStores.shared.hosts.allHosts() } catch { readFailed = true }
+        do { hosts = sortedHosts(try AppStores.shared.hosts.allHosts()) } catch { readFailed = true }
         defaults = (try? AppStores.shared.hosts.defaults()) ?? defaults
         load = hostListLoad(hostCount: hosts.count, readFailed: readFailed,
                             protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable)

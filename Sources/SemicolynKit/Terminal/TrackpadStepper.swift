@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// The space-bar trackpad speed setting (Settings > Keyboard > Trackpad speed): a
+/// The space-bar trackpad speed setting (Settings > Keyboard & Shortcuts > Trackpad speed): a
 /// multiplier on the stepper's gain. Stored as a `Double` under `defaultsKey`.
 public enum TrackpadSpeed {
     /// The UserDefaults key the App stores the multiplier under.

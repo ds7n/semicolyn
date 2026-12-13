@@ -18,37 +18,10 @@ struct TipsView: View {
 
     var body: some View {
         List {
-            Section("Touch gestures") {
-                tip("Switch tmux windows", "Swipe left or right on the terminal.")
-                tip("Paste", "Touch and hold the terminal until the menu appears, then tap Paste.")
-                tip("Zoom a pane", "Touch and hold in tmux until the menu appears, then tap Zoom Pane; do it again to unzoom.")
-                tip("Panes and windows",
-                    "Long-press Tab or the arrow pad for Split Right, Split Down, New Window, Zoom and Close Pane.")
-                tip("Move the cursor",
-                    "Touch and hold the space bar, then slide. Slide slowly for single characters, faster to travel further.")
-                tip("Select text", "Double-tap a word or triple-tap a line, then drag the handles.")
-                tip("Hide the keyboard",
-                    "Add the Hide keyboard key in Settings > Keybar > Add. Tap the terminal to bring the keyboard back.")
-                tip("Bring the keyboard back", "Tap the terminal.")
-                tip("Settings and the session menu",
-                    "Long-press Esc. When the keybar is hidden, tap ≡ in the corner (long-press ≡ to show the keyboard).")
-                tip("Second characters", "Swipe a key up or down to type its second character.")
-                tip("Function keys", "Tap Fn for F1 to F12 once; tap it again to lock them on.")
-                tip("Text size", "Pinch the terminal.")
-            }
-
-            Section("Hardware keyboard") {
-                tip("No Esc key?",
-                    "Most Magic Keyboards omit Esc. Map it in Settings → General → Keyboard → "
-                    + "Hardware Keyboard → Modifier Keys → Caps Lock → Escape.")
-                tip("Caps Lock as Control",
-                    "In the same Modifier Keys screen, map Caps Lock → Control to reach ⌃C and "
-                    + "friends without stretching.")
-                tip("Held modifiers",
-                    "Hold ⌃, ⌥, or ⇧ with a key; no sticky-tap dance like the on-screen keybar.")
-                tip("Copy & paste",
-                    "⌘C / ⌘V use the standard terminal copy-paste; the touch long-press menu still works too.")
-            }
+            Section("Touch gestures") { tips(TipsCatalog.touchGestures) }
+            Section("Keybar and suggestions") { tips(TipsCatalog.keybarAndSuggestions) }
+            Section("Hardware keyboard") { tips(TipsCatalog.hardwareKeyboard) }
+            Section("VoiceOver") { tips(TipsCatalog.voiceOver) }
 
             KeyboardShortcutsSection(tmuxOnScreen: tmuxOnScreen)
         }
@@ -60,17 +33,20 @@ struct TipsView: View {
         }
     }
 
-    private func tip(_ title: String, _ body: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.headline)
-            Text(body).font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private func tips(_ list: [Tip]) -> some View {
+        ForEach(list, id: \.title) { tip in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tip.title).font(.headline)
+                Text(tip.body).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
         }
-        .padding(.vertical, 2)
     }
 }
 
 /// The hardware-keyboard shortcut list (`KeyboardCommandCatalog`), shared by Tips &
-/// Gestures and Settings > Keyboard. The window and pane shortcuts need tmux, so they get
+/// Gestures and Settings > Keyboard & Shortcuts. The window and pane shortcuts need tmux, so they get
 /// their own section, shown only while tmux is on screen (or with no session, as a preview).
 struct KeyboardShortcutsSection: View {
     /// tmux is on screen; nil when there is no session.

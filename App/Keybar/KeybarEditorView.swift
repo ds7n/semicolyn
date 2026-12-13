@@ -23,7 +23,7 @@ private enum KeybarEditorSheet: Identifiable {
 /// scroll) and Right regions. Reorder via drag handles, delete via swipe (Esc,
 /// Pad and the Modifier excluded), move between regions via each row's menu.
 /// "Reset Keybar…" (confirmed) restores the layout, swipes and the
-/// hardware-keyboard toggle (edited in Settings > Keyboard); macros and gesture keys
+/// hardware-keyboard toggle (edited in Settings > Keyboard & Shortcuts); macros and gesture keys
 /// are kept.
 ///
 /// Note: SwiftUI cross-section drag is unreliable, so moving between regions

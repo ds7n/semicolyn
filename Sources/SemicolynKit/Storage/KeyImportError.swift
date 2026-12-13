@@ -48,13 +48,13 @@ public enum KeyImportError: Error, Equatable, Sendable {
                 return "PuTTY (.ppk) keys aren't supported. In PuTTYgen choose Conversions, "
                     + "Export OpenSSH key, then import that file."
             }
-            return "semicolyn can't import this key format (\(format)). Export it as an OpenSSH key and try again."
+            return "Semicolyn can't import this key format (\(format)). Export it as an OpenSSH key and try again."
         case .fileTooLarge:
             return "That file is too large to be a key. Choose the private key file itself."
         case .fileUnreadable:
             return "That file couldn't be read. Choose the private key file, or paste its contents."
         case .unsupportedAlgorithm(let algorithm):
-            return "semicolyn doesn't support \(Self.algorithmName(algorithm)) keys. "
+            return "Semicolyn doesn't support \(Self.algorithmName(algorithm)) keys. "
                 + "Use an Ed25519, ECDSA (P-256 or P-384) or RSA key."
         }
     }

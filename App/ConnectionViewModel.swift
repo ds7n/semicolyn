@@ -892,6 +892,17 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// again (the server may simply have changed back).
     private static var rejectedStoredPasswordHosts: Set<UUID> = []
 
+    /// Counts passwords the host editor has written this launch, so a session that opened
+    /// the editor can tell a password-only change (the host record itself is unchanged).
+    private(set) static var passwordWriteGeneration = 0
+
+    /// The host editor stored a new password for `hostID`: it is no longer the one the
+    /// server rejected, so it may be tried again.
+    static func notePasswordWritten(for hostID: UUID) {
+        rejectedStoredPasswordHosts.remove(hostID)
+        passwordWriteGeneration += 1
+    }
+
     /// The host's non-empty stored password, or nil (absent, unreadable, empty, or rejected
     /// by the server earlier in this launch).
     static func storedPassword(for host: Host) -> String? {
@@ -1885,20 +1896,26 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         return (try? AppStores.shared.hosts.allHosts())?.first { $0.id == id }
     }
 
+    /// What closing the in-session host editor led to.
+    enum HostEditRetry { case retried, unchanged, hostDeleted }
+
     /// After the in-session editor closed: connects again with the host as stored now when
-    /// anything about it was saved (`before` is the copy the editor opened with), does
-    /// nothing when it was left unchanged, and closes to the host list when the host was
-    /// deleted in the editor.
-    func retryAfterHostEdit(hostID: UUID, before: Host) {
+    /// anything about it was saved (`before` is the copy the editor opened with, and
+    /// `passwordChanged` says the editor stored a new password, which leaves the host record
+    /// itself equal), does nothing when it was left unchanged, and closes to the host list
+    /// when the host was deleted in the editor.
+    @discardableResult
+    func retryAfterHostEdit(hostID: UUID, before: Host, passwordChanged: Bool = false) -> HostEditRetry {
         guard let host = storedHost(id: hostID) else {
             DebugLog.shared.log(.connect, "older-algorithms: host deleted in the editor → closing")
             teardown()
             connectFailure = nil
             state = .idle
-            return
+            return .hostDeleted
         }
-        guard host != before else { return }
+        guard host != before || passwordChanged else { return .unchanged }
         retryAfterHostEdit(host: host)
+        return .retried
     }
 
     private func retryAfterHostEdit(host: Host) {
@@ -2621,7 +2638,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         Task { await predictor.setLearningPause(pause) }
     }
 
-    /// "Show suggestions" (Settings > Keyboard). Off hides the strip and, through the
+    /// "Show suggestions" (Settings > Keyboard & Shortcuts). Off hides the strip and, through the
     /// `.suggestionsOff` learning pause, stops all learning.
     private var suggestionsShown: Bool {
         AppStores.shared.keybarSettings.settings.showSuggestions
@@ -3267,7 +3284,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             user = try resolveUser(host: savedHost, defaults: defaults)
         } catch ResolutionError.userUnset {
             DebugLog.shared.log(.connect, "connect(saved): user unset → .failed (pre-connect)")
-            state = .failed("Set a user for this host or in Connection Defaults to connect.")
+            algorithmRetryHost = savedHost   // so "Edit Host" can open this host's editor
+            connectFailure = .userUnset
+            state = .failed(ConnectFailure.userUnset.summary)
             return
         } catch {
             DebugLog.shared.log(.connect, "connect(saved): resolveUser THREW \(String(describing: error)) → .failed")

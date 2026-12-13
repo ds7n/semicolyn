@@ -236,7 +236,7 @@ final class AlgorithmLadderTests: XCTestCase {
         let f = fail("Kex", theirs: ["diffie-hellman-group1-sha1"])
         XCTAssertNil(f.nextAction)
         XCTAssertEqual(f.cause, .noCommonAlgorithm)
-        XCTAssertTrue(f.message.contains("only offers algorithms semicolyn doesn't support"), f.message)
+        XCTAssertTrue(f.message.contains("only offers algorithms Semicolyn doesn't support"), f.message)
     }
 
     func testAKindWithNoTierEntryHasNoHelp() {

@@ -4,6 +4,17 @@
 /// One entry of the terminal's edit menu.
 public enum TerminalMenuItem: Equatable, Sendable {
     case copy, select, selectAll, paste, zoomPane
+
+    /// The entry's title in the menu (and in Tips).
+    public var title: String {
+        switch self {
+        case .copy: return "Copy"
+        case .select: return "Select"
+        case .selectAll: return "Select All"
+        case .paste: return "Paste"
+        case .zoomPane: return "Zoom Pane"
+        }
+    }
 }
 
 /// The edit menu's entries, in order. Select All is offered only on the raw shell's normal

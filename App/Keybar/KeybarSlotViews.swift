@@ -188,14 +188,12 @@ private struct PaneMenuModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Pane", isPresented: $vm.showingPaneMenu, titleVisibility: .visible) {
+            .confirmationDialog("Panes & Windows", isPresented: $vm.showingPaneMenu, titleVisibility: .visible) {
                 Button(WindowMenuAction.splitHorizontal.title) { vm.windowAction(.splitHorizontal) }
                 Button(WindowMenuAction.splitVertical.title) { vm.windowAction(.splitVertical) }
                 Button(WindowMenuAction.newWindow.title) { vm.windowAction(.newWindow) }
                 Button(WindowMenuAction.nextWindow.title) { vm.windowAction(.nextWindow) }
                 Button(WindowMenuAction.previousWindow.title) { vm.windowAction(.previousWindow) }
-                // tmux zoom is a toggle and the app does not track the zoom state, so the
-                // title names both directions (Kit `WindowMenuAction.title`).
                 Button(WindowMenuAction.zoom.title) { vm.windowAction(.zoom) }
                 Button(WindowMenuAction.closePane.title, role: .destructive) { vm.confirmingClosePane = true }
                 Button("Cancel", role: .cancel) { }

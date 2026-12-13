@@ -46,6 +46,15 @@ struct TerminalSettingsView: View {
             } footer: {
                 Text("How swiping scrolls in apps like vim and less. If an app doesn't scroll, try Arrow keys.")
             }
+            Section {
+                Toggle("Flash the screen edge", isOn: $store.settings.bellHalo)
+                Toggle("Tap the phone", isOn: $store.settings.bellHaptic)
+                Toggle("Announce with VoiceOver", isOn: $store.settings.bellAnnounce)
+            } header: {
+                Text("Bell")
+            } footer: {
+                Text("What happens when a program on the server rings the terminal bell. There is no bell sound.")
+            }
         }
         .navigationTitle("Terminal")
     }

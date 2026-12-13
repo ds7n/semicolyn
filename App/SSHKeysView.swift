@@ -249,7 +249,7 @@ private struct SSHKeyDetailView: View {
                             get: { identity.biometricPolicy },
                             set: { policy in Task { await model.setPolicy(identity, to: policy) } }))
                     } footer: {
-                        Text("Once per Unlock asks once, then again after your phone locks or semicolyn "
+                        Text("Once per Unlock asks once, then again after your phone locks or Semicolyn "
                              + "has been in the background for an hour. Every Use asks on every connection "
                              + "and every Mosh resume.")
                     }
