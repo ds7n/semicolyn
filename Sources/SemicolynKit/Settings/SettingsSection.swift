@@ -6,7 +6,7 @@
 /// so changes made from the host list apply to the next session.
 public enum SettingsSection: String, CaseIterable, Sendable {
     case appearance, terminal, keybar, macros, keyboard, defaults, sshKeys, knownHosts, privacy
-    case tips, diagnostics, about
+    case tips, diagnostics, about, eraseAllData
 
     /// The row title (also the pushed screen's title).
     public var title: String {
@@ -15,7 +15,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .terminal:    return "Terminal"
         case .keybar:      return "Keybar"
         case .macros:      return "Macros"
-        case .keyboard:    return "Keyboard"
+        case .keyboard:    return "Keyboard & Shortcuts"
         case .defaults:    return "Connection Defaults"
         case .sshKeys:     return "SSH Keys"
         case .knownHosts:  return "Known Hosts"
@@ -23,6 +23,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .tips:        return "Tips & Gestures"
         case .diagnostics: return "Diagnostics"
         case .about:       return "About"
+        case .eraseAllData: return "Erase All Data"
         }
     }
 
@@ -31,7 +32,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         switch self {
         case .appearance:  return "paintpalette"
         case .terminal:    return "terminal"
-        case .keybar:      return "keyboard"
+        case .keybar:      return "rectangle.bottomthird.inset.filled"
         case .macros:      return "command"
         case .keyboard:    return "keyboard.badge.ellipsis"
         case .defaults:    return "slider.horizontal.3"
@@ -41,6 +42,7 @@ public enum SettingsSection: String, CaseIterable, Sendable {
         case .tips:        return "questionmark.circle"
         case .diagnostics: return "ladybug"
         case .about:       return "info.circle"
+        case .eraseAllData: return "trash"
         }
     }
 }
@@ -66,5 +68,8 @@ public enum SettingsLayout {
         SettingsGroup(header: "Help", sections: [.tips, .about]),
         // Last, under its own heading: logging and streaming are troubleshooting tools.
         SettingsGroup(header: "Developer", sections: [.diagnostics]),
+        // The bottom of the root, where a reset is expected; the screen it pushes
+        // is disabled while a session is open.
+        SettingsGroup(header: nil, sections: [.eraseAllData]),
     ]
 }

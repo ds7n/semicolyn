@@ -172,4 +172,28 @@ final class TerminalSettingsTests: XCTestCase {
         let s = try JSONDecoder().decode(TerminalSettings.self, from: json)
         XCTAssertEqual(s.altScrollMode, .pageKeysArrows)
     }
+
+    func testBellDefaultsAreHaloAndHapticOnAnnouncementOff() {
+        let s = TerminalSettings()
+        XCTAssertTrue(s.bellHalo)
+        XCTAssertTrue(s.bellHaptic)
+        XCTAssertFalse(s.bellAnnounce)
+    }
+
+    func testBellSettingsRoundTrip() throws {
+        let s = TerminalSettings(bellHalo: false, bellHaptic: false, bellAnnounce: true)
+        let back = try JSONDecoder().decode(TerminalSettings.self, from: JSONEncoder().encode(s))
+        XCTAssertFalse(back.bellHalo)
+        XCTAssertFalse(back.bellHaptic)
+        XCTAssertTrue(back.bellAnnounce)
+    }
+
+    func testSettingsSavedBeforeBellSettingsKeepTheDefaults() throws {
+        let old = #"{"fontSize":14,"cursorBlink":true}"#.data(using: .utf8)!
+        let s = try JSONDecoder().decode(TerminalSettings.self, from: old)
+        XCTAssertEqual(s.fontSize, 14)
+        XCTAssertTrue(s.bellHalo)
+        XCTAssertTrue(s.bellHaptic)
+        XCTAssertFalse(s.bellAnnounce)
+    }
 }

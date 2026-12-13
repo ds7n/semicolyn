@@ -5,10 +5,13 @@ import SemicolynKit
 
 /// Settings → Appearance → App Icon: a grid of the visible icons (`visibleIcons`: only
 /// the free ones on App Store builds). Supporter icons carry a badge while locked and
-/// do nothing but a light tap when chosen; unlocked ones switch the home-screen icon.
+/// explain themselves in an alert when chosen; unlocked ones switch the home-screen icon.
 struct AppIconSection: View {
     @ObservedObject private var pro = AppStores.shared.pro
     @ObservedObject private var switcher = AppIconSwitcher.shared
+
+    /// A locked Supporter icon was tapped: say why nothing changed.
+    @State private var lockedIconName: String?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
@@ -21,6 +24,12 @@ struct AppIconSection: View {
                 }
             }
             .padding(.vertical, 8)
+            .alert("Supporter icon", isPresented: Binding(get: { lockedIconName != nil },
+                                                          set: { if !$0 { lockedIconName = nil } })) {
+                Button("OK", role: .cancel) { InputClickFeedback.play() }
+            } message: {
+                Text("\(lockedIconName ?? "This icon") is a Supporter icon. Turn on Supporter preview at the bottom of this screen to use it.")
+            }
         } header: {
             Text("App Icon")
         } footer: {
@@ -36,6 +45,7 @@ struct AppIconSection: View {
         return Button {
             if locked {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                lockedIconName = icon.displayName
                 return
             }
             InputClickFeedback.play()

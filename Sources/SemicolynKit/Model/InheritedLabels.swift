@@ -30,6 +30,8 @@ public struct InheritedFallbacks: Equatable, Sendable {
     public let keepAliveInterval: Int
     public let keepAliveRetries: Int
     public let tmuxSessionName: String
+    /// "Use tmux" (`tmux.useTmux`).
+    public let useTmux: Bool
     /// "Don't learn from my typing" (`predictor.incognito`).
     public let privateMode: Bool
     /// "Let server copy to clipboard" (`osc52.allow`).
@@ -45,6 +47,7 @@ public struct InheritedFallbacks: Equatable, Sendable {
         keepAliveInterval = resolveServerAliveInterval(host: bare, defaults: defaults)
         keepAliveRetries = resolveServerAliveCountMax(host: bare, defaults: defaults)
         tmuxSessionName = resolveTmuxSessionName(host: bare, defaults: defaults)
+        useTmux = resolveUseTmux(host: bare, defaults: defaults)
         privateMode = resolvePredictorIncognito(host: bare, defaults: defaults)
         osc52Allow = resolveOsc52Allow(host: bare, defaults: defaults)
         identities = resolveIdentities(host: bare, defaults: defaults)

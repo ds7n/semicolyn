@@ -39,7 +39,7 @@ final class TofuHostKeyVerifier: HostKeyVerifier {
 
     /// Shown when the stored host keys couldn't be read and the connection was refused.
     static let storeFailureMessage =
-        "Couldn't read the saved host keys for this server, so semicolyn didn't connect. Try again."
+        "Couldn't read the saved host keys for this server, so Semicolyn didn't connect. Try again."
 
     /// Lock-owned so the class stays Sendable: written from the Rust callback thread,
     /// read from the view model.

@@ -201,7 +201,7 @@ final class AccessibilityScrollPlanTests: XCTestCase {
 final class WindowMenuActionTests: XCTestCase {
     func testTitlesAreExact() {
         XCTAssertEqual(WindowMenuAction.allCases.map(\.title),
-                       ["Split Right", "Split Down", "Close Pane", "New Window", "Zoom / Unzoom Pane",
+                       ["Split Right", "Split Down", "Close Pane", "New Window", "Zoom Pane",
                         "Next Window", "Previous Window"])
     }
 }

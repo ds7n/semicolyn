@@ -202,4 +202,12 @@ final class MoshSetupFailureTests: XCTestCase {
         XCTAssertFalse(f.isPasswordProblem)
         XCTAssertFalse(f.message.contains("using SSH"))
     }
+
+    func testUserUnsetFailureSaysWhatToDo() {
+        let f = ConnectFailure.userUnset
+        XCTAssertEqual(f.title, "No user set")
+        XCTAssertEqual(f.message, "Set a user for this host, or in Connection Defaults, then try again.")
+        XCTAssertNil(f.nextAction)
+        XCTAssertFalse(f.isPasswordProblem)
+    }
 }

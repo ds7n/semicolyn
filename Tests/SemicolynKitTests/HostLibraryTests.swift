@@ -11,6 +11,40 @@ final class HostLibraryTests: XCTestCase {
     private let home = Host(id: UUID(), label: "Home server", hostName: "nas.local",
                             user: .explicit("alice"))
 
+    // MARK: - Order
+
+    func testSortedHostsOrdersByNameIgnoringCase() {
+        let a = Host(id: UUID(), label: "zeta", hostName: "z")
+        let b = Host(id: UUID(), label: "Alpha", hostName: "a")
+        let c = Host(id: UUID(), label: "beta", hostName: "b")
+        XCTAssertEqual(sortedHosts([a, b, c]).map(\.label), ["Alpha", "beta", "zeta"])
+    }
+
+    func testSortedHostsOrdersNumbersByValue() {
+        let ten = Host(id: UUID(), label: "web 10", hostName: "a")
+        let two = Host(id: UUID(), label: "web 2", hostName: "b")
+        XCTAssertEqual(sortedHosts([ten, two]).map(\.label), ["web 2", "web 10"])
+    }
+
+    func testSortedHostsIsStableForEqualNamesAndIndependentOfInputOrder() {
+        let id1 = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let id2 = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let x = Host(id: id1, label: "same", hostName: "h")
+        let y = Host(id: id2, label: "same", hostName: "h")
+        XCTAssertEqual(sortedHosts([y, x]).map(\.id), [id1, id2])
+        XCTAssertEqual(sortedHosts([x, y]).map(\.id), [id1, id2])
+    }
+
+    func testSortedHostsBreaksNameTiesByAddress() {
+        let b = Host(id: UUID(), label: "same", hostName: "b.example.com")
+        let a = Host(id: UUID(), label: "same", hostName: "a.example.com")
+        XCTAssertEqual(sortedHosts([b, a]).map(\.hostName), ["a.example.com", "b.example.com"])
+    }
+
+    func testSortedHostsOfNothingIsNothing() {
+        XCTAssertEqual(sortedHosts([]), [])
+    }
+
     // MARK: - Search
 
     func testBlankQueryReturnsAllInOrder() {

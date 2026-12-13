@@ -42,7 +42,12 @@ struct SettingsView: View {
                     Section {
                         ForEach(group.sections, id: \.self) { section in
                             NavigationLink { destination(section) } label: {
-                                Label(section.title, systemImage: section.symbol)
+                                if section == .eraseAllData {
+                                    Label(section.title, systemImage: section.symbol)
+                                        .foregroundStyle(Color.red)
+                                } else {
+                                    Label(section.title, systemImage: section.symbol)
+                                }
                             }
                         }
                     } header: {
@@ -112,10 +117,11 @@ struct SettingsView: View {
         case .defaults:    DefaultsEditorView()
         case .sshKeys:     SSHKeysView()
         case .knownHosts:  KnownHostsView()
-        case .privacy:     PrivacySettingsView()
+        case .privacy:     PrivacySettingsView(onCloseSettings: { dismiss() })
         case .tips:        TipsView(showsDoneButton: false, tmuxOnScreen: session?.tmuxOnScreen)
         case .diagnostics: DiagnosticsSettingsView()
         case .about:       AboutView()
+        case .eraseAllData: EraseAllDataView(onErased: { dismiss() })
         }
     }
 }

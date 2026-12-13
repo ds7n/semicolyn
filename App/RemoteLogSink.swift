@@ -354,19 +354,19 @@ final class RemoteLogSink {
     }
 
     /// Connect (if needed) and send a probe line, reporting whether the connection
-    /// reached `.ready`. Used by the Diagnostics "Test connection" button. Resolves to
-    /// `false` on failure, cancellation, `.waiting` (no viable path, e.g. unreachable /
-    /// firewalled host), or a 5s timeout, so it never hangs the UI.
-    func test(_ completion: @escaping (Bool) -> Void) {
+    /// reached `.ready`. Used by the Diagnostics "Test Connection" button. Resolves to a
+    /// failure reason on error, cancellation, `.waiting` (no viable path, e.g. unreachable
+    /// / firewalled host), or a 5s timeout, so it never hangs the UI.
+    func test(_ completion: @escaping (LogServerTestOutcome) -> Void) {
         let probe = NWConnection(host: host, port: port, using: makeParameters())
         var finished = false
         // Serialize `finished` on `queue`; call the user completion at most once.
-        func finish(_ ok: Bool) {
+        func finish(_ outcome: LogServerTestOutcome) {
             queue.async {
                 guard !finished else { return }
                 finished = true
                 probe.cancel()
-                completion(ok)
+                completion(outcome)
             }
         }
         probe.stateUpdateHandler = { state in
@@ -376,20 +376,41 @@ final class RemoteLogSink {
                 let framed = syslogFrame(message: "semicolyn diagnostics test, \(BuildBanner.line)",
                                          timestamp: Self.timestamp(), transport: self.transport)
                 probe.send(content: framed.data(using: .utf8), completion: .contentProcessed { _ in
-                    finish(true)
+                    finish(.connected)
                 })
-            case .failed, .cancelled:
-                finish(false)
-            case .waiting:
+            case .failed(let error):
+                finish(Self.outcome(for: error))
+            case .cancelled:
+                finish(.failed)
+            case .waiting(let error):
                 // No viable path (unreachable/firewalled), fail fast rather than retry forever.
-                finish(false)
+                finish(Self.outcome(for: error))
             default:
                 break
             }
         }
         probe.start(queue: queue)
         // Defensive timeout: nothing can leave the probe hanging.
-        queue.asyncAfter(deadline: .now() + 5) { finish(false) }
+        queue.asyncAfter(deadline: .now() + 5) { finish(.timedOut) }
+    }
+
+    /// The reason category for a failed probe.
+    private static func outcome(for error: NWError) -> LogServerTestOutcome {
+        switch error {
+        case .dns:
+            return .hostNotFound
+        case .tls:
+            return .tlsFailed
+        case .posix(let code):
+            switch code {
+            case .ECONNREFUSED: return .refused
+            case .ETIMEDOUT: return .timedOut
+            case .EHOSTUNREACH, .ENETUNREACH, .ENETDOWN, .EHOSTDOWN: return .unreachable
+            default: return .failed
+            }
+        default:
+            return .failed
+        }
     }
 
     /// Fully stop: cancel the connection and any backoff timer; nothing reconnects after.

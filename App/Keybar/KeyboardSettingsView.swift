@@ -3,7 +3,7 @@
 import SwiftUI
 import SemicolynKit
 
-/// Settings → Keyboard: key size, word suggestions, the hardware-keyboard setting (moved
+/// Settings → Keyboard & Shortcuts: key size, word suggestions, the hardware-keyboard setting (moved
 /// here from Keybar) and the hardware-keyboard shortcut list.
 struct KeyboardSettingsView: View {
     @ObservedObject var store: KeybarSettingsStore
@@ -84,7 +84,7 @@ struct KeyboardSettingsView: View {
             }
             KeyboardShortcutsSection(tmuxOnScreen: tmuxOnScreen)
         }
-        .navigationTitle("Keyboard")
+        .navigationTitle(SettingsSection.keyboard.title)
         .alert("Learned suggestions cleared", isPresented: $cleared) {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
         }

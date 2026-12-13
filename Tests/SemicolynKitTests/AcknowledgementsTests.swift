@@ -147,4 +147,14 @@ final class AcknowledgementsTests: XCTestCase {
             XCTAssertEqual(match?.spdx, license, name)
         }
     }
+
+    func testPrivacyPolicyAndSupportLinksAreHttpsURLs() throws {
+        let privacy = try XCTUnwrap(URL(string: About.privacyPolicyURL))
+        XCTAssertEqual(privacy.scheme, "https")
+        XCTAssertEqual(privacy.host, "truepositive.dev")
+        XCTAssertEqual(privacy.path, "/semicolyn/privacy")
+        let support = try XCTUnwrap(URL(string: About.supportURL))
+        XCTAssertEqual(support.scheme, "https")
+        XCTAssertNotEqual(support, privacy)
+    }
 }

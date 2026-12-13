@@ -9,7 +9,7 @@ import XCTest
 final class SettingsSectionTests: XCTestCase {
     func testGroupHeadersInOrder() {
         XCTAssertEqual(SettingsLayout.groups.map(\.header),
-                       [nil, "Input", "Connections", "Privacy", "Help", "Developer"])
+                       [nil, "Input", "Connections", "Privacy", "Help", "Developer", nil])
     }
 
     func testGroupRowsInOrder() {
@@ -20,6 +20,7 @@ final class SettingsSectionTests: XCTestCase {
             [.privacy],
             [.tips, .about],
             [.diagnostics],
+            [.eraseAllData],
         ])
     }
 
@@ -32,11 +33,12 @@ final class SettingsSectionTests: XCTestCase {
     func testRowTitles() {
         XCTAssertEqual(SettingsLayout.groups.flatMap(\.sections).map(\.title), [
             "Appearance", "Terminal",
-            "Keybar", "Macros", "Keyboard",
+            "Keybar", "Macros", "Keyboard & Shortcuts",
             "Connection Defaults", "SSH Keys", "Known Hosts",
             "Suggestions & Privacy",
             "Tips & Gestures", "About",
             "Diagnostics",
+            "Erase All Data",
         ])
     }
 
@@ -44,6 +46,16 @@ final class SettingsSectionTests: XCTestCase {
         let symbols = SettingsSection.allCases.map(\.symbol)
         XCTAssertEqual(Set(symbols).count, symbols.count)
         XCTAssertEqual(SettingsSection.macros.symbol, "command")
+    }
+
+    func testKeybarAndKeyboardRowsAreTellableApart() {
+        XCTAssertNotEqual(SettingsSection.keybar.symbol, SettingsSection.keyboard.symbol)
+        XCTAssertNotEqual(SettingsSection.keybar.title, SettingsSection.keyboard.title)
+    }
+
+    func testEraseAllDataIsTheLastRootRow() {
+        XCTAssertEqual(SettingsLayout.groups.last?.sections, [.eraseAllData])
+        XCTAssertEqual(SettingsSection.eraseAllData.symbol, "trash")
     }
 
     func testExperimentalAndLauncherAreGone() {

@@ -609,10 +609,16 @@ struct TerminalScreen: UIViewRepresentable {
 
         // Visual bell: pulse halo + optional haptic (throttled by BellStateMachine).
         func bell(source: TerminalView) {
-            let haptic = bellMachine.ring(at: Date())
-            halo.start(machine: bellMachine)
-            if haptic {
+            let settings = AppStores.shared.terminalSettings.settings
+            let feedback = BellFeedback(throttleAllows: bellMachine.ring(at: Date()),
+                                        halo: settings.bellHalo, haptic: settings.bellHaptic,
+                                        announce: settings.bellAnnounce)
+            if feedback.halo { halo.start(machine: bellMachine) }
+            if feedback.haptic {
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            }
+            if let text = feedback.announcement {
+                UIAccessibility.post(notification: .announcement, argument: text)
             }
         }
 

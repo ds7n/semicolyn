@@ -3,9 +3,8 @@
 import SwiftUI
 import SemicolynKit
 
-/// The Theme section of Settings → Appearance, plus the TestFlight-only "Supporter
-/// preview" section. Lists the visible themes (`visibleThemes`: free only on App Store
-/// builds) with a palette swatch + a checkmark on the theme in use. Supporter themes
+/// The light/dark and Theme sections of Settings → Appearance. Lists the visible
+/// themes (`visibleThemes`: free only on App Store builds) with a palette swatch + a checkmark on the theme in use. Supporter themes
 /// show a "Supporter" badge while locked; tapping one previews it live
 /// (`previewThemeID`, never persisted) and leaving the Appearance screen reverts to the
 /// saved theme (`AppearanceSettingsView`). Tapping an unlocked theme applies and saves it.
@@ -30,14 +29,14 @@ struct ThemeSection: View {
     var body: some View {
         Group {
             Section {
-                Picker("Appearance", selection: modeBinding) {
+                Picker("Light & Dark Mode", selection: modeBinding) {
                     ForEach(AppearanceMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
             } header: {
-                Text("Appearance")
+                Text("Light & Dark Mode")
             } footer: {
                 Text("System follows your iPhone's light or dark setting.")
             }
@@ -46,30 +45,14 @@ struct ThemeSection: View {
                     row(for: descriptor)
                 }
             }
-            if supporterItemsVisible(pro.channel) {
-                Section {
-                    Toggle("Supporter preview", isOn: previewBinding)
-                } footer: {
-                    Text("TestFlight only. Unlocks Supporter themes and icons so you can try them. App Store builds don't show these yet.")
-                }
-            }
         }
     }
 
-    /// The Appearance picker, with the keyboard click on change.
+    /// The light/dark picker, with the keyboard click on change.
     private var modeBinding: Binding<AppearanceMode> {
         Binding(get: { appearance.appearanceMode }, set: { mode in
             InputClickFeedback.play()
             appearance.appearanceMode = mode
-        })
-    }
-
-    /// The preview toggle. Turning it off also ends any live Supporter-theme preview.
-    private var previewBinding: Binding<Bool> {
-        Binding(get: { pro.previewOn }, set: { on in
-            InputClickFeedback.play()
-            if !on { appearance.previewThemeID = nil }
-            pro.setPreview(on)
         })
     }
 
@@ -110,6 +93,32 @@ struct ThemeSection: View {
         .accessibilityLabel(themeRowAccessibilityLabel(name: descriptor.displayName, locked: locked,
                                                        previewing: previewing))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// The TestFlight-only "Supporter preview" section: last on the Appearance screen,
+/// below the theme and icon pickers it affects.
+struct SupporterPreviewSection: View {
+    @ObservedObject private var appearance = AppStores.shared.appearance
+    @ObservedObject private var pro = AppStores.shared.pro
+
+    var body: some View {
+        if supporterItemsVisible(pro.channel) {
+            Section {
+                Toggle("Supporter preview", isOn: previewBinding)
+            } footer: {
+                Text("TestFlight only. Unlocks Supporter themes and icons so you can try them. App Store builds don't show these yet.")
+            }
+        }
+    }
+
+    /// The preview toggle. Turning it off also ends any live Supporter-theme preview.
+    private var previewBinding: Binding<Bool> {
+        Binding(get: { pro.previewOn }, set: { on in
+            InputClickFeedback.play()
+            if !on { appearance.previewThemeID = nil }
+            pro.setPreview(on)
+        })
     }
 }
 

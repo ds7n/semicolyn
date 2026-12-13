@@ -35,3 +35,24 @@ public struct BellStateMachine: Equatable, Sendable {
         return f >= 1 ? 0 : 1 - f
     }
 }
+
+/// What one bell does, given the user's Bell settings.
+public struct BellFeedback: Equatable, Sendable {
+    public let halo: Bool
+    public let haptic: Bool
+    /// The VoiceOver announcement, or nil for none.
+    public let announcement: String?
+
+    /// The VoiceOver text for a bell.
+    public static let announcementText = "Bell"
+
+    /// - Parameters:
+    ///   - throttleAllows: `BellStateMachine.ring`'s result (false for a bell within
+    ///     `hapticMinGap` of the last one); it limits the haptic and the announcement, so a
+    ///     burst of bells doesn't buzz or talk over itself.
+    public init(throttleAllows: Bool, halo: Bool, haptic: Bool, announce: Bool) {
+        self.halo = halo
+        self.haptic = haptic && throttleAllows
+        self.announcement = announce && throttleAllows ? Self.announcementText : nil
+    }
+}

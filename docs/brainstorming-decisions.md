@@ -105,7 +105,7 @@ Two complementary input mechanisms central to the differentiation:
 | Seeding | Bundled seed from carapace + tldr + curated dotfiles aggregates. **Pinned, not merged** into user's learned sketches, keeps the privacy story clean and lets seed update across app releases without contaminating user data. |
 | Deference | **Per-prefix gating**, when ≥`top_k` confident learned candidates exist for a prefix, seed entries hide for that prefix entirely. **Per-token weighting**, seed entries always rank below comparable learned entries (`seed_weight ≈ 0.5`). No global cliff; deference is continuous and automatic. |
 | Fallback | When predictor is master-off, iOS native autocorrect/suggestions take over. In normal operation, iOS suggestions never fire, our row is the only suggestion surface. |
-| Show suggestions | Settings > Keyboard > **Show suggestions** (default on). Off removes the suggestion row entirely AND stops all learning from typing and screen output (nothing is recorded unseen); learned words are kept until **Clear learned words** (confirmed). With the row gone, the key flick bubble rises over the terminal's bottom edge. |
+| Show suggestions | Settings > Keyboard & Shortcuts > **Show suggestions** (default on). Off removes the suggestion row entirely AND stops all learning from typing and screen output (nothing is recorded unseen); learned words are kept until **Clear learned words** (confirmed). With the row gone, the key flick bubble rises over the terminal's bottom edge. |
 | Privacy | Layered: master off · read-only mode · per-host incognito · pattern-exclude list (with built-in defaults targeting secret-shaped strings). Transparency screen + wipe button + retention window setting (default 90 days). |
 
 **Full design**: see `docs/superpowers/specs/2026-06-13-predictor-design.md`.
@@ -364,7 +364,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 | App preferences: Keybar | Single drill-down row, passes through to the editable list specced in `2026-06-15-keybar-customization-design.md`. No new UI. |
 | App preferences: iCloud sync | Three category toggles (**Macros · Keybar customizations · Predictor sketches**), all default ON per the iCloud sync scope spec. Toggling off stops bidirectional sync for that category; existing local data untouched. Footer caption telegraphs the on-device encryption story. Per-macro "don't sync" flag lives on the macro itself, not here. |
 | App preferences: Haptics | Single global toggle, default ON. Off disables cursor engage/lift tick, window-switch wrap tick, long-press feedback, modifier-engage feedback. No per-event tuning in v1. |
-| App preferences cuts | No **Appearance** section (one palette in v1, no light mode, no theme picker). No **Connection defaults** entry (Defaults editor lives under `Settings → Hosts`). No **Predictor display tuning** (confidence floor / row position, defaults from predictor spec carry v1). |
+| App preferences cuts | **Appearance** is a section (theme, a "Light & Dark Mode" System/Light/Dark picker, app icon, font, cursor; the TestFlight-only Supporter preview toggle sits last). The original v1 cut (one palette, no light mode, no theme picker) is superseded. No **Connection defaults** entry (Defaults editor lives under `Settings → Hosts`). No **Predictor display tuning** (confidence floor / row position, defaults from predictor spec carry v1). |
 | About & Help | Five rows: **Tips & Gestures** (secondary path to the same screen the Esc-pill picker opens) · **Privacy statement** (plain-English drill-down; storage-is-the-security framing, sync scope, no telemetry) · **Open source** (alphabetical OSS list with licenses, generated at archive time) · **Send feedback** (`MFMailComposeViewController` with version/build pre-filled; fall-back to copyable email if no Mail set up) · **Semicolyn 1.0.0 (1234)** read-only row, tap to copy. |
 | About & Help cuts | No **Terms of Service** (no account, no service). No **Rate the app** (friction-y). No **Changelog** (defer until v1.5 has content). |
 | Cross-cutting | All destructive actions use the same action-sheet idiom as Identity delete (destructive row in top group, Cancel in bottom group). Footer captions used sparingly, only Predictor toggle, iCloud sync group, App lock when on. No badges, no "new" pips anywhere in Settings. |
@@ -448,10 +448,10 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Visual bell | **Halo pulse** on the pane that rang. `bell.edge` token (Bell Bronze maps to `bronze500`), ~3-4pt blur radius outward from the pane border, single 700ms ease-in/out (250 / 200 / 250), 30-35% peak opacity. Outline only, no interior fill. No traveling sweep. |
 | Rapid-bell behavior | Halo doesn't re-trigger from zero; holds at peak until the bell stream goes quiet for ~400ms, then fades. A busy `tput bel` loop produces one held glow, not strobing. |
 | Multi-pane | Halo appears on **the pane that rang**, not always the focused pane. Lets background-task users see which pane finished. |
-| Haptic | `UIImpactFeedbackGenerator(style: .soft)`, Apple's gentlest impact. Rate-limited ~500ms. Respects the App preferences → Haptics master toggle. |
-| Defaults | Visual ON, haptic OFF. |
+| Haptic | `UIImpactFeedbackGenerator(style: .soft)`, Apple's gentlest impact. Rate-limited ~500ms. Controlled by Settings → Terminal → Bell → Tap the phone. |
+| Defaults | Halo ON, haptic ON (as shipped), VoiceOver announcement OFF. Each is its own setting. |
 | Audio | **Rejected with prejudice.** No sound option, ever. iOS users expect notifications from notifications; a remote `\x07` playing a ding is alien. |
-| Settings | App preferences → Terminal → Feedback. |
+| Settings | Settings → Terminal → Bell: Flash the screen edge, Tap the phone, Announce with VoiceOver. |
 
 **Full spec**: see `docs/superpowers/specs/2026-06-17-terminal-feedback-design.md`.
 
@@ -472,7 +472,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 
 | Topic | Decision |
 |---|---|
-| Font size | Pinch-to-zoom changes the active pane's font size (lifetime of window). App preferences → Terminal → Font size slider, 9-24pt in 1pt increments, default **13pt**. No keyboard shortcut (pinch or the slider). The predictor strip and keybar keep fixed heights but their text follows the system text size, capped at 130%, and the strip's suggestions use the same font as the keys. Settings > Keyboard has an opt-in **Larger keys** (44 pt bar, larger key and suggestion text; costs about one terminal row). Key touch areas always extend into the gaps between keys. |
+| Font size | Pinch-to-zoom changes the active pane's font size (lifetime of window). App preferences → Terminal → Font size slider, 9-24pt in 1pt increments, default **13pt**. No keyboard shortcut (pinch or the slider). The predictor strip and keybar keep fixed heights but their text follows the system text size, capped at 130%, and the strip's suggestions use the same font as the keys. Settings > Keyboard & Shortcuts has an opt-in **Larger keys** (44 pt bar, larger key and suggestion text; costs about one terminal row). Key touch areas always extend into the gaps between keys. |
 | URL tap-to-open | Auto-detect `http://`, `https://`, `ssh://`. Brief underline on touch-down confirms tappable; **lift within 250ms and ≤10pt drift opens**. `ssh://` opens host picker prefilled. Wrapped URLs join across the row break only when first part ends mid-token. Suppressed in mouse-mode panes. |
 | Cursor | Three styles: **Block** (default), Underline, Bar. **Blink off** by default. DECSCUSR (`\x1b[<n> q`) honored, vim's runtime cursor-shape sequences temporarily override per pane. Cursor color uses `terminal.fg` token. |
 | Scrollback | tmux mode: tmux owns `history-limit`. Raw-PTY mode: default **5000 lines per pane**, slider to 1000 / 2000 / 5000 / 10000 / unlimited (with memory caveat for unlimited). |
