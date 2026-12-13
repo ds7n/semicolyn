@@ -22,24 +22,49 @@ final class MoshBranchOutcomeTests: XCTestCase {
     func testDisabledIsFallbackDisabledReason() {
         let out = "MOSH CONNECT 60001 KEYKEYKEYKEY"
         XCTAssertEqual(moshBranchOutcome(stdout: out, enabled: false),
-                       .fallback(reason: "Mosh not enabled for this host, using SSH"))
+                       .fallback(reason: "Mosh is turned off for this host."))
     }
 
     // Invalid: no MOSH CONNECT line → mosh-server-not-found fallback.
     func testNoConnectLineIsNotFoundFallback() {
         XCTAssertEqual(moshBranchOutcome(stdout: "mosh-server: command not found", enabled: true),
-                       .fallback(reason: "mosh-server not found on host, using SSH"))
+                       .fallback(reason: moshServerMissingReason))
     }
 
     // Boundary: empty stdout (bootstrap timeout is passed as "") → not-found fallback.
     func testEmptyStdoutIsNotFoundFallback() {
         XCTAssertEqual(moshBranchOutcome(stdout: "", enabled: true),
-                       .fallback(reason: "mosh-server not found on host, using SSH"))
+                       .fallback(reason: moshServerMissingReason))
     }
 
     // Invalid: malformed line (non-numeric port) → parse-failure fallback.
     func testMalformedLineIsParseFallback() {
         XCTAssertEqual(moshBranchOutcome(stdout: "MOSH CONNECT abc KEY", enabled: true),
-                       .fallback(reason: "couldn't parse mosh-server output, using SSH"))
+                       .fallback(reason: moshServerUnreadableReason))
+    }
+
+    // The pre-handoff reasons end up on a failure screen with no SSH fallback behind
+    // them, so none may claim SSH is in use, and the common one names the fix.
+    func testReasonsNeverClaimAnSSHFallbackAndNameTheFix() {
+        for reason in [moshServerMissingReason, moshServerUnreadableReason,
+                       moshUnresolvedReason(hostName: "box.example")] {
+            XCTAssertFalse(reason.contains("using SSH"), reason)
+        }
+        XCTAssertTrue(moshServerMissingReason.contains("Install mosh"))
+        XCTAssertTrue(moshServerMissingReason.contains("Server path"))
+        XCTAssertEqual(moshUnresolvedReason(hostName: "box.example"),
+                       "semicolyn couldn't find an address for box.example to start Mosh. Check the host name.")
+    }
+
+    // The mid-session fallback really does use SSH, and says what to check.
+    func testFellBackToSSHTextCarriesMoshsOwnDetailAndTheUDPHint() {
+        XCTAssertEqual(moshFellBackToSSHText(detail: "Crypto failed"),
+                       "Mosh couldn't connect (Crypto failed), so this session is using SSH. "
+                       + "Check that UDP ports 60000 to 61000 are open on the server.")
+        // Boundary: no detail, and a blank one, leave out the parentheses.
+        let plain = "Mosh couldn't connect, so this session is using SSH. "
+            + "Check that UDP ports 60000 to 61000 are open on the server."
+        XCTAssertEqual(moshFellBackToSSHText(detail: nil), plain)
+        XCTAssertEqual(moshFellBackToSSHText(detail: "  \n"), plain)
     }
 }
