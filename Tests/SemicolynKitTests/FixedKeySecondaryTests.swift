@@ -70,7 +70,7 @@ final class FixedKeySecondaryTests: XCTestCase {
         XCTAssertEqual(sent, Array("\u{1b}[Z".utf8))   // back-tab
     }
 
-    // MARK: - empty text is no swipe (KEYBAR-14)
+    // MARK: - empty text is no swipe
 
     func testEmptyTextNormalizesToNoValue() {
         XCTAssertNil(SecondaryValue.literal("").normalized)

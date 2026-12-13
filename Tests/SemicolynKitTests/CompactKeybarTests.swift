@@ -34,7 +34,7 @@ final class CompactKeybarTests: XCTestCase {
         XCTAssertEqual(result.right, [.pad])
     }
 
-    // MARK: - compactKeybarContent: F1 to F12 on a keyboard with no function row (KEYBAR-8)
+    // MARK: - compactKeybarContent: F1 to F12 on a keyboard with no function row
 
     func testDefaultLayoutAddsFnToTheRightSideAheadOfPad() {
         let c = compactKeybarContent(layout: .default, fnEngaged: false)

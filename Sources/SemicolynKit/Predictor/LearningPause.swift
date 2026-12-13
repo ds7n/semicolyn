@@ -81,7 +81,7 @@ public func displayTitle(fromTmuxTitle title: String) -> String {
 /// not detected).
 public func resolvedLearningPause(tmuxAttached: Bool, titlePause: LearningPause?,
                                   alternateScreen: Bool,
-                                  suggestionsShown: Bool = true) -> LearningPause? {
+                                  suggestionsShown: Bool) -> LearningPause? {
     if !suggestionsShown { return .suggestionsOff }
     if tmuxAttached { return titlePause }
     return alternateScreen ? .altScreen : nil

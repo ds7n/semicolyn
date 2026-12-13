@@ -37,7 +37,9 @@ struct KeyboardCommandsView: View {
 
     var body: some View {
         ZStack {
-            ForEach(Array(registered.enumerated()), id: \.offset) { _, spec in
+            // Keyed by chord (unique in the catalog), so a tmux-state change inserts and removes
+            // shortcuts instead of rewriting the ones in place.
+            ForEach(registered, id: \.chord) { spec in
                 if let key = spec.chord.keyEquivalent {
                     Button(spec.title) { vm.perform(spec.command) }
                         .keyboardShortcut(key, modifiers: spec.chord.eventModifiers)

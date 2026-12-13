@@ -234,8 +234,12 @@ final class KeybarInputAccessory: UIInputView, UIInputViewAudioFeedback {
             in: CGSize(width: w, height: .greatestFiniteMagnitude)).height
         let barH = barMeasureHost.sizeThatFits(
             in: CGSize(width: w, height: .greatestFiniteMagnitude)).height
-        let sum = stripH + barH
-        let h = sum > 0 ? sum : Self.seedHeight
+        let settings = keybarSettings.settings
+        let h = CGFloat(accessoryContentHeight(
+            stripHeight: Double(stripH), barHeight: Double(barH),
+            stripShown: settings.showSuggestions,
+            barShown: !(hardwareKeyboard.isConnected && settings.hideKeybarWithHardwareKeyboard),
+            seed: Double(Self.seedHeight)))
         DebugLog.shared.log(.keybar, "keybar:contentHeight h=\(h) strip=\(String(format: "%.1f", stripH)) bar=\(String(format: "%.1f", barH))")
         return h
     }

@@ -112,14 +112,20 @@ struct KeybarView: View {
     }
 
     /// Compact bar (hardware keyboard): built-in widgets from the fixed regions
-    /// only, each kept on its own side; no middle (4e "Keybar behavior").
+    /// only, each kept on its own side, plus Fn (when it is on the bar) so a keyboard
+    /// with no function row can still send F1 to F12: while Fn is engaged the F-keys fill
+    /// the middle (Kit `compactKeybarContent`). No spacing: each key carries its own gap.
     private var compactContent: some View {
-        let compact = compactKeybarSlots(left: layout.left, right: layout.right)
-        return HStack(spacing: 3) {
+        let compact = compactKeybarContent(layout: layout, fnEngaged: vm.fnState.engaged)
+        return HStack(spacing: 0) {
             ForEach(Array(compact.left.enumerated()), id: \.offset) { _, slot in
                 slotView(slot)
             }
-            Spacer(minLength: 0)
+            if compact.center.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                fKeyScroller(compact.center)
+            }
             ForEach(Array(compact.right.enumerated()), id: \.offset) { _, slot in
                 slotView(slot)
             }

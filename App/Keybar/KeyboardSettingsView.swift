@@ -31,17 +31,19 @@ struct KeyboardSettingsView: View {
                     InputClickFeedback.play()
                     confirmingClear = true
                 } label: {
-                    Label("Clear learned words…", systemImage: "trash")
+                    Label("Clear Learned Suggestions…", systemImage: "trash")
                 }
-                .confirmationDialog("Clear learned words?", isPresented: $confirmingClear,
+                .confirmationDialog("Clear learned suggestions?", isPresented: $confirmingClear,
                                     titleVisibility: .visible) {
                     Button("Clear", role: .destructive) {
                         InputClickFeedback.play()
-                        do {
-                            try AppStores.shared.purgePredictorLearned()
-                            cleared = true
-                        } catch {
-                            clearFailed = true
+                        Task {
+                            do {
+                                try await AppStores.shared.purgePredictorLearned()
+                                cleared = true
+                            } catch {
+                                clearFailed = true
+                            }
                         }
                     }
                     Button("Cancel", role: .cancel) {}
@@ -76,15 +78,17 @@ struct KeyboardSettingsView: View {
                        isOn: Binding(get: { store.settings.hideKeybarWithHardwareKeyboard },
                                      set: { store.settings.hideKeybarWithHardwareKeyboard = $0 }))
             } footer: {
-                Text("Hides the extra key row while a hardware keyboard is attached. Word suggestions stay visible.")
+                Text(store.settings.showSuggestions
+                     ? "Hides the extra key row while a hardware keyboard is attached. Word suggestions stay visible."
+                     : "Hides the extra key row while a hardware keyboard is attached.")
             }
             KeyboardShortcutsSection(tmuxOnScreen: tmuxOnScreen)
         }
         .navigationTitle("Keyboard")
-        .alert("Learned words cleared", isPresented: $cleared) {
+        .alert("Learned suggestions cleared", isPresented: $cleared) {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
         }
-        .alert("Couldn't clear learned words", isPresented: $clearFailed) {
+        .alert("Couldn't clear learned suggestions", isPresented: $clearFailed) {
             Button("OK", role: .cancel) { InputClickFeedback.play() }
         } message: {
             Text("Try again. If it keeps failing, restart the app.")

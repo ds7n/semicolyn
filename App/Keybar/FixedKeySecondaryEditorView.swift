@@ -59,7 +59,11 @@ struct FixedKeySecondaryEditorView: View {
         if isTextMode(dir) {
             TextField("Text to type", text: Binding(
                 get: { if case .literal(let s)? = binding(dir).wrappedValue { return s } else { return "" } },
-                set: { writeOverride(dir: dir, .literal($0)) }))
+                set: { text in
+                    // Backspacing to empty stores no swipe, but the field stays while editing.
+                    if text.isEmpty { emptyTextDirections.insert(dir) } else { emptyTextDirections.remove(dir) }
+                    writeOverride(dir: dir, .literal(text))
+                }))
                 .autocorrectionDisabled()
         } else if case .key(let input, let mods)? = binding(dir).wrappedValue {
             keyPicker(input: input, mods: mods, dir: dir)

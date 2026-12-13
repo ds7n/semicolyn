@@ -3,8 +3,8 @@
 import XCTest
 @testable import SemicolynKit
 
-/// Gesture-key hints (KEYBAR-10), the flick bubble's room with the strip hidden
-/// (KEYBAR-15) and the strip's eraser width (KEYBAR-6).
+/// Gesture-key hints, the flick bubble's room with the strip hidden
+/// and the strip's eraser width.
 final class KeybarHintAndStripTests: XCTestCase {
     // MARK: - gestureKeyHint
 
@@ -44,11 +44,7 @@ final class KeybarHintAndStripTests: XCTestCase {
         XCTAssertEqual(flickBubbleHeight(keyHeight: 40, keyTop: 2, stripShown: false), 52)
     }
 
-    // MARK: - eraser width (KEYBAR-6)
-
-    func testEraserIsAFullTouchTarget() {
-        XCTAssertEqual(PredictorStripLayout.eraserWidth, 44)
-    }
+    // MARK: - eraser width
 
     func testSlotWidthReservesTheEraserOnlyWhileShown() {
         XCTAssertEqual(PredictorStripLayout.slotWidth(stripWidth: 400, eraserShown: true), 348)

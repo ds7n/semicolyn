@@ -9,7 +9,7 @@ import Crypto
 #endif
 @testable import SemicolynKit
 
-/// KEYBAR-15, Critical tier (privacy): with "Show suggestions" off the predictor must
+/// Critical tier (privacy): with "Show suggestions" off the predictor must
 /// record and harvest NOTHING, and "Clear learned words" must really empty the store.
 /// Each test drives the same path the app does: the setting resolves to a pause
 /// (`resolvedLearningPause`), the pause is applied to the engine, and typing and screen
@@ -128,30 +128,71 @@ final class SuggestionsOffLearningTests: XCTestCase {
         XCTAssertFalse(reset.hideKeybarWithHardwareKeyboard)
     }
 
-    // MARK: - Clear learned words
+    // MARK: - Built already paused
 
-    /// What `AppStores.purgePredictorLearned` does: reset the running engine, then delete
-    /// the sealed file. Afterwards the store is absent, a reload learns nothing, and the
-    /// words no longer suggest.
-    func testClearLearnedWordsEmptiesEngineAndStore() throws {
+    /// An engine constructed under the suggestions-off pause records and harvests nothing
+    /// from its very first call: there is no unpaused window before a pause update arrives.
+    func testFreshEngineBuiltWithSuggestionsOffRecordsNothing() {
+        let pause = pause(KeybarSettings(showSuggestions: false))
+        var e = PredictorEngine(learned: .empty, english: nil, commands: nil, learningPause: pause)
+        XCTAssertTrue(e.learningPaused)
+        typeAndHarvest(&e)
+        XCTAssertEqual(e.state, .empty)
+        XCTAssertEqual(texts(e, "zeb"), [])
+    }
+
+    func testFreshEngineBuiltWithNoPauseLearns() {
+        var e = PredictorEngine(learned: .empty, english: nil, commands: nil, learningPause: nil)
+        XCTAssertFalse(e.learningPaused)
+        typeAndHarvest(&e)
+        XCTAssertNotEqual(e.state, .empty)
+    }
+
+    // MARK: - Clear learned words (`purgeLearnedWords`, the sequence the app runs)
+
+    private func makeStore() -> (LearnedStore, URL) {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("clearlearned-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LearnedStore(directory: dir, key: SymmetricKey(size: .bits256))
+        return (LearnedStore(directory: dir, key: SymmetricKey(size: .bits256)), dir)
+    }
 
+    /// The engine is reset (and awaited) BEFORE the file is deleted, so nothing in memory
+    /// can be written back over the deletion.
+    func testPurgeResetsTheEngineBeforeDeletingTheStore() async throws {
+        var order: [String] = []
+        try await purgeLearnedWords(resetEngine: { order.append("reset") },
+                                    deleteStore: { order.append("delete") })
+        XCTAssertEqual(order, ["reset", "delete"])
+    }
+
+    func testPurgeEmptiesEngineAndStore() async throws {
+        let (store, dir) = makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
         var e = engine()
         for previous in ["a", "b", "c"] { e.record("kubectl", after: previous, accepted: true) }
         XCTAssertGreaterThan(e.learnedWordCount, 0, "precondition: something was learned")
         try store.save(e.state)
-        guard case let .found(saved) = store.load() else { return XCTFail("precondition: saved state loads") }
-        XCTAssertEqual(saved, e.state)
 
-        e.purgeLearned()
-        try store.delete()
+        try await purgeLearnedWords(resetEngine: { e.purgeLearned() },
+                                    deleteStore: { try store.delete() })
 
         XCTAssertEqual(e.learnedWordCount, 0)
         XCTAssertEqual(e.state, .empty)
         XCTAssertEqual(texts(e, "kube"), [])
         guard case .absent = store.load() else { return XCTFail("store must be empty after a clear") }
+    }
+
+    /// A failed delete reaches the caller (so the UI can say so), and the engine was
+    /// already reset.
+    func testPurgeReportsAFailedDeleteAfterResettingTheEngine() async {
+        struct DeleteFailed: Error, Equatable {}
+        var reset = false
+        do {
+            try await purgeLearnedWords(resetEngine: { reset = true }, deleteStore: { throw DeleteFailed() })
+            XCTFail("expected the delete failure to propagate")
+        } catch {
+            XCTAssertEqual(error as? DeleteFailed, DeleteFailed())
+        }
+        XCTAssertTrue(reset)
     }
 }

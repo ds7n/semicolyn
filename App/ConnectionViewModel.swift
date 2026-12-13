@@ -2602,14 +2602,20 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         updateLearningPause()
     }
 
+    /// The pause in effect right now (suggestions off, tmux title, or the terminal's own
+    /// alternate screen).
+    private func currentLearningPause() -> LearningPause? {
+        let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
+        return resolvedLearningPause(tmuxAttached: plainTmux != nil,
+                                     titlePause: titleLearningPause,
+                                     alternateScreen: alternate,
+                                     suggestionsShown: suggestionsShown)
+    }
+
     /// Resolve the pause for this session (tmux title, or the terminal's own alternate
     /// screen without tmux) and send it to the predictor when it changed.
     private func updateLearningPause() {
-        let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
-        let pause = resolvedLearningPause(tmuxAttached: plainTmux != nil,
-                                          titlePause: titleLearningPause,
-                                          alternateScreen: alternate,
-                                          suggestionsShown: suggestionsShown)
+        let pause = currentLearningPause()
         guard let predictor, pause != appliedLearningPause else { return }
         appliedLearningPause = pause
         Task { await predictor.setLearningPause(pause) }
@@ -2644,6 +2650,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// when turned off, drops any chips on screen.
     private func suggestionsSettingChanged() {
         DebugLog.shared.log(.predictor, "predictor:suggestions shown=\(suggestionsShown)")
+        // A toggle is a context break: words typed on either side of it must not join into
+        // one learned line (words typed while off must never be recorded after turning on).
+        pendingLineTokens.removeAll(keepingCapacity: true)
+        acceptedThisLine.removeAll()
+        lineSegmentRows.reset()
+        passwordDetector.resetLine()
+        predictorLineGeneration += 1
         updateLearningPause()
         if suggestionsShown {
             refreshPredictorSuggestions()
@@ -2703,7 +2716,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// completes against the correct engine even as teardown proceeds.
     func flushPredictor() {
         guard let predictor, let learnedStore else { return }
-        Task { let s = await predictor.snapshotState(); try? learnedStore.save(s) }
+        let generation = AppStores.shared.predictorPurgeGeneration
+        Task {
+            let s = await predictor.snapshotState()
+            // A purge since the snapshot was requested: the snapshot may hold cleared words.
+            guard generation == AppStores.shared.predictorPurgeGeneration else { return }
+            try? learnedStore.save(s)
+        }
     }
 
     /// On app-background, suspend the live mosh session (Ctrl-^ Ctrl-Z), capture the
@@ -2776,9 +2795,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// one, so a panic-purge triggered from Settings, even mid-session, clears the
     /// in-memory learned state before the on-disk store is deleted. Not registered
     /// in private mode (nothing learned to reset).
-    func purgeLearnedEngine() {
+    func purgeLearnedEngine() async {
         DebugLog.shared.log(.predictor, "predictor:purge")
-        Task { [predictor] in await predictor?.purgeLearned() }
+        await predictor?.purgeLearned()
     }
 
     /// `PredictorPurgeable`: the running engine's learned word count, for the
@@ -2798,7 +2817,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// registration handles the live engine, so this convenience wrapper has no
     /// caller yet.
     func panicPurge() {
-        try? AppStores.shared.purgePredictorLearned()
+        Task { try? await AppStores.shared.purgePredictorLearned() }
     }
 
     /// Per-host session policy every entry point must apply before input flows: the
@@ -2864,12 +2883,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return
         }
         learnedStore = store
+        let pause = currentLearningPause()   // built already paused if suggestions are off
         predictor = PredictorActor(engine: PredictorEngine(
             learned: learned,
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
             filter: AppStores.shared.predictorTokenFilter(),
-            englishTrigrams: AppStores.shared.englishTrigrams()))
+            englishTrigrams: AppStores.shared.englishTrigrams(),
+            learningPause: pause), learningPause: pause)
         // Register as the session a Settings-triggered panic-purge should reset.
         AppStores.shared.activePredictorSession = self
     }
@@ -3013,8 +3034,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
         let committedTokens = tracker.observe(bytes, source: source)
-        for committed in committedTokens {
-            pendingLineTokens.append(committed)
+        // Nothing is gathered for learning while suggestions are off.
+        if suggestionsShown {
+            for committed in committedTokens {
+                pendingLineTokens.append(committed)
+            }
         }
         // Secret-exclusion drop-gate trace (audit 2026-07-19: these gates were previously
         // invisible). Log ONLY when this chunk actually dropped something, and the DELTA
@@ -3116,6 +3140,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         acceptedThisLine.removeAll()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
+        guard suggestionsShown else {
+            // No hand-off at all while suggestions are off (and no token count logged).
+            DebugLog.shared.log(.predictor, "predictor:record paused=suggestionsOff")
+            return
+        }
         // Learn only if the echo check confirms AND the line was not opted out (L4a);
         // the engine still folds echo/opt-out/L5 into the L7 confidence tier.
         guard !optedOut, learn else {

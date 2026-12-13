@@ -34,14 +34,6 @@ public struct KeybarMetrics: Equatable, Sendable {
     /// How far a key's touch area reaches above and below the drawn key (pt): through the
     /// bar's padding to its edge.
     public var hitOutsetY: Double { Self.barVerticalPadding }
-
-    /// The bar's total height (pt): the keys plus the padding above and below.
-    public var barHeight: Double { keyMinHeight + 2 * Self.barVerticalPadding }
-
-    /// The touch area of a key drawn `width` by `height` (pt).
-    public func hitSize(drawnWidth width: Double, drawnHeight height: Double) -> (width: Double, height: Double) {
-        (width + 2 * hitOutsetX, height + 2 * hitOutsetY)
-    }
 }
 
 /// The font sizes the keybar and the suggestion strip share, so a key's label and a
@@ -88,4 +80,15 @@ public struct KeybarTypography: Equatable, Sendable {
 
     /// The swipe, long-press and gesture-key marks drawn on a key's edge.
     public var edgeGlyphSize: Double { (keyBase * 8 / 17) * contentScale }
+}
+
+/// The input accessory's height (pt): the measured strip plus the measured bar. With
+/// both children intentionally absent (suggestions off and the bar hidden for a hardware
+/// keyboard) there is nothing to show, so the height is 0, not a blank band. The `seed` is
+/// only for a measurement that has not happened yet (both children present, sum 0).
+public func accessoryContentHeight(stripHeight: Double, barHeight: Double,
+                                   stripShown: Bool, barShown: Bool, seed: Double) -> Double {
+    guard stripShown || barShown else { return 0 }
+    let sum = stripHeight + barHeight
+    return sum > 0 ? sum : seed
 }

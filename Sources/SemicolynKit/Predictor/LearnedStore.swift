@@ -228,3 +228,11 @@ public struct LearnedStore {
                             wordsSinceFade: Int(rawWords))
     }
 }
+
+/// Clear learned words: reset the running engine FIRST and wait for it, then delete the
+/// stored vocabulary, so nothing in memory can be saved back over the deletion. A failed
+/// delete still leaves the engine reset, and the error reaches the caller.
+public func purgeLearnedWords(resetEngine: () async -> Void, deleteStore: () throws -> Void) async throws {
+    await resetEngine()
+    try deleteStore()
+}

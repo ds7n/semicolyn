@@ -15,7 +15,12 @@ actor PredictorActor {
     /// Why learning is paused right now (privacy P-M6), nil while learning.
     private var currentPause: LearningPause?
 
-    init(engine: PredictorEngine) { self.engine = engine }
+    /// `learningPause` is the pause the engine was built under (see
+    /// `PredictorEngine.init`), so the first `setLearningPause` is not mistaken for a change.
+    init(engine: PredictorEngine, learningPause: LearningPause? = nil) {
+        self.engine = engine
+        self.currentPause = learningPause
+    }
 
     /// Pause learning while the foreground program is full screen or a REPL, or resume
     /// it (`nil`). Sets `PredictorEngine.learningPaused` and logs transitions only; a
