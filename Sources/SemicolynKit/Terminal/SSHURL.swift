@@ -32,7 +32,8 @@ public func parseSSHURL(_ link: String) -> SSHConnectTarget? {
     var user: String?
     let hostPort: Substring
     if let at = authority.firstIndex(of: "@") {
-        let u = authority[..<at]
+        // `user:password@host`: only the user is kept; a password never reaches a label or store.
+        let u = authority[..<at].prefix { $0 != ":" }
         user = u.isEmpty ? nil : String(u)
         hostPort = authority[authority.index(after: at)...]
     } else {

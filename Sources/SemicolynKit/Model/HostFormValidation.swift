@@ -24,6 +24,15 @@ public struct ValidationIssue: Equatable, Sendable {
         case dynamicForwardMissingField(index: Int)
         case stalePasswordRef
         case invalidTmuxSessionName
+        /// The Address can't be a host name or IP address.
+        case addressNotValid(HostAddressProblem)
+        /// The Address holds a whole connection string (`user@host:port`); the parts
+        /// say what to put in the Address, User and Port fields.
+        case addressHasExtras(HostAddressParts)
+        /// The Port is outside 1 to 65535.
+        case portOutOfRange
+        /// A Mosh UDP range that can't be used (one end blank, reversed, out of range).
+        case invalidUDPPortRange(UDPPortRangeProblem)
         // Soft blocks
         case duplicateLabel(existing: [HostRef])
         case noUserSet
@@ -65,6 +74,24 @@ public func validateHostForm(
     }
     if host.hostName.isEmpty {
         issues.append(ValidationIssue(kind: .missingHostName, severity: .hardBlock))
+    }
+
+    // --- Hard: address shape and port range ---
+    switch checkHostAddress(host.hostName) {
+    case .invalid(let problem):
+        issues.append(ValidationIssue(kind: .addressNotValid(problem), severity: .hardBlock))
+    case .movable(let parts):
+        issues.append(ValidationIssue(kind: .addressHasExtras(parts), severity: .hardBlock))
+    case .empty, .valid:
+        break
+    }
+    if portProblem(host.port.value) != nil {
+        issues.append(ValidationIssue(kind: .portOutOfRange, severity: .hardBlock))
+    }
+    // The Mosh range only matters (and is only shown) for a host that connects over Mosh.
+    if resolveTransport(host: host, defaults: defaults) == .mosh,
+       let problem = udpPortRangeProblem(host.mosh.value?.udpPortRange) {
+        issues.append(ValidationIssue(kind: .invalidUDPPortRange(problem), severity: .hardBlock))
     }
 
     // --- Hard: jump-chain cycle ---

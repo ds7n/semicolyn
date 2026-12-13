@@ -65,6 +65,17 @@ final class SSHKeysModel: ObservableObject {
     @Published var pendingDelete: Identity?
     @Published private(set) var pendingUsage = IdentityUsage(hosts: [], isDefaultKey: false)
     @Published var errorText: String?
+    /// True for a moment after a copy, so the user sees it worked ("Copied").
+    @Published private(set) var showsCopied = false
+
+    /// Shows the "Copied" confirmation for two seconds.
+    private func confirmCopy() {
+        showsCopied = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.showsCopied = false
+        }
+    }
 
     /// Re-read the keys, sorted by name.
     func reload() {
@@ -143,6 +154,7 @@ final class SSHKeysModel: ObservableObject {
             return
         }
         copyToClipboard(text, source: .app)
+        confirmCopy()
     }
 
     /// Put the shell command that installs the key on a server on the clipboard.
@@ -152,6 +164,7 @@ final class SSHKeysModel: ObservableObject {
             return
         }
         copyToClipboard(command, source: .app)
+        confirmCopy()
     }
 }
 
@@ -265,6 +278,19 @@ private struct SSHKeyDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .bottom) {
+                if model.showsCopied {
+                    Label("Copied", systemImage: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(.bottom, 24)
+                        .transition(.opacity)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: model.showsCopied)
             .alert("Rename Key", isPresented: Binding(
                 get: { model.renaming != nil },
                 set: { if !$0 { model.renaming = nil } }

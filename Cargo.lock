@@ -1626,9 +1626,16 @@ dependencies = [
 name = "semicolyn-ssh-core"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "async-trait",
+ "cbc",
  "getrandom 0.4.3",
+ "md5",
+ "p256",
+ "pkcs1",
+ "pkcs8",
  "rand_core",
+ "rsa",
  "russh",
  "ssh-key",
  "thiserror",

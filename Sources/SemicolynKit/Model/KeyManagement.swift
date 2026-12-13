@@ -51,13 +51,27 @@ extension KeyAlgorithm {
     }
 }
 
-/// The SSH Keys delete confirmation message for a key with `usage`.
+/// The SSH Keys delete confirmation message for a key with `usage`: which hosts stop
+/// using it, the lockout risk, and that the key is removed from the user's other
+/// devices too (private keys live in the iCloud Keychain).
 public func identityDeleteMessage(_ usage: IdentityUsage) -> String {
     var users = usage.hosts.map(\.label)
     if usage.isDefaultKey { users.append("Connection Defaults") }
-    guard !users.isEmpty else { return "No hosts use this key. This can't be undone." }
+    let consequences = "A server that only accepts this key will lock you out. "
+        + "The key is also removed from your other devices that use iCloud Keychain. This can't be undone."
+    guard !users.isEmpty else { return "No hosts use this key. \(consequences)" }
     let verb = users.count == 1 ? "uses" : "use"
-    return "\(englishList(users)) \(verb) this key and will stop using it. This can't be undone."
+    return "\(englishList(users)) \(verb) this key and will stop using it. \(consequences)"
+}
+
+/// The VoiceOver label for a key's "Require Face ID" policy glyph in the key list;
+/// nil for `.never`, which has no glyph. `biometryName` is "Face ID" or "Touch ID".
+public func biometricPolicyGlyphLabel(_ policy: BiometricPolicy, biometryName: String) -> String? {
+    switch policy {
+    case .never: return nil
+    case .anyUse: return "Asks for \(biometryName) on every use"
+    case .afterUnlock: return "Asks for \(biometryName) once per unlock"
+    }
 }
 
 /// "a", "a and b", "a, b and c".
