@@ -11,6 +11,9 @@ public enum KeybarSlot: Equatable, Hashable, Sendable {
     case modifier
     case tab
     case fn
+    /// Lowers the software keyboard (a tap on the terminal brings it back). Not on the
+    /// default bar; offered under Add.
+    case hideKeyboard
     case symbol(String)
     /// A user-created custom slot; resolves to a `CustomSlot` in the library.
     case custom(CustomSlotID)
@@ -33,6 +36,7 @@ extension KeybarSlot: Codable {
         case .modifier: try c.encode("modifier", forKey: .kind)
         case .tab:      try c.encode("tab", forKey: .kind)
         case .fn:       try c.encode("fn", forKey: .kind)
+        case .hideKeyboard: try c.encode("hideKeyboard", forKey: .kind)
         case .symbol(let s):
             try c.encode("symbol", forKey: .kind)
             try c.encode(s, forKey: .value)
@@ -54,6 +58,7 @@ extension KeybarSlot: Codable {
         case "modifier": self = .modifier
         case "tab":      self = .tab
         case "fn":       self = .fn
+        case "hideKeyboard": self = .hideKeyboard
         case "symbol":   self = .symbol(try c.decode(String.self, forKey: .value))
         case "custom":   self = .custom(CustomSlotID(try c.decode(String.self, forKey: .value)))
         case "pinnedMacro":

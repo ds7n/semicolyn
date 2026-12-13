@@ -24,16 +24,22 @@ struct KeyFlickPreferenceKey: PreferenceKey {
 
 /// The flick preview bubble, like the iOS key-press popup: a rounded panel-coloured
 /// bubble centred over the key with its bottom edge on the key's top, showing the
-/// secondary in larger text than the key. Its height is capped at the key's distance
-/// to the top of the accessory (`keyRect.minY`, i.e. the predictor strip above it),
-/// so it rises over the strip but never leaves the accessory's bounds.
+/// secondary in larger text than the key. With the suggestion strip shown its height is
+/// capped at the key's distance to the top of the accessory (`keyRect.minY`, i.e. the
+/// strip above it), so it rises over the strip but never leaves the accessory's bounds.
+/// With the strip hidden there is nothing above the bar, so the bubble draws at full size
+/// over the terminal's bottom edge, outside the accessory's bounds (Kit `flickBubbleHeight`).
 struct KeyFlickBubble: View {
     let label: String
-    /// The key's frame in the accessory root's coordinate space.
+    /// The key's frame in the accessory root's coordinate space, including its touch
+    /// margin (`SlotChrome`); the bubble sits on the drawn key inside it.
     let keyRect: CGRect
     /// The accessory root's width, to keep an edge key's bubble on screen.
     let containerWidth: CGFloat
+    /// The suggestion strip is above the bar (so the bubble must stay inside the accessory).
+    let stripShown: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.keybarMetrics) private var metrics
 
     private static let fontSize: CGFloat = 24
     private static let cornerRadius: CGFloat = 8
@@ -42,9 +48,11 @@ struct KeyFlickBubble: View {
     private static let minWidth: CGFloat = 44
 
     var body: some View {
-        let height = max(0, min(keyRect.height + Self.growth, keyRect.minY))
-        let width = min(max(keyRect.width + Self.growth, Self.minWidth), containerWidth)
-        let x = min(max(keyRect.midX, width / 2), containerWidth - width / 2)
+        let key = keyRect.insetBy(dx: CGFloat(metrics.hitOutsetX), dy: CGFloat(metrics.hitOutsetY))
+        let height = CGFloat(flickBubbleHeight(keyHeight: Double(key.height), keyTop: Double(key.minY),
+                                               stripShown: stripShown, growth: Double(Self.growth)))
+        let width = min(max(key.width + Self.growth, Self.minWidth), containerWidth)
+        let x = min(max(key.midX, width / 2), containerWidth - width / 2)
         Text(label)
             .font(.system(size: Self.fontSize, design: .monospaced))
             .lineLimit(1)
@@ -56,7 +64,7 @@ struct KeyFlickBubble: View {
                 .fill(Color(theme.surface.panelHigh)))
             .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius)
                 .stroke(Color(theme.surface.line), lineWidth: 0.5))
-            .position(x: x, y: keyRect.minY - height / 2)
+            .position(x: x, y: key.minY - height / 2)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

@@ -9,12 +9,13 @@ struct FkeySlotView: View {
     let vm: ConnectionViewModel
     let keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     var body: some View {
         let secondaries = resolveSecondaries(for: .fkey(n),
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            Text("F\(n)").font(.caption).foregroundStyle(Color(theme.text.primary))
+            Text("F\(n)").font(.system(size: typography.smallLabelSize)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: "F\(n)")
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
@@ -33,6 +34,7 @@ struct FnSlotView: View {
     let mode: FnMode
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     private var bg: Color {
         switch mode {
         case .locked: return Color(theme.keybar.slotBgLocked)
@@ -50,9 +52,9 @@ struct FnSlotView: View {
     var body: some View {
         SlotChrome(bg: bg) {
             HStack(spacing: 1) {
-                Text("Fn").font(.caption)
+                Text("Fn").font(.system(size: typography.smallLabelSize))
                 if mode == .locked {
-                    Image(systemName: "lock.fill").font(.system(size: 7, weight: .semibold))
+                    Image(systemName: "lock.fill").font(.system(size: typography.edgeGlyphSize, weight: .semibold))
                 }
             }
             .foregroundStyle(Color(theme.text.primary))

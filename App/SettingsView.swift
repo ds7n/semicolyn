@@ -10,6 +10,8 @@ struct SessionSettingsControls {
     let title: String
     /// The host label, for the Disconnect confirmation title.
     let hostLabel: String
+    /// tmux is on screen, so the shortcut lists show the tmux-only shortcuts.
+    let tmuxOnScreen: Bool
     let onReconnect: () -> Void
     let onDisconnect: () -> Void
 }
@@ -106,12 +108,12 @@ struct SettingsView: View {
         case .terminal:    TerminalSettingsView()
         case .keybar:      KeybarEditorView(store: keybarSettings)
         case .macros:      MacroLibraryView(store: keybarSettings)
-        case .keyboard:    KeyboardSettingsView(store: keybarSettings)
+        case .keyboard:    KeyboardSettingsView(store: keybarSettings, tmuxOnScreen: session?.tmuxOnScreen)
         case .defaults:    DefaultsEditorView()
         case .sshKeys:     SSHKeysView()
         case .knownHosts:  KnownHostsView()
         case .privacy:     PrivacySettingsView()
-        case .tips:        TipsView(showsDoneButton: false)
+        case .tips:        TipsView(showsDoneButton: false, tmuxOnScreen: session?.tmuxOnScreen)
         case .diagnostics: DiagnosticsSettingsView()
         case .about:       AboutView()
         }

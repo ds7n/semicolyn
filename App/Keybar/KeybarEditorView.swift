@@ -51,7 +51,7 @@ struct KeybarEditorView: View {
                     Button("Reset", role: .destructive) { store.resetKeepingLibrary() }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Your layout and swipe changes return to the defaults. Your macros are kept.")
+                    Text("Your layout and swipe changes return to the defaults. Your macros and gesture keys are kept, and you can add them back from Add.")
                 }
             }
         }
@@ -146,25 +146,29 @@ struct KeybarEditorView: View {
 
     @ViewBuilder private var addMenu: some View {
         Menu {
-            ForEach(addableDefaults, id: \.self) { slot in
+            ForEach(store.settings.addableBuiltIns, id: \.self) { slot in
                 Button(slotLabel(slot)) {
                     store.settings.layout = layout.appending(slot, to: .middle)
                 }
             }
+            // Gesture keys that left the bar (removed, or by Reset) stay in storage; list them
+            // so they can be put back instead of rebuilt.
+            let offBar = store.settings.offBarCustomSlots
+            if !offBar.isEmpty {
+                Divider()
+                ForEach(offBar) { key in
+                    Button(slotLabel(.custom(key.id))) {
+                        store.settings.layout = layout.appending(.custom(key.id), to: .middle)
+                    }
+                }
+            }
             Divider()
-            Button("Add Macro Key…") { editorSheet = .launcher }
-            Button("New Macro Key…") { editorSheet = .createMacro }
-            Button("Add Gesture Key…") { editorSheet = .createSlot }
+            Button("Pin Existing Macro…") { editorSheet = .launcher }
+            Button("Create Macro…") { editorSheet = .createMacro }
+            Button("Create Gesture Key…") { editorSheet = .createSlot }
         } label: {
             Label("Add", systemImage: "plus")
         }
-    }
-
-    /// Default built-ins / symbols the user has removed and can re-add.
-    private var addableDefaults: [KeybarSlot] {
-        let present = Set(layout.allSlots)
-        let candidates = KeybarLayout.default.middle + [KeybarSlot.modifier, .tab]
-        return candidates.filter { !present.contains($0) }
     }
 
     // MARK: - Actions

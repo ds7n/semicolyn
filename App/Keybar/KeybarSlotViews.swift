@@ -14,6 +14,8 @@ struct SlotChrome<Label: View>: View {
     var up: String? = nil
     var down: String? = nil
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
+    @Environment(\.keybarMetrics) private var metrics
     /// Set by `keyTap` / `keyPressFeedback()` while the key is touched.
     @Environment(\.keyPressed) private var pressed
     @ViewBuilder var label: () -> Label
@@ -30,7 +32,7 @@ struct SlotChrome<Label: View>: View {
                 }
             }
         }
-        .frame(minWidth: 24, minHeight: 31)   // 27→31 (2026-10-17): bar felt short once Fn stopped setting its height
+        .frame(minWidth: 24, minHeight: metrics.keyMinHeight)   // 27→31 (2026-10-17): bar felt short once Fn stopped setting its height
         .padding(.horizontal, 4)               // narrower keys (2026-10-12): 48→32pt wide, default middle fits
         .background {
             ZStack {
@@ -39,13 +41,19 @@ struct SlotChrome<Label: View>: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        // The touch area reaches half the gap into the neighbours and up and down to the bar's
+        // edge (Kit `KeybarMetrics`): the drawn key and gap are unchanged, but a thumb between
+        // two keys always lands on one. The bar itself carries no gap or vertical padding.
+        .padding(.horizontal, metrics.hitOutsetX)
+        .padding(.vertical, metrics.hitOutsetY)
+        .contentShape(Rectangle())
     }
 
     /// One hint glyph, or an invisible spacer of the same metrics when the direction is
     /// unbound (keeps the main label centered and both single-swipe directions aligned).
     @ViewBuilder private func hintText(_ s: String?) -> some View {
         Text(s ?? " ")
-            .font(.system(size: 8, design: .monospaced))
+            .font(.system(size: typography.hintSize, design: .monospaced))
             .foregroundStyle(Color(theme.accent.primary))
             .opacity(s == nil ? 0 : 0.85)
     }
@@ -100,12 +108,13 @@ struct SymbolSlotView: View {
     let vm: ConnectionViewModel
     let keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     var body: some View {
         let secondaries = resolveSecondaries(for: .symbol(symbol),
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            Text(symbol).font(.system(.body, design: .monospaced)).foregroundStyle(Color(theme.text.primary))
+            Text(symbol).font(.system(size: typography.keyLabelSize, design: .monospaced)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: spokenSymbolName(symbol))
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
@@ -567,6 +576,8 @@ struct ModifierSlotView: View {
     let modifiers: ModifierState
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
+    @Environment(\.keybarMetrics) private var metrics
     private var bg: Color {
         modifiers.hasArmedModifier ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)
     }
@@ -579,7 +590,7 @@ struct ModifierSlotView: View {
             ZStack(alignment: .topTrailing) {
                 Text("⌃").foregroundStyle(Color(theme.text.primary))
                 if !badge.isEmpty {
-                    Text(badge).font(.system(size: 9, weight: .semibold))
+                    Text(badge).font(.system(size: typography.hintSize, weight: .semibold))
                         .foregroundStyle(Color(theme.accent.primary))
                         .offset(x: 4, y: -3)
                 }
@@ -604,6 +615,8 @@ struct ModifierSlotView: View {
             if modifiers.hasArmedModifier {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color(theme.accent.primary), lineWidth: 1.5)
+                    .padding(.horizontal, metrics.hitOutsetX)   // on the drawn key, not its touch area
+                    .padding(.vertical, metrics.hitOutsetY)
             }
         }
         .flickKey("modifier", up: "Alt", down: "Shift") { dir in
@@ -625,17 +638,39 @@ struct EscPillView: View {
     /// Invoked on long-press to surface the Settings tree.
     var onOpenSettings: () -> Void = {}
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
             ZStack(alignment: .topTrailing) {
-                Text("Esc").font(.caption).foregroundStyle(Color(theme.text.primary))
+                Text("Esc").font(.system(size: typography.smallLabelSize)).foregroundStyle(Color(theme.text.primary))
                 LongPressMarker().offset(x: 6, y: -4)
             }
         }
         .keyAccessibility(label: escKeyAccessibilityLabel, hint: escKeyAccessibilityHint)
         .accessibilityAction(named: Text(escKeySettingsActionName)) { onOpenSettings() }
         .onInputClickTap { vm.keybar.tapEscape() }
-        .onLongPressGesture { onOpenSettings() }
+        // 0.4 s like Tab (the default 0.5 s felt slower than every other long press), and
+        // the pressed look from touch-down like every other key.
+        .onLongPressGesture(minimumDuration: 0.4) { onOpenSettings() }
+        .keyPressFeedback()
+    }
+}
+
+/// Lowers the software keyboard (and with it the accessory bar). A tap on the terminal
+/// brings both back (the gesture engine's keyboard restore: the terminal is no longer
+/// first responder, so the tap becomes it again). Not on the default bar; added from
+/// Settings > Keybar > Add.
+struct HideKeyboardSlotView: View {
+    let vm: ConnectionViewModel
+    @Environment(\.theme) private var theme
+    var body: some View {
+        SlotChrome(bg: Color(theme.keybar.slotBg)) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .foregroundStyle(Color(theme.text.primary))
+        }
+        .keyAccessibility(label: "Hide keyboard", hint: "Tap the terminal to bring it back.",
+                          keyboardKey: false)
+        .keyTap { vm.hideKeyboard() }
     }
 }
 
@@ -646,9 +681,10 @@ struct PinnedMacroSlotView: View {
     let macro: Macro
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Text(macro.name).font(.caption).lineLimit(1)
+            Text(macro.name).font(.system(size: typography.smallLabelSize)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: macro.name, keyboardKey: false)
@@ -668,6 +704,8 @@ struct CustomSlotView: View {
     let library: KeybarLibrary
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
+    @Environment(\.keybarMetrics) private var metrics
 
     private var label: String {
         slot.displayLabel(macroName: { library.macro($0)?.name }) ?? "·"
@@ -719,14 +757,16 @@ struct CustomSlotView: View {
 
     private var key: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Text(label).font(.system(.body, design: .monospaced)).lineLimit(1)
+            Text(label).font(.system(size: typography.keyLabelSize, design: .monospaced)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
+        // A bound swipe shows the initial of what it runs (the arrow when it has no name),
+        // so the key says what a swipe does, not only that one exists.
         .overlay(alignment: .top) {
-            if slot.swipeUp != nil { hintGlyph("˄") }
+            if slot.swipeUp != nil { hintGlyph(gestureKeyHint(label: flickLabel(.swipeUp), fallback: "˄")) }
         }
         .overlay(alignment: .bottom) {
-            if slot.swipeDown != nil { hintGlyph("˅") }
+            if slot.swipeDown != nil { hintGlyph(gestureKeyHint(label: flickLabel(.swipeDown), fallback: "˅")) }
         }
         .overlay(alignment: .topTrailing) {
             if slot.longPress != nil { hintGlyph("≡").offset(x: -2, y: 2) }
@@ -742,7 +782,11 @@ struct CustomSlotView: View {
     }
 
     private func hintGlyph(_ s: String) -> some View {
-        Text(s).font(.system(size: 7)).foregroundStyle(Color(theme.text.secondary))
+        // Inset by the touch-area outset, so the mark sits on the drawn key's edge (the
+        // overlay is laid over the key plus its touch area).
+        Text(s).font(.system(size: typography.edgeGlyphSize)).foregroundStyle(Color(theme.text.secondary))
+            .padding(.horizontal, metrics.hitOutsetX)
+            .padding(.vertical, metrics.hitOutsetY)
     }
 }
 

@@ -34,6 +34,45 @@ final class CompactKeybarTests: XCTestCase {
         XCTAssertEqual(result.right, [.pad])
     }
 
+    // MARK: - compactKeybarContent: F1 to F12 on a keyboard with no function row
+
+    func testDefaultLayoutAddsFnToTheRightSideAheadOfPad() {
+        let c = compactKeybarContent(layout: .default, fnEngaged: false)
+        XCTAssertEqual(c.left, [.escPill, .modifier, .tab])
+        XCTAssertEqual(c.right, [.fn, .pad])
+        XCTAssertEqual(c.center, [])
+    }
+
+    func testEngagedFnShowsF1ToF12BetweenTheSides() {
+        let c = compactKeybarContent(layout: .default, fnEngaged: true)
+        XCTAssertEqual(c.center, (1...12).map { KeybarScrollItem.fkey($0) })
+        XCTAssertEqual(c.center.count, 12)
+        XCTAssertEqual(c.right, [.fn, .pad], "Fn stays so it can be toggled off")
+    }
+
+    func testFnFromTheLeftOrRightRegionAlsoCounts() {
+        let left = KeybarLayout(left: [.escPill, .fn], middle: [], right: [.pad])
+        XCTAssertEqual(compactKeybarContent(layout: left, fnEngaged: false).right, [.fn, .pad])
+        let right = KeybarLayout(left: [.escPill], middle: [], right: [.pad, .fn])
+        XCTAssertEqual(compactKeybarContent(layout: right, fnEngaged: false).right, [.fn, .pad])
+    }
+
+    /// A user who removed Fn from their bar gets no F-keys, engaged or not.
+    func testNoFnOnTheBarMeansNoFnOnTheCompactBar() {
+        let layout = KeybarLayout(left: [.escPill], middle: [.symbol("/")], right: [.pad])
+        for engaged in [false, true] {
+            let c = compactKeybarContent(layout: layout, fnEngaged: engaged)
+            XCTAssertEqual(c.right, [.pad], "engaged=\(engaged)")
+            XCTAssertEqual(c.center, [], "engaged=\(engaged)")
+        }
+    }
+
+    func testCompactContentStillDropsOtherMiddleSlots() {
+        let c = compactKeybarContent(layout: .default, fnEngaged: false)
+        XCTAssertEqual(c.left, [.escPill, .modifier, .tab])
+        XCTAssertEqual(c.right, [.fn, .pad])
+    }
+
     // MARK: - hideKeybarWithHardwareKeyboard setting
 
     func testDefaultShowsKeybar() {

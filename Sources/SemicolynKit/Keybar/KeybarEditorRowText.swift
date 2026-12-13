@@ -11,6 +11,7 @@ public func keybarEditorTitle(for slot: KeybarSlot, library: KeybarLibrary) -> S
     case .modifier:       return "Ctrl / Alt / Shift"
     case .tab:            return "Tab"
     case .fn:             return "Fn (function keys)"
+    case .hideKeyboard:   return "Hide keyboard"
     case .symbol(let s):  return "Symbol “\(s)”"
     case .pinnedMacro(let id):
         guard let macro = library.macro(id) else { return "Macro key (missing macro)" }
@@ -50,6 +51,8 @@ public func keybarEditorDetail(for slot: KeybarSlot, settings: KeybarSettings) -
         return "Tap: Ctrl. Swipe up: Alt. Swipe down: Shift."
     case .escPill, .pad, .fn:
         return nil
+    case .hideKeyboard:
+        return "Tap to lower the keyboard. Tap the terminal to bring it back."
     }
 }
 

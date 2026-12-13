@@ -430,7 +430,7 @@ struct SessionView: View {
         case .launcher:
             NavigationStack { MacroLibraryView(store: AppStores.shared.keybarSettings, showsDoneButton: true) }
         case .tips:
-            NavigationStack { TipsView() }
+            NavigationStack { TipsView(tmuxOnScreen: vm.tmuxOnScreen) }
         case .hostPicker:
             HostListView(isSessionPicker: true)
         case let .quickConnect(target):

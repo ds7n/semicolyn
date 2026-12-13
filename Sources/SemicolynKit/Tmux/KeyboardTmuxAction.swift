@@ -13,9 +13,9 @@
 /// pane sits to the right (`split-window -h`, `TmuxAction.splitHorizontal`);
 /// `splitHorizontal` ("Split Down", `⇧⌘D`, `⌘-`) puts it below (`split-window -v`).
 ///
-/// `closeWindow`, `switchWindow(n)` and `prevPane` have no bound tmux action yet, so they
-/// map to nil even with tmux attached. Non-tmux commands (paste, settings, ...) are
-/// always nil here; the App handles them itself.
+/// Every command with `requiresTmux` maps to an action here (the catalog lists no window
+/// or pane shortcut without a private binding). Non-tmux commands (paste, settings, ...)
+/// are always nil here; the App handles them itself.
 public func keyboardTmuxAction(for command: KeyboardCommand,
                                plainTmuxAttached: Bool) -> TmuxAction? {
     guard plainTmuxAttached else { return nil }
@@ -26,8 +26,7 @@ public func keyboardTmuxAction(for command: KeyboardCommand,
     case .nextPane:        return .cyclePane
     case .splitVertical:   return .splitHorizontal
     case .splitHorizontal: return .splitVertical
-    case .closeWindow, .switchWindow, .prevPane,
-         .clearScreen, .copy, .paste, .newConnection, .reconnect, .disconnect,
+    case .clearScreen, .copy, .paste, .newConnection, .reconnect, .disconnect,
          .openLauncher, .settings, .tips:
         return nil
     }

@@ -12,15 +12,25 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
     public var hideKeybarWithHardwareKeyboard: Bool
     /// User overrides for fixed-key swipe secondaries (symbol/tab/fkey). Empty = all defaults.
     public var fixedKeySecondaries: [FixedKeyID: SwipeSecondaries] = [:]
+    /// Opt-in "Larger keys" (Settings > Keyboard): a taller bar (44 pt) and larger key
+    /// and suggestion text. Costs about one terminal row.
+    public var largerKeys: Bool
+    /// "Show suggestions" (Settings > Keyboard). Off hides the suggestion strip AND stops
+    /// learning from typing (`resolvedLearningPause`), so nothing is recorded unseen.
+    public var showSuggestions: Bool
 
     public init(layout: KeybarLayout = .default,
                 library: KeybarLibrary = .empty,
                 hideKeybarWithHardwareKeyboard: Bool = false,
-                fixedKeySecondaries: [FixedKeyID: SwipeSecondaries] = [:]) {
+                fixedKeySecondaries: [FixedKeyID: SwipeSecondaries] = [:],
+                largerKeys: Bool = false,
+                showSuggestions: Bool = true) {
         self.layout = layout
         self.library = library
         self.hideKeybarWithHardwareKeyboard = hideKeybarWithHardwareKeyboard
         self.fixedKeySecondaries = fixedKeySecondaries
+        self.largerKeys = largerKeys
+        self.showSuggestions = showSuggestions
     }
 
     /// The default: stock layout, empty library, keybar shown.
@@ -30,8 +40,31 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
     /// hardware-keyboard toggle return to their defaults, while the library (every
     /// macro and gesture key) is kept. Keys that were on the bar leave it, but the
     /// macros and gesture keys they referenced can be added back from "Add".
+    /// "Larger keys" and "Show suggestions" are kept too: they are preferences, not
+    /// layout, and a reset must not turn learning back on.
     public func resettingKeepingLibrary() -> KeybarSettings {
-        KeybarSettings(library: library)
+        KeybarSettings(library: library, largerKeys: largerKeys, showSuggestions: showSuggestions)
+    }
+
+    /// The gesture keys in the library that are not on the bar, in library order. They
+    /// stay in storage when removed from the bar (or by Reset) and are offered under
+    /// "Add" so they can be put back.
+    public var offBarCustomSlots: [CustomSlot] {
+        let onBar = Set(layout.allSlots)
+        return library.customSlots.filter { !onBar.contains(.custom($0.id)) }
+    }
+
+    /// The built-in keys Add offers: the default middle keys, Modifier, Tab and Hide
+    /// keyboard, each only while it is not on the bar. Fixed order.
+    public var addableBuiltIns: [KeybarSlot] {
+        let onBar = Set(layout.allSlots)
+        let candidates = KeybarLayout.default.middle + [KeybarSlot.modifier, .tab, .hideKeyboard]
+        return candidates.filter { !onBar.contains($0) }
+    }
+
+    /// Whether the macro `id` is pinned to the bar as a macro key.
+    public func isPinned(_ id: MacroID) -> Bool {
+        layout.allSlots.contains(.pinnedMacro(id))
     }
 
     /// How many keybar keys use the macro `id`: a macro key pinned on the bar, plus
@@ -47,6 +80,7 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case layout, library, hideKeybarWithHardwareKeyboard, fixedKeySecondaries
+        case largerKeys, showSuggestions
     }
 
     /// Decode-only keys of the v1 schema: the retired whole-bar mirror toggle.
@@ -66,6 +100,8 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
             try c.decodeIfPresent(Bool.self, forKey: .hideKeybarWithHardwareKeyboard) ?? false
         fixedKeySecondaries =
             try c.decodeIfPresent([FixedKeyID: SwipeSecondaries].self, forKey: .fixedKeySecondaries) ?? [:]
+        largerKeys = try c.decodeIfPresent(Bool.self, forKey: .largerKeys) ?? false
+        showSuggestions = try c.decodeIfPresent(Bool.self, forKey: .showSuggestions) ?? true
 
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         guard (try? legacy.decodeIfPresent(String.self, forKey: .direction)) == "lockedRight" else { return }

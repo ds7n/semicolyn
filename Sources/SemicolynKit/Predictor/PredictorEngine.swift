@@ -43,14 +43,24 @@ public struct PredictorEngine: Sendable {
     /// keep working. Defaults to `false`.
     public var learningPaused = false
 
+    /// Applies the session's resolved pause (`resolvedLearningPause`): any pause stops
+    /// recording and harvesting; `nil` resumes learning.
+    public mutating func apply(learningPause pause: LearningPause?) {
+        learningPaused = pause != nil
+    }
+
     /// An engine for the single ranker (``suggestions(line:lineOptedOut:limit:)``),
     /// reading the shipped English dictionary and command tree. Either may be `nil`
     /// (that source then adds nothing). `learns: false` makes a private engine
     /// (see ``learns``). `englishTrigrams` is an optional shipped two-word successor
-    /// table (default none).
+    /// table (default none). `learningPause` is the pause already in effect.
     public init(learned: LearnedState, english: WordDictionary?, commands: CommandTree?,
                 filter: TokenFilter = .init(), weights: RankingWeights = .init(),
-                learns: Bool = true, englishTrigrams: (any TrigramSuccessorSource)? = nil) {
+                learns: Bool = true, englishTrigrams: (any TrigramSuccessorSource)? = nil,
+                learningPause: LearningPause? = nil) {
+        // Built already paused when a pause is in effect (suggestions off, a full-screen
+        // program), so it is never unpaused while waiting for the first pause update.
+        self.learningPaused = learningPause != nil
         self.englishTrigrams = englishTrigrams
         self.learns = learns
         self.learned = learned

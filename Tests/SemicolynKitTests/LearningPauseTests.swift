@@ -97,24 +97,24 @@ final class LearningPauseTests: XCTestCase {
     /// With tmux, the outer terminal is on the alternate screen all session, so only the
     /// title decides.
     func testTmuxSessionUsesTheTitleAndIgnoresTheAlternateScreen() {
-        XCTAssertNil(resolvedLearningPause(tmuxAttached: true, titlePause: nil, alternateScreen: true))
+        XCTAssertNil(resolvedLearningPause(tmuxAttached: true, titlePause: nil, alternateScreen: true, suggestionsShown: true))
         XCTAssertEqual(resolvedLearningPause(tmuxAttached: true, titlePause: .fullScreen(command: "vi"),
-                                             alternateScreen: true),
+                                             alternateScreen: true, suggestionsShown: true),
                        .fullScreen(command: "vi"))
         XCTAssertEqual(resolvedLearningPause(tmuxAttached: true, titlePause: .repl(command: "node"),
-                                             alternateScreen: false),
+                                             alternateScreen: false, suggestionsShown: true),
                        .repl(command: "node"))
     }
 
     /// Without tmux, the alternate screen decides and titles (not produced by our
     /// format) pause nothing.
     func testRawSessionUsesTheAlternateScreenAndIgnoresTitles() {
-        XCTAssertEqual(resolvedLearningPause(tmuxAttached: false, titlePause: nil, alternateScreen: true),
+        XCTAssertEqual(resolvedLearningPause(tmuxAttached: false, titlePause: nil, alternateScreen: true, suggestionsShown: true),
                        .altScreen)
         XCTAssertNil(resolvedLearningPause(tmuxAttached: false, titlePause: .repl(command: "python3"),
-                                           alternateScreen: false))
+                                           alternateScreen: false, suggestionsShown: true))
         XCTAssertEqual(resolvedLearningPause(tmuxAttached: false, titlePause: .fullScreen(command: "vi"),
-                                             alternateScreen: true),
+                                             alternateScreen: true, suggestionsShown: true),
                        .altScreen)
     }
 
