@@ -22,6 +22,7 @@ final class HostListViewModel: ObservableObject {
     /// unavailable) is reported as `.unreadable` instead of looking like an empty
     /// library; the previously loaded hosts stay on screen after a failed reload.
     func reload() {
+        // A failed reload keeps the hosts already loaded (shown with a notice).
         var readFailed = false
         do { hosts = try AppStores.shared.hosts.allHosts() } catch { readFailed = true }
         defaults = (try? AppStores.shared.hosts.defaults()) ?? defaults

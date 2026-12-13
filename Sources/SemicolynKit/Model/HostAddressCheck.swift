@@ -128,11 +128,18 @@ private func parsePortText(_ text: Substring) -> Int? {
     return n
 }
 
-/// Letters, digits, `-`, `.` and `_` (international names included), at most 253 long.
+/// Punctuation that can never be part of a host name or address.
+private let illegalHostScalars = Set("/\\@?#[]<>\"'|^`{}*;,&=+$!()~%:".unicodeScalars)
+
+/// A name with no spaces, control characters or URL punctuation, at most 253
+/// characters. A denylist, not "letters and digits", so international names keep their
+/// combining marks (Devanagari virama, Thai tone marks) and joiners (ZWNJ).
 private func isHostName(_ name: String) -> Bool {
     guard !name.isEmpty, name.count <= 253 else { return false }
-    return name.unicodeScalars.allSatisfy {
-        $0.properties.isAlphabetic || CharacterSet.decimalDigits.contains($0) || "-._".unicodeScalars.contains($0)
+    return name.unicodeScalars.allSatisfy { scalar in
+        !illegalHostScalars.contains(scalar)
+            && scalar.properties.generalCategory != .control
+            && !scalar.properties.isWhitespace
     }
 }
 

@@ -84,3 +84,41 @@ public func importedKeyName(fromFileName fileName: String) -> String {
     guard let dot = name.lastIndex(of: ".") else { return name }
     return String(name[..<dot])
 }
+
+/// A failure reported by the Rust core's key import, mirrored 1:1 by the App bridge
+/// from the generated `KeyError` so the mapping to user-facing classes is testable here.
+public enum CoreKeyFailure: Equatable, Sendable {
+    case generation
+    case parse
+    case corrupt
+    case passphraseRequired
+    case wrongPassphrase
+    case unsupportedAlgorithm(String)
+    case unsupportedFormat(String)
+    case publicKeyPasted
+}
+
+/// The user-facing class of a core import failure. A generation failure cannot happen
+/// on import and reads as a damaged key.
+public func keyImportError(for failure: CoreKeyFailure) -> KeyImportError {
+    switch failure {
+    case .generation, .corrupt: return .corrupted
+    case .parse: return .notAKey
+    case .passphraseRequired: return .passphraseRequired
+    case .wrongPassphrase: return .wrongPassphrase
+    case .unsupportedAlgorithm(let name): return .unsupportedAlgorithm(name)
+    case .unsupportedFormat(let name): return .unsupportedFormat(name)
+    case .publicKeyPasted: return .publicKeyPasted
+    }
+}
+
+/// The text of the key file at `url`, reading at most `KeyImportError.maxFileBytes + 1`
+/// bytes so a huge file is refused without loading it.
+public func readKeyFile(at url: URL) -> Result<String, KeyImportError> {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return .failure(.fileUnreadable) }
+    defer { try? handle.close() }
+    guard let data = try? handle.read(upToCount: KeyImportError.maxFileBytes + 1) else {
+        return .failure(.fileUnreadable)
+    }
+    return keyFileText(from: data)
+}

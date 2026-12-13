@@ -60,8 +60,8 @@ struct QuickConnectEntrySheet: View {
     @State private var user = ""
     @FocusState private var focused: Bool
 
-    /// The Connection Defaults user, read when the sheet opens.
-    private var defaultUser: String? { (try? AppStores.shared.hosts.defaults())?.user.value }
+    /// The Connection Defaults user, read once when the sheet opens.
+    @State private var defaultUser: String?
 
     private var input: QuickConnectInput { quickConnectInput(address, defaultUser: defaultUser) }
 
@@ -116,7 +116,10 @@ struct QuickConnectEntrySheet: View {
                         .disabled(target == nil)
                 }
             }
-            .onAppear { focused = true }
+            .onAppear {
+                defaultUser = (try? AppStores.shared.hosts.defaults())?.user.value
+                focused = true
+            }
         }
         .presentationDetents([.medium])
     }

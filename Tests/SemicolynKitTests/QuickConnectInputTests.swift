@@ -37,6 +37,23 @@ final class QuickConnectInputTests: XCTestCase {
                        .ready(SSHConnectTarget(host: "example.com", user: "alice", port: nil)))
     }
 
+    func testHostCharactersAreCheckedLikeTheEditor() {
+        XCTAssertNil(parseQuickConnectAddress("ho$t.example"))
+        XCTAssertNil(parseQuickConnectAddress("a,b.example"))
+        XCTAssertEqual(parseQuickConnectAddress("bücher.example")?.host, "bücher.example")
+        XCTAssertEqual(quickConnectInput("ho$t", defaultUser: "u"),
+                       .invalid("That isn't a valid address. Use user@host or host:port, with a port from 1 to 65535."))
+    }
+
+    func testPasswordInAnSSHLinkIsDroppedAndNeverBecomesTheLabel() {
+        let target = parseQuickConnectAddress("ssh://alice:secret@example.com:2200")
+        XCTAssertEqual(target, SSHConnectTarget(host: "example.com", user: "alice", port: 2200))
+        let host = newHost(for: try! XCTUnwrap(target), id: UUID())
+        XCTAssertEqual(host.label, "alice@example.com")
+        XCTAssertFalse(host.label.contains("secret"))
+        XCTAssertEqual(host.user, .explicit("alice"))
+    }
+
     func testEmptyInput() {
         XCTAssertEqual(quickConnectInput("  \n", defaultUser: nil), .empty)
     }
@@ -123,7 +140,12 @@ final class HostListLoadTests: XCTestCase {
         XCTAssertEqual(hostListLoad(hostCount: 0, readFailed: false, protectedDataAvailable: false), .unreadable)
     }
 
-    func testAReadErrorIsUnreadableEvenWithProtectedDataAvailable() {
+    func testAReadErrorWithNothingLoadedIsUnreadable() {
         XCTAssertEqual(hostListLoad(hostCount: 0, readFailed: true, protectedDataAvailable: true), .unreadable)
+    }
+
+    func testAFailedReloadKeepsThePreviousHostsOnScreenAsStale() {
+        XCTAssertEqual(hostListLoad(hostCount: 2, readFailed: true, protectedDataAvailable: true), .hostsStale)
+        XCTAssertEqual(hostListLoad(hostCount: 1, readFailed: true, protectedDataAvailable: false), .hostsStale)
     }
 }

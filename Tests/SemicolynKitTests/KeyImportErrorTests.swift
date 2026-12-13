@@ -67,3 +67,35 @@ final class KeyImportErrorTests: XCTestCase {
         XCTAssertEqual(importedKeyName(fromFileName: ""), "")
     }
 }
+
+final class CoreKeyFailureMappingTests: XCTestCase {
+    func testEveryCoreFailureMapsToItsUserClass() {
+        XCTAssertEqual(keyImportError(for: .passphraseRequired), .passphraseRequired)
+        XCTAssertEqual(keyImportError(for: .wrongPassphrase), .wrongPassphrase)
+        XCTAssertEqual(keyImportError(for: .publicKeyPasted), .publicKeyPasted)
+        XCTAssertEqual(keyImportError(for: .parse), .notAKey)
+        XCTAssertEqual(keyImportError(for: .corrupt), .corrupted)
+        XCTAssertEqual(keyImportError(for: .generation), .corrupted)
+        XCTAssertEqual(keyImportError(for: .unsupportedFormat("PuTTY (.ppk)")), .unsupportedFormat("PuTTY (.ppk)"))
+        XCTAssertEqual(keyImportError(for: .unsupportedAlgorithm("dsa")), .unsupportedAlgorithm("dsa"))
+    }
+
+    private func tempFile(bytes: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("key-\(UUID().uuidString)")
+        try Data(repeating: 0x41, count: bytes).write(to: url)
+        return url
+    }
+
+    func testReadKeyFileBoundaries() throws {
+        let atLimit = try tempFile(bytes: KeyImportError.maxFileBytes)
+        defer { try? FileManager.default.removeItem(at: atLimit) }
+        XCTAssertEqual(readKeyFile(at: atLimit), .success(String(repeating: "A", count: KeyImportError.maxFileBytes)))
+        let over = try tempFile(bytes: KeyImportError.maxFileBytes + 1)
+        defer { try? FileManager.default.removeItem(at: over) }
+        XCTAssertEqual(readKeyFile(at: over), .failure(.fileTooLarge))
+    }
+
+    func testReadKeyFileMissingIsUnreadable() {
+        XCTAssertEqual(readKeyFile(at: URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString)")), .failure(.fileUnreadable))
+    }
+}

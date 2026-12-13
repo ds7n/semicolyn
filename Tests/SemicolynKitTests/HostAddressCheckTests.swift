@@ -94,6 +94,18 @@ final class HostAddressCheckTests: XCTestCase {
         XCTAssertEqual(checkHostAddress(ok + "c"), .invalid(.badCharacters))
     }
 
+    func testInternationalNamesWithCombiningMarksAndJoinersAreValid() {
+        for name in ["क्षत्रिय.example", "น้ำ.example", "a\u{200C}b.example", "ไทย.ไทย", "मुंबई.भारत"] {
+            XCTAssertEqual(checkHostAddress(name), .valid, name)
+        }
+    }
+
+    func testIllegalCharactersAreStillRejected() {
+        for bad in ["a\u{0007}b", "a\\b", "a?b", "a#b", "a<b>", "a'b", "a|b", "a%b", "a!b"] {
+            XCTAssertEqual(checkHostAddress(bad), .invalid(.badCharacters), bad)
+        }
+    }
+
     func testMessagesArePlainAndDistinct() {
         XCTAssertEqual(HostAddressCheck.invalid(.invalidPort).message,
                        "The port after the colon must be a number from 1 to 65535.")
@@ -109,9 +121,10 @@ final class HostAddressCheckTests: XCTestCase {
         XCTAssertNil(portProblem(nil))
         XCTAssertNil(portProblem(1))
         XCTAssertNil(portProblem(65535))
-        XCTAssertNotNil(portProblem(0))
-        XCTAssertNotNil(portProblem(65536))
-        XCTAssertNotNil(portProblem(-1))
+        let message = "A port must be a number from 1 to 65535."
+        XCTAssertEqual(portProblem(0), message)
+        XCTAssertEqual(portProblem(65536), message)
+        XCTAssertEqual(portProblem(-1), message)
     }
 
     func testUDPRangeBoundaries() {

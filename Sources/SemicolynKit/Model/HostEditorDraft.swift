@@ -19,6 +19,21 @@ public struct HostEditorSnapshot: Equatable, Sendable {
     }
 }
 
+extension HostEditorSnapshot {
+    /// The starting state of the New Host form, optionally pre-filled from `template`
+    /// (Duplicate). The form's working host and this snapshot are the same value, so an
+    /// untouched form compares clean.
+    public static func forNewHost(template: Host? = nil, id: UUID = UUID()) -> HostEditorSnapshot {
+        HostEditorSnapshot(host: template ?? Host(id: id, label: "", hostName: ""), usePassword: false)
+    }
+
+    /// The starting state of the editor for an existing host: "Save a password" is on
+    /// when the host has a saved password.
+    public static func forEditing(_ host: Host) -> HostEditorSnapshot {
+        HostEditorSnapshot(host: host, usePassword: host.passwordRef.value != nil)
+    }
+}
+
 /// True when `current` differs from the `initial` snapshot taken when the editor
 /// opened. An untouched form (new or existing) has no changes, so Cancel closes it
 /// without a prompt; a typed password counts.

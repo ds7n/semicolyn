@@ -52,16 +52,22 @@ public func parseQuickConnectAddress(_ text: String) -> SSHConnectTarget? {
         trimmed = String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespaces)
     }
     guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
-    if trimmed.lowercased().hasPrefix("ssh://") { return parseSSHURL(trimmed) }
+    if trimmed.lowercased().hasPrefix("ssh://") { return validHost(parseSSHURL(trimmed)) }
     guard !trimmed.contains("/") else { return nil }
     // Bare IPv6: bracket it so the URL parser does not split at the last colon.
     let hostPart = trimmed.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).last
         .map(String.init) ?? trimmed
     if !hostPart.hasPrefix("["), hostPart.filter({ $0 == ":" }).count >= 2 {
         let userPart = trimmed.dropLast(hostPart.count)
-        return parseSSHURL("ssh://\(userPart)[\(hostPart)]")
+        return validHost(parseSSHURL("ssh://\(userPart)[\(hostPart)]"))
     }
-    return parseSSHURL("ssh://" + trimmed)
+    return validHost(parseSSHURL("ssh://" + trimmed))
+}
+
+/// `target` only when its host passes the same check as the host editor's Address field.
+private func validHost(_ target: SSHConnectTarget?) -> SSHConnectTarget? {
+    guard let target, checkHostAddress(target.host) == .valid else { return nil }
+    return target
 }
 
 /// What the "Connect to user@host" sheet should do with the typed text.
@@ -153,6 +159,9 @@ public func hostRowSubtitle(_ host: Host, defaults: Defaults) -> String? {
 public enum HostListLoad: Equatable, Sendable {
     /// At least one host to list.
     case hosts
+    /// Hosts from an earlier load, kept on screen because the latest reload failed: show
+    /// them with a "couldn't refresh" notice.
+    case hostsStale
     /// A readable, genuinely empty library: offer "Add your first host".
     case empty
     /// The library could not be read (a read error, or no hosts while the device's
@@ -161,12 +170,13 @@ public enum HostListLoad: Equatable, Sendable {
     case unreadable
 }
 
-/// Decides what the Hosts list shows after a load. `readFailed` is a thrown read
-/// error; `protectedDataAvailable` is false while the device is locked and the store's
+/// Decides what the Hosts list shows after a load. `hostCount` is how many hosts are
+/// held after the attempt (a failed reload keeps the previous ones). `readFailed` is a
+/// thrown read error; `protectedDataAvailable` is false while the device is locked and the store's
 /// files cannot be opened (an early prewarm launch), where an empty result means
 /// "not readable yet", not "no hosts".
 public func hostListLoad(hostCount: Int, readFailed: Bool, protectedDataAvailable: Bool) -> HostListLoad {
+    if hostCount > 0 { return readFailed ? .hostsStale : .hosts }
     if readFailed { return .unreadable }
-    if hostCount > 0 { return .hosts }
     return protectedDataAvailable ? .empty : .unreadable
 }

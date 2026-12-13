@@ -8,6 +8,8 @@ enum EditorSaveError: Error {
     /// One or more hard-block issues prevent saving. The `issues` array contains
     /// every blocking issue and is already reflected in `HostEditorViewModel.issues`.
     case hardBlocksPresent([ValidationIssue])
+    /// The host was saved, but deleting its previous password secret failed.
+    case passwordCleanupFailed(String)
 }
 
 /// Drives `HostEditorView`: owns the working draft `Host`, runs validation, and
@@ -55,23 +57,21 @@ final class HostEditorViewModel: ObservableObject {
     /// leaves no trace.
     init(creating: Bool, template: Host? = nil) {
         self.isNew = creating
-        let draft = template ?? Host(id: UUID(), label: "", hostName: "")
-        self.host = draft
+        let start = HostEditorSnapshot.forNewHost(template: template)
+        self.initialSnapshot = start
+        self.host = start.host
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
-        self.initialSnapshot = HostEditorSnapshot(host: draft, usePassword: false)
     }
 
     /// Opens the editor for an existing host.
     init(editing host: Host) {
         self.isNew = false
+        let start = HostEditorSnapshot.forEditing(host)
+        self.initialSnapshot = start
         self.host = host
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         // Restore toggle state from stored passwordRef.
-        let hasPassword = host.passwordRef.value != nil
-        if hasPassword {
-            self.usePassword = true
-        }
-        self.initialSnapshot = HostEditorSnapshot(host: host, usePassword: hasPassword)
+        self.usePassword = start.usePassword
     }
 
     // MARK: - Dirty tracking
@@ -161,9 +161,12 @@ final class HostEditorViewModel: ObservableObject {
 
         let outcome = try AppStores.shared.hosts.saveHost(host)
 
-        // A password the user removed no longer belongs to this host: drop the secret.
-        if !usePassword, let removed = initialSnapshot.host.passwordRef.value {
-            try? AppStores.shared.secrets.deleteSecret(.password(id: removed))
+        // A password the host no longer references (removed, or removed and the toggle
+        // turned back on with nothing typed) is dropped from the Keychain.
+        var cleanupFailure: String?
+        if let old = initialSnapshot.host.passwordRef.value, host.passwordRef.value == nil {
+            do { try AppStores.shared.secrets.deleteSecret(.password(id: old)) }
+            catch { cleanupFailure = error.localizedDescription }
         }
 
         // Cleanup (spec): editing an existing host can change its endpoint
@@ -174,6 +177,7 @@ final class HostEditorViewModel: ObservableObject {
             AppStores.shared.resume.clear(hostID: host.id)
         }
 
+        if let cleanupFailure { throw EditorSaveError.passwordCleanupFailed(cleanupFailure) }
         return outcome
     }
 

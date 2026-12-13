@@ -45,7 +45,11 @@ import SemicolynKit
     private func persist() {
         var toSave = defaults
         if portMessage != nil { toSave.port = lastSaved.port }
-        if udpRangeProblem != nil { toSave.mosh = lastSaved.mosh }
+        // Only the half-typed range is held back; the other Mosh fields still save.
+        if udpRangeProblem != nil, case .explicit(var cfg?) = defaults.mosh {
+            cfg.udpPortRange = lastSaved.mosh.value?.udpPortRange
+            toSave.mosh = .explicit(cfg)
+        }
         do {
             try AppStores.shared.hosts.saveDefaults(toSave)
             lastSaved = toSave

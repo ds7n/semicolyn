@@ -22,9 +22,6 @@ struct HostEditorView: View {
     /// Resolved defaults (loaded once on appear for hint labels).
     /// `internal` (not `private`): read by the section extensions in a separate file.
     @State var defaults: Defaults = Defaults()
-    /// Names the SSH key picker marks as already on this host (set when it opens).
-    @State private var pickerUsedKeys: Set<IdentityRef> = []
-
     // Fix 4, touched tracking (gate required-field banners)
     /// True once the user has interacted with the Label field.
     @State private var labelTouched = false
@@ -122,7 +119,7 @@ struct HostEditorView: View {
         .interactiveDismissDisabled(hasChanges)
         // Task 6, inline identity picker half-sheet
         .sheet(isPresented: $showingIdentityPicker) {
-            IdentityPickerSheet(alreadyUsed: pickerUsedKeys) { identity in
+            IdentityPickerSheet(alreadyUsed: Set(vm.host.identities.value ?? [])) { identity in
                 var ids = vm.host.identities.value ?? []
                 if !ids.contains(identity.id) {
                     ids.append(identity.id)
@@ -324,7 +321,7 @@ struct HostEditorView: View {
         ForEach(Array(vm.issues.enumerated()), id: \.offset) { _, issue in
             switch issue.kind {
             case .addressNotValid(let problem):
-                if hostNameTouched { IssueBanner(message: problem.message, severity: .hardBlock) }
+                IssueBanner(message: problem.message, severity: .hardBlock)
             case .addressHasExtras(let parts):
                 VStack(alignment: .leading, spacing: 6) {
                     IssueBanner(message: HostAddressCheck.movable(parts).message ?? "", severity: .hardBlock)
@@ -378,7 +375,6 @@ struct HostEditorView: View {
             // Identity add button
             Button {
                 InputClickFeedback.play()
-                pickerUsedKeys = Set(vm.host.identities.value ?? [])
                 showingIdentityPicker = true
             } label: {
                 Label(
@@ -585,6 +581,8 @@ struct HostEditorView: View {
             // Issues are already reflected in vm.issues; the view renders them.
             // The Save button is disabled when hard blocks exist, so this branch
             // should not be reached in practice; it guards against race conditions.
+        } catch EditorSaveError.passwordCleanupFailed(let reason) {
+            genericError = "The host was saved, but its old password couldn't be removed from the Keychain. \(reason)"
         } catch {
             // Unexpected storage error, surface via the generic error alert.
             genericError = "Couldn't save this host. \(error.localizedDescription)"

@@ -33,19 +33,21 @@ struct CoreIdentityMinter: IdentityMinter {
         }
     }
 
-    /// The user-facing class of a core import failure. A generation failure
-    /// cannot happen on import in practice and reads as a damaged key.
+    /// The user-facing class of a core import failure: a 1:1 copy into `CoreKeyFailure`,
+    /// mapped by the (tested) `keyImportError(for:)`.
     static func importError(_ error: SemicolynSSHCoreFFI.KeyError) -> Error {
+        let failure: CoreKeyFailure
         switch error {
-        case .PassphraseRequired: return KeyImportError.passphraseRequired
-        case .WrongPassphrase: return KeyImportError.wrongPassphrase
-        case .PublicKeyPasted: return KeyImportError.publicKeyPasted
-        case .Parse: return KeyImportError.notAKey
-        case .Corrupt: return KeyImportError.corrupted
-        case .UnsupportedFormat(let format): return KeyImportError.unsupportedFormat(format)
-        case .UnsupportedAlgorithm(let algorithm): return KeyImportError.unsupportedAlgorithm(algorithm)
-        case .Generation: return KeyImportError.corrupted
+        case .PassphraseRequired: failure = .passphraseRequired
+        case .WrongPassphrase: failure = .wrongPassphrase
+        case .PublicKeyPasted: failure = .publicKeyPasted
+        case .Parse: failure = .parse
+        case .Corrupt: failure = .corrupt
+        case .UnsupportedFormat(let format): failure = .unsupportedFormat(format)
+        case .UnsupportedAlgorithm(let algorithm): failure = .unsupportedAlgorithm(algorithm)
+        case .Generation: failure = .generation
         }
+        return keyImportError(for: failure)
     }
 
     /// Maps a UniFFI `KeyMaterial` record to a `SemicolynKit.KeyMaterial` value.

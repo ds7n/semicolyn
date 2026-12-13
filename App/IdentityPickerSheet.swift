@@ -52,6 +52,8 @@ struct IdentityPickerSheet: View {
     @State private var passphrase = ""
     @State private var errorText: String?
     @State private var choosingFile = false
+    /// True while an import is running off the main thread (key derivation can be slow).
+    @State private var importing = false
 
     var body: some View {
         NavigationStack {
@@ -228,8 +230,8 @@ struct IdentityPickerSheet: View {
             }
             Section { biometricPolicyPicker }
             Section {
-                Button("Import & Save") { InputClickFeedback.play(); importKey() }
-                    .disabled(importName.trimmingCharacters(in: .whitespaces).isEmpty || pastedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(importing ? "Importing\u{2026}" : "Import & Save") { InputClickFeedback.play(); importKey() }
+                    .disabled(importing || importName.trimmingCharacters(in: .whitespaces).isEmpty || pastedKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } footer: {
                 if let errorText { Text(errorText).foregroundStyle(.red) }
             }
@@ -249,20 +251,23 @@ struct IdentityPickerSheet: View {
             }
             return
         }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            errorText = KeyImportError.fileUnreadable.message
-            return
-        }
-        switch keyFileText(from: data) {
-        case .success(let text):
-            pastedKey = text
-            if importName.trimmingCharacters(in: .whitespaces).isEmpty {
-                importName = importedKeyName(fromFileName: url.lastPathComponent)
+        // Read off the main thread, and at most the size limit plus one byte, so a huge
+        // or slow (cloud-backed) file never blocks the UI or fills memory.
+        Task {
+            let outcome = await Task.detached { () -> Result<String, KeyImportError> in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return readKeyFile(at: url)
+            }.value
+            switch outcome {
+            case .success(let text):
+                pastedKey = text
+                if importName.trimmingCharacters(in: .whitespaces).isEmpty {
+                    importName = importedKeyName(fromFileName: url.lastPathComponent)
+                }
+            case .failure(let problem):
+                errorText = problem.message
             }
-        case .failure(let problem):
-            errorText = problem.message
         }
     }
 
@@ -283,13 +288,26 @@ struct IdentityPickerSheet: View {
 
     private func importKey() {
         errorText = nil
-        do {
-            let id = try AppStores.shared.identities.importIdentity(
-                displayName: importName.trimmingCharacters(in: .whitespaces),
-                openssh: pastedKey, passphrase: passphrase.isEmpty ? nil : passphrase,
-                biometricPolicy: biometricPolicy, now: Date())
-            onPick(id); dismiss()
-        } catch { errorText = friendly(error) }
+        importing = true
+        let service = AppStores.shared.identities
+        let name = importName.trimmingCharacters(in: .whitespaces)
+        let key = pastedKey
+        let pass = passphrase.isEmpty ? nil : passphrase
+        let policy = biometricPolicy
+        // Key derivation (bcrypt, scrypt) can take seconds: keep it off the main thread.
+        Task {
+            let result = await Task.detached { () -> Result<Identity, Error> in
+                Result {
+                    try service.importIdentity(displayName: name, openssh: key, passphrase: pass,
+                                               biometricPolicy: policy, now: Date())
+                }
+            }.value
+            importing = false
+            switch result {
+            case .success(let id): onPick(id); dismiss()
+            case .failure(let error): errorText = friendly(error)
+            }
+        }
     }
 
     /// User-facing message for a service error.

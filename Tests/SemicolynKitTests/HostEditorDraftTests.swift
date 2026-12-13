@@ -9,9 +9,34 @@ final class HostEditorDraftTests: XCTestCase {
         HostEditorSnapshot(host: host, usePassword: use, passwordText: text)
     }
 
-    func testUntouchedNewHostHasNoChanges() {
-        let h = Host(id: UUID(), label: "", hostName: "")
-        XCTAssertFalse(hostEditorHasChanges(initial: snapshot(h), current: snapshot(h)))
+    /// The editor's real starting path: the working host IS the snapshot's host, so an
+    /// untouched form compares clean (two separately built blank hosts never would, as
+    /// their ids differ).
+    func testUntouchedNewHostFromTheRealFactoryHasNoChanges() {
+        let start = HostEditorSnapshot.forNewHost()
+        let current = HostEditorSnapshot(host: start.host, usePassword: start.usePassword, passwordText: "")
+        XCTAssertFalse(hostEditorHasChanges(initial: start, current: current))
+        XCTAssertEqual(start.host.label, "")
+        XCTAssertEqual(start.host.hostName, "")
+        // Why the shared id matters: a second blank draft is a different host.
+        XCTAssertTrue(hostEditorHasChanges(initial: HostEditorSnapshot.forNewHost(),
+                                           current: HostEditorSnapshot.forNewHost()))
+    }
+
+    func testDuplicateTemplateOpensCleanAndKeepsItsFields() {
+        let template = Host(id: UUID(), label: "web copy", hostName: "w.example.com")
+        let start = HostEditorSnapshot.forNewHost(template: template)
+        XCTAssertEqual(start.host, template)
+        XCTAssertFalse(hostEditorHasChanges(initial: start, current: start))
+    }
+
+    func testEditingAHostWithASavedPasswordStartsWithTheToggleOn() {
+        var h = Host(id: UUID(), label: "web", hostName: "w")
+        XCTAssertFalse(HostEditorSnapshot.forEditing(h).usePassword)
+        h.passwordRef = .explicit(h.id)
+        let start = HostEditorSnapshot.forEditing(h)
+        XCTAssertTrue(start.usePassword)
+        XCTAssertFalse(hostEditorHasChanges(initial: start, current: start))
     }
 
     func testTypingANameIsAChange() {

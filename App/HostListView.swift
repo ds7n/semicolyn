@@ -47,6 +47,9 @@ struct HostListView: View {
     @State private var quickConnectHost: Host?
     /// Non-nil when saving the quick-connect host failed (shown in an alert).
     @State private var quickConnectError: String?
+    /// A save failure raised while the sheet is closing, shown once it is gone (an alert
+    /// raised during a sheet's dismissal is dropped).
+    @State private var pendingQuickConnectError: String?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -54,6 +57,15 @@ struct HostListView: View {
             Group {
                 switch vm.load {
                 case .hosts: hostList
+                case .hostsStale:
+                    hostList.safeAreaInset(edge: .top) {
+                        Text("Couldn't refresh your hosts. Showing the last list.")
+                            .font(.footnote)
+                            .foregroundStyle(Color(theme.state.warning))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(.bar)
+                    }
                 case .empty: emptyState
                 case .unreadable: unreadableState
                 }
@@ -104,6 +116,10 @@ struct HostListView: View {
             // would drop the second).
             .sheet(isPresented: $showingQuickConnect, onDismiss: {
                 vm.reload()
+                if let message = pendingQuickConnectError {
+                    pendingQuickConnectError = nil
+                    quickConnectError = message
+                }
                 if let host = quickConnectHost {
                     quickConnectHost = nil
                     connectingHost = IdentifiableHost(host)
@@ -114,7 +130,7 @@ struct HostListView: View {
                         do {
                             quickConnectHost = try ConnectionViewModel.savedOrNewHost(for: target)
                         } catch {
-                            quickConnectError = "The host couldn't be saved, so semicolyn didn't connect. \(error.localizedDescription)"
+                            pendingQuickConnectError = "The host couldn't be saved, so semicolyn didn't connect. \(error.localizedDescription)"
                         }
                         showingQuickConnect = false
                     },
