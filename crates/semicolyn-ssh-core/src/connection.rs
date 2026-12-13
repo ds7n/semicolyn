@@ -80,6 +80,43 @@ fn outcome(result: russh::client::AuthResult) -> AuthOutcome {
     }
 }
 
+/// One prompt of a keyboard-interactive round.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardInteractivePrompt {
+    /// The text the server asks (for example "Password: " or "Verification code: ").
+    pub prompt: String,
+    /// Whether the answer may be shown as typed (false for secrets).
+    pub echo: bool,
+}
+
+/// One keyboard-interactive round as the server sent it.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct KeyboardInteractiveRequest {
+    /// The server's title for the round (often empty).
+    pub name: String,
+    /// The server's instructions for the round (often empty).
+    pub instructions: String,
+    /// The prompts to answer, in order. Never empty when the responder is asked.
+    pub prompts: Vec<KeyboardInteractivePrompt>,
+}
+
+/// Answers keyboard-interactive rounds. Swift implements it (shows a form and
+/// waits for the user); Rust tests use a double. Return one answer per prompt,
+/// or `None` when the user cancels. The answers are secrets: never log them.
+#[uniffi::export(with_foreign)]
+#[async_trait::async_trait]
+pub trait KeyboardInteractiveResponder: Send + Sync {
+    async fn respond(&self, request: KeyboardInteractiveRequest) -> Option<Vec<String>>;
+}
+
+/// Makes `answers` exactly `count` long (truncating extras, padding with empty
+/// strings). SSH drops the connection when the reply count differs from the
+/// prompt count, so a misbehaving responder must never cause a mismatch.
+pub(crate) fn fit_answers(mut answers: Vec<String>, count: usize) -> Vec<String> {
+    answers.resize(count, String::new());
+    answers
+}
+
 /// Sink for shell output and lifecycle. Swift implements it (forwarding into an
 /// AsyncStream); Linux tests use a Rust double. Methods are synchronous and MUST
 /// be fast/non-blocking, they run on the pump task.
@@ -102,6 +139,9 @@ pub struct ShellExit {
     /// Transport/protocol error message, when the channel failed.
     pub error: Option<String>,
 }
+
+/// The most keyboard-interactive rounds one attempt may run.
+const KEYBOARD_INTERACTIVE_MAX_ROUNDS: usize = 10;
 
 /// Commands the `ShellSession` sends to its owning pump task.
 enum ShellCommand {
@@ -139,6 +179,8 @@ pub(crate) struct ClientHandler {
     rejected: Arc<AtomicBool>,
     tier3_in_use: Arc<Mutex<Vec<String>>>,
     forwards: ForwardMap,
+    /// Pauses the handshake deadline while the user decides on the host key.
+    gate: Arc<PauseGate>,
 }
 
 /// What the trust delegate is shown for the host key a server presented, or None
@@ -170,7 +212,12 @@ impl client::Handler for ClientHandler {
             self.rejected.store(true, Ordering::SeqCst);
             return Ok(false);
         };
-        let trusted = self.verifier.verify(info).await;
+        // The user may take a while to compare the fingerprint: that time must not
+        // count against the network handshake deadline (see `with_pausable_timeout`).
+        let trusted = {
+            let _paused = self.gate.pause();
+            self.verifier.verify(info).await
+        };
         if !trusted {
             self.rejected.store(true, Ordering::SeqCst);
         }
@@ -428,6 +475,69 @@ impl Connection {
         Ok(AuthOutcome::Failure)
     }
 
+    /// Interactive keyboard-interactive authentication (PAM, 2FA, and servers
+    /// that offer no other method). Each server round is handed to `responder`
+    /// and its answers are sent back, for as many rounds as the server asks.
+    /// A zero-prompt round (an informational banner) is acknowledged without
+    /// asking. If the responder returns `None` (the user cancelled) the attempt
+    /// stops with `AuthOutcome::Failure`. Bounded to avoid a server that
+    /// prompts forever.
+    pub async fn authenticate_keyboard_interactive_with(
+        &self,
+        user: String,
+        responder: Arc<dyn KeyboardInteractiveResponder>,
+    ) -> Result<AuthOutcome, ConnectError> {
+        use russh::client::KeyboardInteractiveAuthResponse as Kir;
+        let mut handle = self.handle.lock().await;
+        let mut reply = handle
+            .authenticate_keyboard_interactive_start(user, None)
+            .await?;
+        for _ in 0..KEYBOARD_INTERACTIVE_MAX_ROUNDS {
+            match reply {
+                Kir::Success => return Ok(AuthOutcome::Success),
+                Kir::Failure {
+                    partial_success, ..
+                } => {
+                    return Ok(if partial_success {
+                        AuthOutcome::PartialSuccess
+                    } else {
+                        AuthOutcome::Failure
+                    });
+                }
+                Kir::InfoRequest {
+                    name,
+                    instructions,
+                    prompts,
+                } => {
+                    let count = prompts.len();
+                    let answers = if count == 0 {
+                        Vec::new()
+                    } else {
+                        let request = KeyboardInteractiveRequest {
+                            name,
+                            instructions,
+                            prompts: prompts
+                                .into_iter()
+                                .map(|p| KeyboardInteractivePrompt {
+                                    prompt: p.prompt,
+                                    echo: p.echo,
+                                })
+                                .collect(),
+                        };
+                        match responder.respond(request).await {
+                            Some(answers) => fit_answers(answers, count),
+                            None => return Ok(AuthOutcome::Failure),
+                        }
+                    };
+                    reply = handle
+                        .authenticate_keyboard_interactive_respond(answers)
+                        .await?;
+                }
+            }
+        }
+        Ok(AuthOutcome::Failure)
+    }
+
     /// Open a local (direct-tcpip) port forward: bind `local_host:local_port`
     /// on the device and tunnel each accepted connection to
     /// `remote_host:remote_port` through the SSH session. Pass `local_port` 0
@@ -561,7 +671,7 @@ impl Connection {
         verifier: Arc<dyn HostKeyVerifier>,
     ) -> Result<Arc<Connection>, ConnectError> {
         let host_label = format!("{target_host}:{target_port}");
-        let (config, handler, tier3_in_use, rejected, forwards) = prepare(
+        let (config, handler, tier3_in_use, rejected, forwards, gate) = prepare(
             host_label,
             allow_legacy,
             allow_deprecated,
@@ -581,9 +691,16 @@ impl Connection {
 
         // Same handshake bound as the direct path (see `connect_core`).
         let connect_fut = client::connect_stream(config, stream, handler);
-        let handle = match tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_fut).await {
-            Ok(result) => map_handshake(result, &rejected)?,
-            Err(_elapsed) => return Err(ConnectError::Timeout),
+        let handle = match with_pausable_timeout(
+            HANDSHAKE_TIMEOUT,
+            HOST_KEY_DECISION_TIMEOUT,
+            gate.subscribe(),
+            connect_fut,
+        )
+        .await
+        {
+            Some(result) => map_handshake(result, &rejected)?,
+            None => return Err(ConnectError::Timeout),
         };
 
         // Keep every hop closer to the device alive: their transports carry ours.
@@ -739,6 +856,7 @@ type Prepared = (
     Arc<Mutex<Vec<String>>>,
     Arc<AtomicBool>,
     ForwardMap,
+    Arc<PauseGate>,
 );
 
 /// SSH keepalive policy, mirroring OpenSSH's `ServerAliveInterval` /
@@ -770,6 +888,82 @@ impl Default for KeepaliveConfig {
 /// session timers so a black-hole host fails fast instead of waiting out the
 /// (much longer) session inactivity backstop.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The longest the handshake deadline stays paused while the user decides on a
+/// host key. Generous (a person compares a fingerprint against another device),
+/// but bounded so an abandoned prompt cannot hold a half-open connection forever.
+const HOST_KEY_DECISION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Lets the host-key verifier pause the handshake deadline while a person decides.
+/// The paused flag is a watch channel so `with_pausable_timeout` wakes on changes.
+pub(crate) struct PauseGate {
+    paused: tokio::sync::watch::Sender<bool>,
+}
+
+impl PauseGate {
+    fn new() -> Self {
+        PauseGate {
+            paused: tokio::sync::watch::Sender::new(false),
+        }
+    }
+
+    /// Pauses the deadline until the returned guard is dropped (also on cancel).
+    fn pause(&self) -> PauseGuard<'_> {
+        self.paused.send_replace(true);
+        PauseGuard(self)
+    }
+
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.paused.subscribe()
+    }
+}
+
+/// Resumes the deadline when dropped.
+struct PauseGuard<'a>(&'a PauseGate);
+
+impl Drop for PauseGuard<'_> {
+    fn drop(&mut self) {
+        self.0.paused.send_replace(false);
+    }
+}
+
+/// Runs `fut` with a `budget` that only runs down while `paused` is false. While
+/// paused, a separate `max_pause` allowance applies instead. `None` means a
+/// deadline expired. The future keeps being polled while paused (it is the thing
+/// waiting on the user), so the decision is never lost.
+///
+/// This bounds the network phases (TCP connect, key exchange, the rest of the
+/// handshake) by `budget` in total without charging them for the time a person
+/// spends comparing the host-key fingerprint.
+async fn with_pausable_timeout<F: std::future::Future>(
+    budget: std::time::Duration,
+    max_pause: std::time::Duration,
+    mut paused: tokio::sync::watch::Receiver<bool>,
+    fut: F,
+) -> Option<F::Output> {
+    tokio::pin!(fut);
+    let mut budget_left = budget;
+    let mut pause_left = max_pause;
+    loop {
+        let is_paused = *paused.borrow_and_update();
+        let limit = if is_paused { pause_left } else { budget_left };
+        let started = tokio::time::Instant::now();
+        tokio::select! {
+            out = &mut fut => return Some(out),
+            () = tokio::time::sleep(limit) => return None,
+            changed = paused.changed() => {
+                let spent = started.elapsed();
+                let left = if is_paused { &mut pause_left } else { &mut budget_left };
+                *left = left.saturating_sub(spent);
+                if changed.is_err() {
+                    // The gate is gone, so the state can no longer change: just
+                    // finish out the current allowance.
+                    return tokio::time::timeout(*left, &mut fut).await.ok();
+                }
+            }
+        }
+    }
+}
 
 /// Session inactivity backstop used when keepalives are disabled (interval 0):
 /// there is no keepalive window to derive a bound from, so fall back to a fixed
@@ -837,15 +1031,17 @@ fn prepare(
         ..Default::default()
     });
 
+    let gate = Arc::new(PauseGate::new());
     let handler = ClientHandler {
         host_label,
         verifier,
         rejected: rejected.clone(),
         tier3_in_use: tier3_in_use.clone(),
         forwards: forwards.clone(),
+        gate: gate.clone(),
     };
 
-    (config, handler, tier3_in_use, rejected, forwards)
+    (config, handler, tier3_in_use, rejected, forwards, gate)
 }
 
 /// Maps a russh connect result to our error model: when the handshake failed
@@ -896,7 +1092,7 @@ async fn connect_core_with_timeout(
     handshake_timeout: std::time::Duration,
     verifier: Arc<dyn HostKeyVerifier>,
 ) -> Result<Connection, ConnectError> {
-    let (config, handler, tier3_in_use, rejected, forwards) = prepare(
+    let (config, handler, tier3_in_use, rejected, forwards, gate) = prepare(
         addr.clone(),
         allow_legacy,
         allow_deprecated,
@@ -923,9 +1119,16 @@ async fn connect_core_with_timeout(
         )?;
         Ok::<_, ConnectError>((handle, peer_ip))
     };
-    let (handle, peer_ip) = match tokio::time::timeout(handshake_timeout, connect_fut).await {
-        Ok(result) => result?,
-        Err(_elapsed) => return Err(ConnectError::Timeout),
+    let (handle, peer_ip) = match with_pausable_timeout(
+        handshake_timeout,
+        HOST_KEY_DECISION_TIMEOUT,
+        gate.subscribe(),
+        connect_fut,
+    )
+    .await
+    {
+        Some(result) => result?,
+        None => return Err(ConnectError::Timeout),
     };
 
     Ok(Connection {
@@ -1185,5 +1388,165 @@ mod tests {
             ),
             other => panic!("expected ConnectError::Transport, got {other:?}"),
         }
+    }
+
+    // --- with_pausable_timeout: host-key decision time is not handshake time --
+
+    use tokio::sync::watch;
+
+    /// A future that pauses the gate for `decision`, then yields `value`, after
+    /// `before` of unpaused work. Models connect -> user decides -> finish kex.
+    async fn paused_decision(
+        gate: Arc<PauseGate>,
+        before: Duration,
+        decision: Duration,
+        after: Duration,
+    ) -> &'static str {
+        tokio::time::sleep(before).await;
+        {
+            let _paused = gate.pause();
+            tokio::time::sleep(decision).await;
+        }
+        tokio::time::sleep(after).await;
+        "done"
+    }
+
+    #[tokio::test]
+    async fn a_decision_longer_than_the_budget_does_not_time_out() {
+        let gate = Arc::new(PauseGate::new());
+        let out = with_pausable_timeout(
+            Duration::from_millis(150),
+            Duration::from_secs(5),
+            gate.subscribe(),
+            paused_decision(
+                gate.clone(),
+                Duration::from_millis(20),
+                Duration::from_millis(600),
+                Duration::from_millis(20),
+            ),
+        )
+        .await;
+        assert_eq!(out, Some("done"));
+    }
+
+    #[tokio::test]
+    async fn slow_network_work_outside_the_decision_still_times_out() {
+        let gate = Arc::new(PauseGate::new());
+        let out = with_pausable_timeout(
+            Duration::from_millis(150),
+            Duration::from_secs(5),
+            gate.subscribe(),
+            // 100ms before + 100ms after = 200ms of unpaused work > 150ms budget,
+            // even though the 300ms decision itself is free.
+            paused_decision(
+                gate.clone(),
+                Duration::from_millis(100),
+                Duration::from_millis(300),
+                Duration::from_millis(100),
+            ),
+        )
+        .await;
+        assert_eq!(out, None);
+    }
+
+    #[tokio::test]
+    async fn work_with_no_decision_times_out_at_the_budget() {
+        let (_tx, rx) = watch::channel(false);
+        let started = tokio::time::Instant::now();
+        let out = with_pausable_timeout(
+            Duration::from_millis(100),
+            Duration::from_secs(5),
+            rx,
+            std::future::pending::<()>(),
+        )
+        .await;
+        assert_eq!(out, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_decision_times_out_at_the_pause_bound() {
+        let gate = Arc::new(PauseGate::new());
+        let started = tokio::time::Instant::now();
+        let out = with_pausable_timeout(
+            Duration::from_secs(60),
+            Duration::from_millis(150),
+            gate.subscribe(),
+            paused_decision(
+                gate.clone(),
+                Duration::from_millis(0),
+                Duration::from_secs(30),
+                Duration::from_millis(0),
+            ),
+        )
+        .await;
+        assert_eq!(out, None);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "must stop at the 150ms pause bound, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_paused_decision_resumes_the_deadline() {
+        // The guard resumes on drop, so a verifier cancelled mid-decision cannot
+        // leave the deadline paused forever.
+        let gate = PauseGate::new();
+        let rx = gate.subscribe();
+        {
+            let _guard = gate.pause();
+            assert!(*rx.borrow());
+        }
+        assert!(!*rx.borrow());
+    }
+
+    /// Verifier that decides only after `delay` (a person comparing fingerprints).
+    struct SlowTrust(Duration);
+    #[async_trait::async_trait]
+    impl HostKeyVerifier for SlowTrust {
+        async fn verify(&self, _info: HostKeyInfo) -> bool {
+            tokio::time::sleep(self.0).await;
+            true
+        }
+    }
+
+    /// End to end against the sshd fixture: the host-key decision takes 4x the
+    /// handshake timeout and the connect still succeeds.
+    #[tokio::test]
+    async fn slow_host_key_decision_does_not_fail_the_connect() {
+        let Ok(addr) = std::env::var("SEMICOLYN_TEST_SSHD") else {
+            eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+            return;
+        };
+        let conn = connect_core_with_timeout(
+            addr,
+            false,
+            false,
+            KeepaliveConfig::default(),
+            Duration::from_secs(2),
+            Arc::new(SlowTrust(Duration::from_secs(8))),
+        )
+        .await
+        .expect("a slow decision must not surface as Timeout");
+        assert!(conn.tier3_in_use().is_empty());
+    }
+
+    // --- fit_answers: reply count must equal prompt count -----------------------
+
+    #[test]
+    fn fit_answers_keeps_an_exact_list() {
+        assert_eq!(fit_answers(vec!["a".into(), "b".into()], 2), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn fit_answers_pads_a_short_list_with_empty_answers() {
+        assert_eq!(fit_answers(vec!["a".into()], 3), vec!["a", "", ""]);
+        assert_eq!(fit_answers(vec![], 1), vec![""]);
+    }
+
+    #[test]
+    fn fit_answers_truncates_a_long_list() {
+        assert_eq!(fit_answers(vec!["a".into(), "b".into()], 1), vec!["a"]);
     }
 }
