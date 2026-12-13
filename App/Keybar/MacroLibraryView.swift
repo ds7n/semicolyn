@@ -5,8 +5,9 @@ import SemicolynKit
 
 /// The macro library (Settings → Macros): a searchable list of every macro.
 /// Two modes via `onPick`:
-///   - nil → **library**: add a macro to the bar as a macro key, delete (swipe; a
-///     macro that keybar keys use asks first), create new.
+///   - nil → **library**: tap a macro to edit it, pin it to the bar as a macro key
+///     (a pinned one shows "On keybar"), delete (swipe; a macro that keybar keys use
+///     asks first), create new.
 ///   - non-nil → **picker** (from a gesture-key binding row): tapping a macro
 ///     returns it to the caller.
 /// "+ New macro" opens the creation flow in both modes (keybar-customization spec
@@ -16,11 +17,13 @@ struct MacroLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     var onPick: ((Macro) -> Void)?
     /// Show a trailing Done: true when presented as its own sheet (the ⇧⌘P
-    /// launcher, Keybar > Add Macro Key), false when pushed from Settings.
+    /// launcher, Keybar > Add > Pin Existing Macro), false when pushed from Settings.
     var showsDoneButton = false
 
     @State private var search = ""
     @State private var creating = false
+    /// The macro open in the editor (library mode: tapping a row).
+    @State private var editing: Macro?
     /// A swipe-deleted macro that keybar keys still use, awaiting confirmation.
     @State private var pendingDelete: Macro?
 
@@ -68,6 +71,9 @@ struct MacroLibraryView: View {
         } message: { macro in
             Text(macroDeleteUsageMessage(keyCount: store.settings.keyCount(using: macro.id)))
         }
+        .sheet(item: $editing) { macro in
+            NavigationStack { MacroCreationView(store: store, editing: macro) }
+        }
         .sheet(isPresented: $creating) {
             NavigationStack {
                 MacroCreationView(store: store) { macro in
@@ -83,15 +89,25 @@ struct MacroLibraryView: View {
             Button { onPick?(macro); dismiss() } label: { label(macro) }
         } else {
             HStack {
-                label(macro)
+                Button { editing = macro } label: { label(macro) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Edit")
                 Spacer()
-                Button {
-                    store.appendToMiddle(.pinnedMacro(macro.id))
-                } label: {
-                    Image(systemName: "plus.circle")
+                if store.settings.isPinned(macro.id) {
+                    // Already a key on the bar: say so instead of a + that does nothing.
+                    Label("On keybar", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        InputClickFeedback.play()
+                        store.appendToMiddle(.pinnedMacro(macro.id))
+                    } label: {
+                        Image(systemName: "plus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Add \(macro.name) to the keybar as a macro key")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Add \(macro.name) as a macro key")
             }
         }
     }

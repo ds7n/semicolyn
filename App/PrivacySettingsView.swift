@@ -70,15 +70,16 @@ struct PrivacySettingsView: View {
                                     isPresented: $confirming, titleVisibility: .visible) {
                     Button("Clear", role: .destructive) {
                         InputClickFeedback.play()
-                        do {
-                            try AppStores.shared.purgePredictorLearned()
-                            // The live engine's reset is queued on its actor, so reading it
-                            // back now could race; a successful purge leaves nothing learned.
-                            learnedWords = .count(0)
-                        } catch {
-                            Task { await refreshLearnedWords() }
+                        Task {
+                            do {
+                                // Resets the live engine, waits for it, then deletes the file.
+                                try await AppStores.shared.purgePredictorLearned()
+                                learnedWords = .count(0)
+                            } catch {
+                                await refreshLearnedWords()
+                            }
+                            purged = true
                         }
-                        purged = true
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {

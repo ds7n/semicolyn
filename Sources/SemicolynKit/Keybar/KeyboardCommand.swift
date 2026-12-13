@@ -3,14 +3,13 @@
 
 /// A hardware-keyboard command action. Each maps to a `UIKeyCommand` in the App
 /// tier and routes to a connection/UI action (external-keyboard spec
-/// "Cmd-shortcut map"). `switchWindow` carries its 1-9 target.
+/// "Cmd-shortcut map"). The window and pane commands drive plain tmux (see
+/// `requiresTmux`); close-window, switch-to-window-N and previous-pane are not offered
+/// because tmux has no private binding for them (the launch line is at its length limit).
 public enum KeyboardCommand: Equatable, Hashable, Sendable {
     case newWindow
-    case closeWindow
-    case switchWindow(Int)
     case prevWindow
     case nextWindow
-    case prevPane
     case nextPane
     case splitVertical
     case splitHorizontal
@@ -24,6 +23,21 @@ public enum KeyboardCommand: Equatable, Hashable, Sendable {
     case openLauncher
     case settings
     case tips
+}
+
+extension KeyboardCommand {
+    /// Whether the command only does something while tmux is on screen: the window and
+    /// pane commands send tmux's private bindings. Without tmux they would do nothing,
+    /// so they are neither registered nor listed.
+    public var requiresTmux: Bool {
+        switch self {
+        case .newWindow, .prevWindow, .nextWindow, .nextPane, .splitVertical, .splitHorizontal:
+            return true
+        case .clearScreen, .copy, .paste, .newConnection, .reconnect, .disconnect,
+             .openLauncher, .settings, .tips:
+            return false
+        }
+    }
 }
 
 /// A hardware-keyboard chord: the bound character plus its modifier flags. Cmd is
@@ -71,16 +85,13 @@ public struct KeyboardCommandSpec: Equatable, Sendable {
 
 /// The authoritative hardware-keyboard shortcut map. The App tier registers a
 /// `UIKeyCommand` per entry; `command(for:)` resolves an incoming chord. Split
-/// actions appear twice (the `⌘D`/`⌘|` and `⇧⌘D`/`⌘-` aliases). The `⌘1…⌘9`
-/// window switches are expanded to nine entries so each binds individually.
+/// actions appear twice (the `⌘D`/`⌘|` and `⇧⌘D`/`⌘-` aliases).
 public enum KeyboardCommandCatalog {
     public static let all: [KeyboardCommandSpec] = {
-        var entries: [KeyboardCommandSpec] = [
+        let entries: [KeyboardCommandSpec] = [
             cmd("t", .newWindow, "New Window"),
-            cmd("w", .closeWindow, "Close Window"),
             chord(KeyboardChord(input: "[", command: true, shift: true), .prevWindow, "Previous Window"),
             chord(KeyboardChord(input: "]", command: true, shift: true), .nextWindow, "Next Window"),
-            cmd("[", .prevPane, "Previous Pane"),
             cmd("]", .nextPane, "Next Pane"),
             cmd("d", .splitVertical, "Split Right"),
             cmd("|", .splitVertical, "Split Right"),
@@ -96,19 +107,30 @@ public enum KeyboardCommandCatalog {
             cmd(",", .settings, "Settings"),
             cmd("?", .tips, "Tips & Gestures"),
         ]
-        for n in 1...9 {
-            entries.append(cmd(String(n), .switchWindow(n), "Switch to Window \(n)"))
-        }
         return entries
     }()
 
     /// The entries the App registers as its own shortcuts: everything except `⌘C` and
-    /// `⌘V`. Those stay with UIKit's standard `copy:`/`paste:` on the terminal view, and
-    /// a system paste reads the clipboard without iOS's "Allow Paste" prompt, which an
-    /// app shortcut reading `UIPasteboard` itself triggers. The full `all` list still
-    /// feeds the Tips and Settings shortcut tables.
-    public static let appRegistered: [KeyboardCommandSpec] =
-        all.filter { $0.command != .copy && $0.command != .paste }
+    /// `⌘V`, and, while tmux is not on screen, the tmux-only ones (so the ⌘-hold overlay
+    /// lists only what works). `⌘C`/`⌘V` stay with UIKit's standard `copy:`/`paste:` on
+    /// the terminal view, and a system paste reads the clipboard without iOS's "Allow
+    /// Paste" prompt, which an app shortcut reading `UIPasteboard` itself triggers. The
+    /// full `all` list still feeds the Tips and Settings shortcut tables.
+    public static func appRegistered(tmuxOnScreen: Bool) -> [KeyboardCommandSpec] {
+        all.filter { spec in
+            spec.command != .copy && spec.command != .paste
+                && (tmuxOnScreen || !spec.command.requiresTmux)
+        }
+    }
+
+    /// The entries Tips and Settings > Keyboard list, in catalog order. `tmuxOnScreen`:
+    /// true shows every shortcut, false hides the tmux-only ones, and nil (Settings
+    /// opened with no session) shows them all too, since they will apply once a tmux
+    /// session is on screen.
+    public static func listed(tmuxOnScreen: Bool?) -> [KeyboardCommandSpec] {
+        guard tmuxOnScreen == false else { return all }
+        return all.filter { !$0.command.requiresTmux }
+    }
 
     /// Resolves an incoming chord to its action, or nil if unbound.
     public static func command(for chord: KeyboardChord) -> KeyboardCommand? {

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
+import Combine
 import SwiftUI
 import SwiftTerm
 import UIKit
@@ -766,8 +767,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     func perform(_ command: KeyboardCommand) {
         DebugLog.shared.log(.input, "input:command \(command)")
         switch command {
-        case .newWindow, .closeWindow, .switchWindow, .prevWindow, .nextWindow,
-             .prevPane, .nextPane, .splitVertical, .splitHorizontal:
+        case .newWindow, .prevWindow, .nextWindow, .nextPane, .splitVertical, .splitHorizontal:
             let action = keyboardTmuxAction(for: command, plainTmuxAttached: plainTmux != nil)
             DebugLog.shared.log(.tmux, decisionLine(
                 "input:shortcut",
@@ -935,6 +935,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                                     tmuxSessionName: plainTmux != nil ? tmuxSessionNameForConnection : nil,
                                     showsTmux: true),
             hostLabel: host.label,
+            tmuxOnScreen: tmuxOnScreen,
             onReconnect: { [weak self] in self?.reconnect() },
             onDisconnect: { [weak self] in self?.disconnect() })
     }
@@ -957,6 +958,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         guard sessionEnd == nil else { return }   // an ended session takes no input
         keyboardFocusRequestToken &+= 1
         DebugLog.shared.log(.input, "key:requestKeyboardFocus token=\(keyboardFocusRequestToken)")
+    }
+
+    /// Lowers the software keyboard (the keybar's Hide keyboard key). The terminal gives
+    /// up first responder, which also takes the keybar with it; a tap on the terminal makes
+    /// it first responder again (`keyboardRestoreAction`), so the keyboard is never lost.
+    func hideKeyboard() {
+        DebugLog.shared.log(.input, "key:hideKeyboard isFirstResponder=\(mountedTerminalView?.isFirstResponder ?? false)")
+        mountedTerminalView?.resignFirstResponder()
     }
 
     // MARK: - Teardown
@@ -2593,16 +2602,67 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         updateLearningPause()
     }
 
+    /// The pause in effect right now (suggestions off, tmux title, or the terminal's own
+    /// alternate screen).
+    private func currentLearningPause() -> LearningPause? {
+        let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
+        return resolvedLearningPause(tmuxAttached: plainTmux != nil,
+                                     titlePause: titleLearningPause,
+                                     alternateScreen: alternate,
+                                     suggestionsShown: suggestionsShown)
+    }
+
     /// Resolve the pause for this session (tmux title, or the terminal's own alternate
     /// screen without tmux) and send it to the predictor when it changed.
     private func updateLearningPause() {
-        let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
-        let pause = resolvedLearningPause(tmuxAttached: plainTmux != nil,
-                                          titlePause: titleLearningPause,
-                                          alternateScreen: alternate)
+        let pause = currentLearningPause()
         guard let predictor, pause != appliedLearningPause else { return }
         appliedLearningPause = pause
         Task { await predictor.setLearningPause(pause) }
+    }
+
+    /// "Show suggestions" (Settings > Keyboard). Off hides the strip and, through the
+    /// `.suggestionsOff` learning pause, stops all learning.
+    private var suggestionsShown: Bool {
+        AppStores.shared.keybarSettings.settings.showSuggestions
+    }
+
+    /// Watches the "Show suggestions" setting for the life of this view model. Driven by the
+    /// store itself, not by a view, so turning suggestions off in Settings stops learning at
+    /// once even while the keyboard (and so the keybar's views) is hidden.
+    private var suggestionsObserver: AnyCancellable?
+
+    private func observeSuggestionsSetting() {
+        guard suggestionsObserver == nil else { return }
+        suggestionsObserver = AppStores.shared.keybarSettings.$settings
+            .map(\.showSuggestions)
+            .removeDuplicates()
+            .dropFirst()
+            // `@Published` emits before the value is stored; hop to the next main-queue turn
+            // so `suggestionsShown` reads the new value.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.suggestionsSettingChanged() }
+            }
+    }
+
+    /// The "Show suggestions" setting changed. Applies the learning pause at once and,
+    /// when turned off, drops any chips on screen.
+    private func suggestionsSettingChanged() {
+        DebugLog.shared.log(.predictor, "predictor:suggestions shown=\(suggestionsShown)")
+        // A toggle is a context break: words typed on either side of it must not join into
+        // one learned line (words typed while off must never be recorded after turning on).
+        pendingLineTokens.removeAll(keepingCapacity: true)
+        acceptedThisLine.removeAll()
+        lineSegmentRows.reset()
+        passwordDetector.resetLine()
+        predictorLineGeneration += 1
+        updateLearningPause()
+        if suggestionsShown {
+            refreshPredictorSuggestions()
+        } else {
+            clearPredictorChips()
+        }
     }
 
     /// The mounted terminal's mouse reporting changed (`TerminalScreen`'s mode hook). Only
@@ -2656,7 +2716,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// completes against the correct engine even as teardown proceeds.
     func flushPredictor() {
         guard let predictor, let learnedStore else { return }
-        Task { let s = await predictor.snapshotState(); try? learnedStore.save(s) }
+        let generation = AppStores.shared.predictorPurgeGeneration
+        Task {
+            let s = await predictor.snapshotState()
+            // A purge since the snapshot was requested: the snapshot may hold cleared words.
+            guard generation == AppStores.shared.predictorPurgeGeneration else { return }
+            try? learnedStore.save(s)
+        }
     }
 
     /// On app-background, suspend the live mosh session (Ctrl-^ Ctrl-Z), capture the
@@ -2729,9 +2795,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// one, so a panic-purge triggered from Settings, even mid-session, clears the
     /// in-memory learned state before the on-disk store is deleted. Not registered
     /// in private mode (nothing learned to reset).
-    func purgeLearnedEngine() {
+    func purgeLearnedEngine() async {
         DebugLog.shared.log(.predictor, "predictor:purge")
-        Task { [predictor] in await predictor?.purgeLearned() }
+        await predictor?.purgeLearned()
     }
 
     /// `PredictorPurgeable`: the running engine's learned word count, for the
@@ -2751,7 +2817,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// registration handles the live engine, so this convenience wrapper has no
     /// caller yet.
     func panicPurge() {
-        try? AppStores.shared.purgePredictorLearned()
+        Task { try? await AppStores.shared.purgePredictorLearned() }
     }
 
     /// Per-host session policy every entry point must apply before input flows: the
@@ -2781,6 +2847,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// private mode ("Don't learn from my typing") is on for this host.
     private func startPredictor(host: Host, defaults: Defaults, entry: String) {
         predictorMissingLogged = false
+        observeSuggestionsSetting()
         // Whichever predictor this builds starts unpaused: bring it to the current pause
         // (e.g. a resume that lands inside a full-screen program).
         defer {
@@ -2816,12 +2883,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return
         }
         learnedStore = store
+        let pause = currentLearningPause()   // built already paused if suggestions are off
         predictor = PredictorActor(engine: PredictorEngine(
             learned: learned,
             english: AppStores.shared.englishDictionary(),
             commands: AppStores.shared.commandTree(),
             filter: AppStores.shared.predictorTokenFilter(),
-            englishTrigrams: AppStores.shared.englishTrigrams()))
+            englishTrigrams: AppStores.shared.englishTrigrams(),
+            learningPause: pause), learningPause: pause)
         // Register as the session a Settings-triggered panic-purge should reset.
         AppStores.shared.activePredictorSession = self
     }
@@ -2965,8 +3034,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
         let committedTokens = tracker.observe(bytes, source: source)
-        for committed in committedTokens {
-            pendingLineTokens.append(committed)
+        // Nothing is gathered for learning while suggestions are off.
+        if suggestionsShown {
+            for committed in committedTokens {
+                pendingLineTokens.append(committed)
+            }
         }
         // Secret-exclusion drop-gate trace (audit 2026-07-19: these gates were previously
         // invisible). Log ONLY when this chunk actually dropped something, and the DELTA
@@ -3068,6 +3140,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         acceptedThisLine.removeAll()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
+        guard suggestionsShown else {
+            // No hand-off at all while suggestions are off (and no token count logged).
+            DebugLog.shared.log(.predictor, "predictor:record paused=suggestionsOff")
+            return
+        }
         // Learn only if the echo check confirms AND the line was not opted out (L4a);
         // the engine still folds echo/opt-out/L5 into the L7 confidence tier.
         guard !optedOut, learn else {
@@ -3092,7 +3169,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
 
     private func refreshPredictorSuggestions() {
-        guard let predictor else { clearPredictorChips(); return }
+        guard let predictor, suggestionsShown else { clearPredictorChips(); return }
         let line = tracker.line
         let prefix = tracker.current
         let optedOut = tracker.lineOptedOut

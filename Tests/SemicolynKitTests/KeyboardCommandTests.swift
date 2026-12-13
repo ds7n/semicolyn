@@ -19,8 +19,16 @@ final class KeyboardCommandTests: XCTestCase {
         XCTAssertEqual(resolve(command: "t"), .newWindow)
     }
 
-    func testCloseWindowIsCommandW() {
-        XCTAssertEqual(resolve(command: "w"), .closeWindow)
+    /// ⌘W, ⌘1 to ⌘9 and ⌘[ were listed but did nothing (no private tmux binding), so
+    /// they are unbound now rather than advertised.
+    func testShortcutsWithNoActionAreNotInTheCatalog() {
+        XCTAssertNil(resolve(command: "w"))
+        XCTAssertNil(resolve(command: "["))
+        for n in 1...9 { XCTAssertNil(resolve(command: String(n)), "⌘\(n)") }
+        let titles = KeyboardCommandCatalog.all.map(\.title)
+        XCTAssertFalse(titles.contains("Close Window"))
+        XCTAssertFalse(titles.contains("Previous Pane"))
+        XCTAssertFalse(titles.contains { $0.hasPrefix("Switch to Window") })
     }
 
     func testSettingsIsCommandComma() {
@@ -33,8 +41,8 @@ final class KeyboardCommandTests: XCTestCase {
 
     func testDisconnectIsShiftCommandW() {
         XCTAssertEqual(resolve(command: "w", shift: true), .disconnect)
-        // ⌘W (no shift) is still Close Window: the two do not collide.
-        XCTAssertEqual(resolve(command: "w"), .closeWindow)
+        // ⌘W (no shift) is unbound: it does not collide with Disconnect.
+        XCTAssertNil(resolve(command: "w"))
     }
 
     func testDisconnectHudTitle() {
@@ -61,20 +69,6 @@ final class KeyboardCommandTests: XCTestCase {
         XCTAssertEqual(resolve(command: "p", shift: true), .openLauncher)
     }
 
-    // MARK: - Window numbers (boundary values 1 and 9; 0 unbound)
-
-    func testSwitchWindowOne() {
-        XCTAssertEqual(resolve(command: "1"), .switchWindow(1))
-    }
-
-    func testSwitchWindowNine() {
-        XCTAssertEqual(resolve(command: "9"), .switchWindow(9))
-    }
-
-    func testZeroIsNotAWindowShortcut() {
-        XCTAssertNil(resolve(command: "0"))
-    }
-
     // MARK: - Prev/next disambiguation by shift
 
     func testPrevNextWindowUseShiftBracket() {
@@ -82,8 +76,7 @@ final class KeyboardCommandTests: XCTestCase {
         XCTAssertEqual(resolve(command: "]", shift: true), .nextWindow)
     }
 
-    func testPrevNextPaneUsePlainBracket() {
-        XCTAssertEqual(resolve(command: "["), .prevPane)
+    func testNextPaneUsesPlainRightBracket() {
         XCTAssertEqual(resolve(command: "]"), .nextPane)
     }
 
@@ -129,8 +122,8 @@ final class KeyboardCommandTests: XCTestCase {
         // (⌘F/find is intentionally absent, deferred, see the external-keyboard spec.)
         let actions = Set(KeyboardCommandCatalog.all.map(\.command))
         let expected: Set<KeyboardCommand> = [
-            .newWindow, .closeWindow, .switchWindow(1), .prevWindow, .nextWindow,
-            .prevPane, .nextPane, .splitVertical, .splitHorizontal,
+            .newWindow, .prevWindow, .nextWindow,
+            .nextPane, .splitVertical, .splitHorizontal,
             .clearScreen, .copy, .paste, .newConnection, .reconnect, .disconnect,
             .openLauncher, .settings, .tips,
         ]
@@ -144,27 +137,56 @@ final class KeyboardCommandTests: XCTestCase {
     func testAppRegisteredLeavesCopyAndPasteToTheSystem() {
         // ⌘V must reach the terminal's standard `paste:` (no "Allow Paste" prompt),
         // so neither edit chord gets an app shortcut that would shadow it.
-        let commands = KeyboardCommandCatalog.appRegistered.map(\.command)
-        XCTAssertFalse(commands.contains(.paste))
-        XCTAssertFalse(commands.contains(.copy))
+        for tmux in [false, true] {
+            let commands = KeyboardCommandCatalog.appRegistered(tmuxOnScreen: tmux).map(\.command)
+            XCTAssertFalse(commands.contains(.paste), "tmux=\(tmux)")
+            XCTAssertFalse(commands.contains(.copy), "tmux=\(tmux)")
+        }
     }
 
-    func testAppRegisteredKeepsEveryOtherEntryInOrder() {
+    func testAppRegisteredWithTmuxKeepsEveryOtherEntryInOrder() {
         let expected = KeyboardCommandCatalog.all.filter { $0.command != .copy && $0.command != .paste }
-        XCTAssertEqual(KeyboardCommandCatalog.appRegistered, expected)
-        XCTAssertEqual(KeyboardCommandCatalog.appRegistered.count, KeyboardCommandCatalog.all.count - 2)
+        XCTAssertEqual(KeyboardCommandCatalog.appRegistered(tmuxOnScreen: true), expected)
+        XCTAssertEqual(KeyboardCommandCatalog.appRegistered(tmuxOnScreen: true).count,
+                       KeyboardCommandCatalog.all.count - 2)
+    }
+
+    // MARK: - tmux-only shortcuts follow the tmux state
+
+    private let tmuxOnly: Set<KeyboardCommand> = [
+        .newWindow, .prevWindow, .nextWindow, .nextPane, .splitVertical, .splitHorizontal,
+    ]
+
+    func testRequiresTmuxIsExactlyTheWindowAndPaneCommands() {
+        let all = Set(KeyboardCommandCatalog.all.map(\.command))
+        XCTAssertEqual(Set(all.filter(\.requiresTmux)), tmuxOnly)
+    }
+
+    func testWithoutTmuxOnScreenNoTmuxShortcutIsRegistered() {
+        let commands = KeyboardCommandCatalog.appRegistered(tmuxOnScreen: false).map(\.command)
+        XCTAssertTrue(Set(commands).isDisjoint(with: tmuxOnly))
+        // The rest stay: ⌘K, ⇧⌘R, ⇧⌘W, ⇧⌘P, ⌘, ⌘? and ⇧⌘N.
+        XCTAssertEqual(Set(commands),
+                       [.clearScreen, .newConnection, .reconnect, .disconnect, .openLauncher, .settings, .tips])
+    }
+
+    func testWithTmuxOnScreenTheTmuxShortcutsAreRegistered() {
+        let commands = Set(KeyboardCommandCatalog.appRegistered(tmuxOnScreen: true).map(\.command))
+        XCTAssertTrue(tmuxOnly.isSubset(of: commands))
+    }
+
+    func testListingHidesTmuxShortcutsOnlyWhenTmuxIsKnownToBeOff() {
+        let off = KeyboardCommandCatalog.listed(tmuxOnScreen: false).map(\.command)
+        XCTAssertTrue(Set(off).isDisjoint(with: tmuxOnly))
+        XCTAssertEqual(KeyboardCommandCatalog.listed(tmuxOnScreen: true), KeyboardCommandCatalog.all)
+        // No session at all (Settings from the host list): show everything.
+        XCTAssertEqual(KeyboardCommandCatalog.listed(tmuxOnScreen: nil), KeyboardCommandCatalog.all)
     }
 
     func testCatalogStillListsPasteForTheHud() {
         // Tips and Settings > Keyboard still show ⌘V; only the registration moves.
         XCTAssertEqual(resolve(command: "v"), .paste)
         XCTAssertEqual(resolve(command: "c"), .copy)
-    }
-
-    func testWindowSwitchCoversOneThroughNine() {
-        for n in 1...9 {
-            XCTAssertEqual(resolve(command: String(n)), .switchWindow(n))
-        }
     }
 
     // Tips and Settings > Keyboard list chords as glyphs in Apple's order (⌃⌥⇧⌘).

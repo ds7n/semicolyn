@@ -11,6 +11,9 @@ import SemicolynKit
 struct TipsView: View {
     /// Show the Done button: true when presented as its own sheet.
     var showsDoneButton = true
+    /// tmux is on screen (nil: no session, e.g. opened from Settings before connecting);
+    /// decides whether the tmux-only shortcuts are listed.
+    var tmuxOnScreen: Bool? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -24,6 +27,8 @@ struct TipsView: View {
                 tip("Move the cursor",
                     "Touch and hold the space bar, then slide. Slide slowly for single characters, faster to travel further.")
                 tip("Select text", "Double-tap a word or triple-tap a line, then drag the handles.")
+                tip("Hide the keyboard",
+                    "Add the Hide keyboard key in Settings > Keybar > Add. Tap the terminal to bring the keyboard back.")
                 tip("Bring the keyboard back", "Tap the terminal.")
                 tip("Settings and the session menu",
                     "Long-press Esc. When the keybar is hidden, tap ≡ in the corner (long-press ≡ to show the keyboard).")
@@ -45,7 +50,7 @@ struct TipsView: View {
                     "⌘C / ⌘V use the standard terminal copy-paste; the touch long-press menu still works too.")
             }
 
-            KeyboardShortcutsSection()
+            KeyboardShortcutsSection(tmuxOnScreen: tmuxOnScreen)
         }
         .navigationTitle("Tips & Gestures")
         .toolbar {
@@ -65,18 +70,37 @@ struct TipsView: View {
 }
 
 /// The hardware-keyboard shortcut list (`KeyboardCommandCatalog`), shared by Tips &
-/// Gestures and Settings > Keyboard.
+/// Gestures and Settings > Keyboard. The window and pane shortcuts need tmux, so they get
+/// their own section, shown only while tmux is on screen (or with no session, as a preview).
 struct KeyboardShortcutsSection: View {
+    /// tmux is on screen; nil when there is no session.
+    var tmuxOnScreen: Bool? = nil
+
+    private var listed: [KeyboardCommandSpec] { KeyboardCommandCatalog.listed(tmuxOnScreen: tmuxOnScreen) }
+
     var body: some View {
-        Section("Keyboard shortcuts") {
-            ForEach(Array(KeyboardCommandCatalog.all.enumerated()), id: \.offset) { _, spec in
-                HStack {
-                    Text(spec.chord.glyphs)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minWidth: 56, alignment: .leading)
-                    Text(spec.title).foregroundStyle(.secondary)
-                    Spacer()
-                }
+        let general = listed.filter { !$0.command.requiresTmux }
+        let inTmux = listed.filter { $0.command.requiresTmux }
+        Section("Keyboard shortcuts") { rows(general) }
+        if !inTmux.isEmpty {
+            Section {
+                rows(inTmux)
+            } header: {
+                Text("Keyboard shortcuts in tmux")
+            } footer: {
+                if tmuxOnScreen == nil { Text("These work while a tmux session is on screen.") }
+            }
+        }
+    }
+
+    @ViewBuilder private func rows(_ specs: [KeyboardCommandSpec]) -> some View {
+        ForEach(Array(specs.enumerated()), id: \.offset) { _, spec in
+            HStack {
+                Text(spec.chord.glyphs)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(minWidth: 56, alignment: .leading)
+                Text(spec.title).foregroundStyle(.secondary)
+                Spacer()
             }
         }
     }

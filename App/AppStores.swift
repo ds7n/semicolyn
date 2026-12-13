@@ -11,7 +11,7 @@ import SemicolynKit
 protocol PredictorPurgeable: AnyObject {
     /// Reset the running predictor engine to empty (seed preserved) so no stale
     /// learned state can be flushed back to disk after a purge.
-    func purgeLearnedEngine()
+    func purgeLearnedEngine() async
     /// The running engine's learned word count (unigram literals), for the Settings
     /// "Learned words" row while this session is open.
     func learnedWordCount() async -> Int
@@ -196,7 +196,8 @@ final class AppStores: ObservableObject {
     /// - Throws: `EraseIncomplete` naming what couldn't be removed; everything else
     ///   was still erased.
     func eraseAllData(alsoFromOtherDevices: Bool) throws {
-        activePredictorSession?.purgeLearnedEngine()
+        predictorPurgeGeneration &+= 1
+        if let session = activePredictorSession { Task { await session.purgeLearnedEngine() } }
         var directories = [baseDirectory]
         if let fonts = TerminalFontProvider.importedFontsDirectory { directories.append(fonts) }
         defer {
@@ -255,10 +256,18 @@ final class AppStores: ObservableObject {
     /// purge left open (a backgrounding session would otherwise re-flush the old
     /// learned state via `flushPredictor`). The bundled seed is separate and
     /// untouched; a missing file is not an error.
-    func purgePredictorLearned() throws {
-        activePredictorSession?.purgeLearnedEngine()
-        try predictorLearnedStore().delete()
+    func purgePredictorLearned() async throws {
+        predictorPurgeGeneration &+= 1
+        let session = activePredictorSession
+        let store = predictorLearnedStore()
+        try await purgeLearnedWords(
+            resetEngine: { await session?.purgeLearnedEngine() },
+            deleteStore: { try store.delete() })
     }
+
+    /// Bumped by every purge. A flush that took its snapshot before a purge compares this
+    /// before saving and drops the save, so old words cannot be written back over a clear.
+    private(set) var predictorPurgeGeneration = 0
 
     /// Delete the installed copies of the retired seeds: `predictor/seed_pinned.sketch`
     /// (the learned store beside it is untouched) and the whole `predictor-prose/`

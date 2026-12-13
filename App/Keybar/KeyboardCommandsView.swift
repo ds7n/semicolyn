@@ -24,16 +24,22 @@ extension KeyboardChord {
 /// SwiftUI `.keyboardShortcut`, routing each to `vm.perform`. iOS surfaces these
 /// in the ⌘-hold discoverability HUD using each button's title (external-keyboard
 /// spec "Cmd-shortcut map"). `⌘C` and `⌘V` are left to the terminal's standard
-/// `copy:`/`paste:` (see `KeyboardCommandCatalog.appRegistered`) and `⌘F`
+/// `copy:`/`paste:` (see `KeyboardCommandCatalog.appRegistered(tmuxOnScreen:)`) and `⌘F`
 /// (find-in-scrollback) is deferred to its own slice, so none of them is registered.
 struct KeyboardCommandsView: View {
     @ObservedObject var vm: ConnectionViewModel
 
-    private var registered: [KeyboardCommandSpec] { KeyboardCommandCatalog.appRegistered }
+    /// The window and pane shortcuts are registered only while tmux is on screen, so the
+    /// ⌘-hold overlay lists only what works.
+    private var registered: [KeyboardCommandSpec] {
+        KeyboardCommandCatalog.appRegistered(tmuxOnScreen: vm.tmuxOnScreen)
+    }
 
     var body: some View {
         ZStack {
-            ForEach(Array(registered.enumerated()), id: \.offset) { _, spec in
+            // Keyed by chord (unique in the catalog), so a tmux-state change inserts and removes
+            // shortcuts instead of rewriting the ones in place.
+            ForEach(registered, id: \.chord) { spec in
                 if let key = spec.chord.keyEquivalent {
                     Button(spec.title) { vm.perform(spec.command) }
                         .keyboardShortcut(key, modifiers: spec.chord.eventModifiers)

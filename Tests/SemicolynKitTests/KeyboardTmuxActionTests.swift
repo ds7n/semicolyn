@@ -58,13 +58,15 @@ final class KeyboardTmuxActionTests: XCTestCase {
         XCTAssertEqual(action("-")?.gestureSequence, Array("\u{1b}[9901~".utf8))
     }
 
-    // MARK: - tmux attached: shortcuts with no bound action stay no-ops
+    // MARK: - Every tmux shortcut in the catalog has an action
 
-    func testUnboundWindowPaneShortcutsMapToNil() {
-        XCTAssertNil(action("w"))            // Close Window
-        XCTAssertNil(action("["))            // Previous Pane
-        XCTAssertNil(action("1"))            // Switch to Window 1
-        XCTAssertNil(action("9"))            // Switch to Window 9
+    /// A shortcut that needs tmux must map to a private binding, and one that does not
+    /// must map to none: a listed shortcut that did nothing is what this guards.
+    func testRequiresTmuxMatchesHavingABoundAction() {
+        for spec in KeyboardCommandCatalog.all {
+            let action = keyboardTmuxAction(for: spec.command, plainTmuxAttached: true)
+            XCTAssertEqual(action != nil, spec.command.requiresTmux, "\(spec.title)")
+        }
     }
 
     func testNonTmuxCommandsMapToNil() {
