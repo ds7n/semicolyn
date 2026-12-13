@@ -63,8 +63,14 @@ public func sessionEndedBanner(_ kind: SessionEndKind) -> SessionBanner {
         text = "Session ended (exit \(code))"; severity = .neutral
     case .killedBySignal(let signal):
         text = "Session ended by signal \(signal)"; severity = .warning
-    case .connectionLost:
-        text = "Connection lost"; severity = .error
+    case .connectionLost(let detail):
+        // The core ends a session whose server switched to outdated encryption mid-session.
+        if detail?.contains("outdated algorithm") == true {
+            text = "Disconnected: the server switched to outdated encryption"
+        } else {
+            text = "Connection lost"
+        }
+        severity = .error
     case .moshCrashed(let reason):
         let clean = normalizeMoshReason(reason)
         if let clean {

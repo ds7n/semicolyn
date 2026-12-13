@@ -256,6 +256,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         plainTmux = nil   // also turns tmuxOnScreen off: the pane menu has nothing to drive
         evaluateConnectReveal(sessionEnded: true)
         mountedTerminalView?.resignFirstResponder()
+        clearBanner(id: BannerSlot.deprecatedAlgorithms)   // the weak link is gone with the session
         postBanner(sessionEndedBanner(kind))
     }
 
@@ -382,6 +383,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     @Published private(set) var keyboardFocusRequestToken: Int = 0
 
     private var promptContinuation: CheckedContinuation<Bool, Never>?
+    private var promptGate = PromptGate()
     /// Resumed with the typed answers (nil = cancelled) when the sign-in form is submitted.
     private var keyboardInteractiveContinuation: CheckedContinuation<[String]?, Never>?
 
@@ -603,15 +605,26 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         return await withCheckedContinuation { cont in
             promptContinuation?.resume(returning: false)
             promptContinuation = cont
+            promptGate.begin(id: prompt.id)
             pendingPrompt = prompt
         }
     }
 
-    /// Called by the view when the user taps a modal button.
-    func resolvePrompt(_ trusted: Bool) {
-        DebugLog.shared.log(.connect, "hostkey: prompt resolved trusted=\(trusted)")
+    /// Called by the view when the user taps a modal button (or the sheet goes away).
+    /// An answer counts only for the prompt it names: a dismissing earlier sheet or a
+    /// second tap must not answer the prompt that replaced it (`PromptGate`).
+    func resolvePrompt(id: String, accept: Bool) {
+        guard promptGate.claim(id: id) else {
+            DebugLog.shared.log(.connect, "hostkey: stale or repeated prompt answer ignored")
+            return
+        }
+        DebugLog.shared.log(.connect, "hostkey: prompt resolved trusted=\(accept)")
+        finishPrompt(accept)
+    }
+
+    private func finishPrompt(_ accept: Bool) {
         pendingPrompt = nil
-        promptContinuation?.resume(returning: trusted)
+        promptContinuation?.resume(returning: accept)
         promptContinuation = nil
     }
 
@@ -620,7 +633,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func clearHostKeyPrompt() {
         guard pendingPrompt != nil || promptContinuation != nil else { return }
         DebugLog.shared.log(.connect, "hostkey: attempt ended with a prompt still open → closing it (rejected)")
-        resolvePrompt(false)
+        _ = promptGate.claimCurrent()
+        finishPrompt(false)
     }
 
     // MARK: - Keyboard-interactive sign-in
@@ -1666,9 +1680,18 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// The plain-language failure for an error thrown while connecting.
     private func failure(forError error: Error, host: String,
-                                verifier: TofuHostKeyVerifier?) -> ConnectFailure {
+                                verifier: TofuHostKeyVerifier?,
+                                algorithms: AlgorithmPolicy = .modern) -> ConnectFailure {
+        let failure = rawFailure(forError: error, host: host, verifier: verifier, algorithms: algorithms)
+        return outdatedPromptAnswered ? connectFailureAfterWarning(failure) : failure
+    }
+
+    private func rawFailure(forError error: Error, host: String,
+                            verifier: TofuHostKeyVerifier?,
+                            algorithms: AlgorithmPolicy) -> ConnectFailure {
         guard let connectError = error as? ConnectError else {
-            return describeConnectFailure(kind: .other, rawMessage: String(describing: error), host: host)
+            return describeConnectFailure(kind: .other, rawMessage: String(describing: error), host: host,
+                                          algorithms: algorithms)
         }
         switch connectError {
         case .HostKeyRejected:
@@ -1680,9 +1703,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         case .Timeout:
             return describeConnectFailure(kind: .timeout, rawMessage: "", host: host)
         case .Transport(let message):
-            return describeConnectFailure(kind: .transport, rawMessage: message, host: host)
+            return describeConnectFailure(kind: .transport, rawMessage: message, host: host,
+                                          algorithms: algorithms)
         case .CertificateInvalid(let message):
             return describeConnectFailure(kind: .certificateInvalid, rawMessage: message, host: host)
+        case .Tier3NotAccepted(let algorithm):
+            return describeConnectFailure(kind: .tier3NotAccepted,
+                                          rawMessage: "outdated algorithm \(algorithm) not accepted", host: host)
         }
     }
 
@@ -1720,11 +1747,137 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             reason: nil))
         clearHostKeyPrompt()
         endKeyboardInteractive()
+        if failure.cause == .noCommonAlgorithm { rollBackAutoEnabledTier2() }
+        autoEnabledTier2HostID = nil
         if failure.isPasswordProblem { lastPassword = nil }
         if failure.cause != .moshUnavailable { sshOnceHostID = nil }
         lostSessionNoticePending = false
         connectFailure = failure
         state = .failed(failure.summary)
+    }
+
+    // MARK: - Older algorithms
+
+    /// The host the last connect attempt used, kept so the failure screen's older-algorithms
+    /// actions can change that host and try again.
+    private var algorithmRetryHost: Host?
+
+    /// After the handshake and before any password or key is sent: when the negotiated
+    /// algorithms (plus a SHA-1 RSA signature the key would need) include Tier 3 ones the
+    /// user has not yet accepted for this host, asks first. Returns the Tier 3 algorithm
+    /// names in use (empty when none), or nil when the user declined (the caller
+    /// disconnects). Tells the core what is accepted, so a rekey or a SHA-1 signature
+    /// naming anything else is refused there.
+    private func confirmOutdatedAlgorithms(conn: Connection, host: Host) async -> [String]? {
+        var inUse = conn.tier3InUse()
+        if await conn.rsaSha1SignatureNeeded(), !inUse.contains("ssh-rsa") { inUse.append("ssh-rsa") }
+        let acknowledged = host.semicolyn.value?.acknowledgedDeprecatedAlgorithms
+        let notice = tier3Notice(inUse: inUse, acknowledged: acknowledged)
+        DebugLog.shared.log(.connect, decisionLine(
+            "outdated-algorithms",
+            inputs: [("inUse", inUse.joined(separator: ",")), ("acknowledged", "\(acknowledged?.count ?? 0)")],
+            outputs: [("notice", "\(notice)")],
+            reason: nil))
+        if notice == .askThenBanner {
+            outdatedPromptAnswered = true
+            let accepted = await present(.outdatedAlgorithms(hostLabel: host.label, algorithms: inUse))
+            guard accepted else { return nil }
+            rememberOutdatedAlgorithms(inUse, hostID: host.id)
+        }
+        conn.acceptTier3(names: Array(Set(acknowledged ?? []).union(inUse)))
+        return inUse
+    }
+
+    /// True once this attempt showed the outdated-encryption warning, so a connection the
+    /// server dropped while the user was reading it is worded as such.
+    private var outdatedPromptAnswered = false
+
+    /// The host with `id` as stored now, nil when it was deleted.
+    func storedHost(id: UUID) -> Host? {
+        (try? AppStores.shared.hosts.allHosts())?.first { $0.id == id }
+    }
+
+    /// The host whose one-tap "Allow older algorithms" is being tried, so a retry that
+    /// still finds no common algorithm turns the toggle back off.
+    private var autoEnabledTier2HostID: UUID?
+
+    private func rollBackAutoEnabledTier2() {
+        guard let id = autoEnabledTier2HostID else { return }
+        autoEnabledTier2HostID = nil
+        guard var host = storedHost(id: id) else { return }
+        var cfg = host.semicolyn.value ?? SemicolynConfig()
+        cfg.setAllowLegacyAlgorithms(false)
+        host.semicolyn = .explicit(cfg)
+        _ = try? AppStores.shared.hosts.saveHost(host)
+        if lastSavedHost?.id == id { lastSavedHost = host }
+        DebugLog.shared.log(.connect, "older-algorithms: Tier 2 didn't help → turned back off")
+    }
+
+    /// Persists that the user accepted the Tier 3 warning for `names` on this host.
+    private func rememberOutdatedAlgorithms(_ names: [String], hostID: UUID) {
+        do {
+            guard var host = try AppStores.shared.hosts.allHosts().first(where: { $0.id == hostID }) else { return }
+            var cfg = host.semicolyn.value ?? SemicolynConfig()
+            cfg.acknowledgeDeprecatedAlgorithms(names)
+            host.semicolyn = .explicit(cfg)
+            try AppStores.shared.hosts.saveHost(host)
+            if lastSavedHost?.id == hostID { lastSavedHost = host }
+        } catch {
+            DebugLog.shared.log(.connect, "outdated-algorithms: couldn't remember the accepted warning (\(error))")
+        }
+    }
+
+    /// Posts the amber banner that stays up while Tier 3 algorithms carry the session.
+    private func showOutdatedAlgorithmsBanner(_ inUse: [String]) {
+        guard !inUse.isEmpty, sessionEnd == nil else { return }
+        postBanner(tier3Banner(inUse: inUse))
+    }
+
+    /// Failure-screen action: turn on this host's older (Tier 2) algorithms and try again.
+    /// Never turns on Tier 3, which is only reachable through the host editor's warning.
+    func allowOlderAlgorithmsAndRetry() {
+        guard let hostID = algorithmRetryHost?.id,
+              var host = (try? AppStores.shared.hosts.allHosts())?.first(where: { $0.id == hostID }) else { return }
+        var cfg = host.semicolyn.value ?? SemicolynConfig()
+        cfg.setAllowLegacyAlgorithms(true)
+        host.semicolyn = .explicit(cfg)
+        autoEnabledTier2HostID = hostID
+        do {
+            try AppStores.shared.hosts.saveHost(host)
+        } catch {
+            DebugLog.shared.log(.connect, "older-algorithms: couldn't save the host (\(error))")
+            autoEnabledTier2HostID = nil
+            return
+        }
+        DebugLog.shared.log(.connect, "older-algorithms: Tier 2 allowed for \(logHost(host.hostName)) → retry")
+        retryAfterHostEdit(host: host)
+    }
+
+    /// The host as stored now (after the editor saved), for the failure screen's sheet.
+    func algorithmRetryHostFromStore() -> Host? {
+        guard let id = algorithmRetryHost?.id else { return nil }
+        return (try? AppStores.shared.hosts.allHosts())?.first { $0.id == id }
+    }
+
+    /// After the in-session editor closed: connects again with the host as stored now when
+    /// anything about it was saved (`before` is the copy the editor opened with), does
+    /// nothing when it was left unchanged, and closes to the host list when the host was
+    /// deleted in the editor.
+    func retryAfterHostEdit(hostID: UUID, before: Host) {
+        guard let host = storedHost(id: hostID) else {
+            DebugLog.shared.log(.connect, "older-algorithms: host deleted in the editor → closing")
+            teardown()
+            connectFailure = nil
+            state = .idle
+            return
+        }
+        guard host != before else { return }
+        retryAfterHostEdit(host: host)
+    }
+
+    private func retryAfterHostEdit(host: Host) {
+        lastSavedHost = host
+        freshConnect(host: host)
     }
 
     // MARK: - Host record
@@ -2996,16 +3149,20 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// (contrast with `connect(host:port:user:password:)` which calls
     /// `findOrCreateHost`). Throws a user-facing `.failed` state if the user
     /// field cannot be resolved.
-    func connect(savedHost: Host, password: String) {
+    func connect(savedHost givenHost: Host, password: String) {
         if state == .connecting || state == .shell {
             DebugLog.shared.log(.connect, "connect(saved): IGNORED, already \(state == .connecting ? "connecting" : "in shell")")
             return
         }
+        // The caller's copy may be older than the store (an editor saved since): the
+        // algorithm toggles and accepted warnings must come from what is stored now.
+        let savedHost = storedHost(id: givenHost.id) ?? givenHost
         lastSavedHost = savedHost
         lastPassword = password
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
         connectFailure = nil
+        outdatedPromptAnswered = false
         state = .connecting
         let attempt = sessionGeneration.value   // this attempt's identity (see `cancelConnectAttempt`)
         connectAttemptGeneration = attempt
@@ -3024,6 +3181,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let port = resolvePort(host: savedHost, defaults: defaults)
         let addr = "\(savedHost.hostName):\(port)"
+        let algorithms = resolveAlgorithmPolicy(host: savedHost)
+        algorithmRetryHost = savedHost
         output.onExit = { [weak self] exit in self?.handleShellExit(exit, entry: "connect(saved)") }
         DebugLog.shared.log(.connect, "connect(saved): START addr=\(logHost(savedHost.hostName)):\(port) user=\(logUser(user))")
         Task {
@@ -3033,16 +3192,29 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 notify: { [weak self] text in self?.showNotice(text) })
             do {
                 let conn = try await SemicolynSSHCoreFFI.connect(
-                    addr: addr, allowLegacy: false, allowDeprecated: false,
+                    addr: addr, allowLegacy: algorithms.allowLegacy, allowDeprecated: algorithms.allowDeprecated,
                     keepalive: keepaliveConfig(host: savedHost, defaults: defaults),
                     verifier: verifier)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(saved): TCP+handshake OK, authenticating")
+                // Weak algorithms are confirmed before any password or key is sent.
+                let decision = await confirmOutdatedAlgorithms(conn: conn, host: savedHost)
+                switch signInGate(decision: decision, isCurrent: sessionGeneration.isCurrent(attempt)) {
+                case .abort:
+                    return
+                case .cancel:
+                    DebugLog.shared.log(.connect, "connect(saved): outdated algorithms declined → back")
+                    cancelSignIn()
+                    return
+                case .authenticate:
+                    break
+                }
                 let authResult = try await authenticate(conn: conn, user: user, host: savedHost, defaults: defaults, password: password)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 switch authResult {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(saved): auth SUCCESS")
+                    autoEnabledTier2HostID = nil
                 case .failed(let failure):
                     DebugLog.shared.log(.connect, "connect(saved): auth FAILED (\(failure.cause)) → .failed")
                     if failure.isPasswordProblem, !password.isEmpty,
@@ -3065,6 +3237,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 case .mosh:
                     if await attachMoshIfPossible(conn: conn, host: savedHost, defaults: defaults2) {
                         DebugLog.shared.log(.connect, "connect(saved): went MOSH path")
+                        showOutdatedAlgorithmsBanner(conn.tier3InUse())
                         return
                     }
                     DebugLog.shared.log(.connect, "connect(saved): MOSH explicit but bootstrap failed → .failed")
@@ -3074,6 +3247,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 case .ssh:
                     DebugLog.shared.log(.lifecycle, "connect(saved): → attachSSHShell (tmux/raw)")
                     try await attachSSHShell(conn: conn, host: savedHost, defaults: defaults2)
+                    showOutdatedAlgorithmsBanner(conn.tier3InUse())
                 }
             } catch let refusal as KeyAccessError {
                 guard sessionGeneration.isCurrent(attempt) else { return }
@@ -3082,7 +3256,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch {
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(saved): THREW \(logServerText(String(describing: error))) → .failed")
-                failConnect(failure(forError: error, host: savedHost.hostName, verifier: verifier),
+                failConnect(failure(forError: error, host: savedHost.hostName, verifier: verifier,
+                                    algorithms: algorithms),
                             entry: "connect(saved)")
             }
         }
@@ -3130,6 +3305,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
         connectFailure = nil
+        outdatedPromptAnswered = false
         state = .connecting
         let attempt = sessionGeneration.value   // this attempt's identity (see `cancelConnectAttempt`)
         connectAttemptGeneration = attempt
@@ -3138,6 +3314,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.connect, "connect(adhoc): START addr=\(logHost(host)):\(port.isEmpty ? "22" : port) user=\(logUser(user))")
         Task {
             var adhocVerifier: TofuHostKeyVerifier?
+            var algorithms = AlgorithmPolicy.modern
             do {
                 let portNum = Int(port) ?? 22
                 let hostRecord = try findOrCreateHost(hostName: host, port: portNum, user: user)
@@ -3147,17 +3324,31 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     present: { [weak self] prompt in await self?.present(prompt) ?? false },
                     notify: { [weak self] text in self?.showNotice(text) })
                 adhocVerifier = verifier
+                algorithms = resolveAlgorithmPolicy(host: hostRecord)
+                algorithmRetryHost = hostRecord
                 let conn = try await SemicolynSSHCoreFFI.connect(
-                    addr: addr, allowLegacy: false, allowDeprecated: false,
+                    addr: addr, allowLegacy: algorithms.allowLegacy, allowDeprecated: algorithms.allowDeprecated,
                     keepalive: keepaliveConfig(host: hostRecord, defaults: defaults),
                     verifier: verifier)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(adhoc): TCP+handshake OK, authenticating")
+                let decision = await confirmOutdatedAlgorithms(conn: conn, host: hostRecord)
+                switch signInGate(decision: decision, isCurrent: sessionGeneration.isCurrent(attempt)) {
+                case .abort:
+                    return
+                case .cancel:
+                    DebugLog.shared.log(.connect, "connect(adhoc): outdated algorithms declined → back")
+                    cancelSignIn()
+                    return
+                case .authenticate:
+                    break
+                }
                 let authResult = try await authenticate(conn: conn, user: user, host: hostRecord, defaults: defaults, password: password)
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 switch authResult {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(adhoc): auth SUCCESS")
+                    autoEnabledTier2HostID = nil
                 case .failed(let failure):
                     DebugLog.shared.log(.connect, "connect(adhoc): auth FAILED (\(failure.cause)) → .failed")
                     failConnect(failure, entry: "connect(adhoc)")
@@ -3174,6 +3365,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 case .mosh:
                     if await attachMoshIfPossible(conn: conn, host: hostRecord, defaults: defaults2) {
                         DebugLog.shared.log(.connect, "connect(adhoc): went MOSH path")
+                        showOutdatedAlgorithmsBanner(conn.tier3InUse())
                         return
                     }
                     DebugLog.shared.log(.connect, "connect(adhoc): MOSH explicit but bootstrap failed → .failed")
@@ -3183,6 +3375,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 case .ssh:
                     DebugLog.shared.log(.lifecycle, "connect(adhoc): → attachSSHShell (tmux/raw)")
                     try await attachSSHShell(conn: conn, host: hostRecord, defaults: defaults2)
+                    showOutdatedAlgorithmsBanner(conn.tier3InUse())
                 }
             } catch let refusal as KeyAccessError {
                 guard sessionGeneration.isCurrent(attempt) else { return }
@@ -3191,7 +3384,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch {
                 guard sessionGeneration.isCurrent(attempt) else { return }
                 DebugLog.shared.log(.connect, "connect(adhoc): THREW \(logServerText(String(describing: error))) → .failed")
-                failConnect(failure(forError: error, host: host, verifier: adhocVerifier),
+                failConnect(failure(forError: error, host: host, verifier: adhocVerifier,
+                                    algorithms: algorithms),
                             entry: "connect(adhoc)")
             }
         }
