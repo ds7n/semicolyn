@@ -144,3 +144,32 @@ final class OtherBannerTests: XCTestCase {
         XCTAssertEqual(lostSessionNotice(tmuxSessionName: nil).autoDismissAfter, 15)
     }
 }
+
+final class NoticeBannerTests: XCTestCase {
+    func testShortNoticeStaysAtLeastFourSeconds() {
+        XCTAssertEqual(noticeSeconds(for: ""), 4)
+        XCTAssertEqual(noticeSeconds(for: "Copied"), 4)
+    }
+
+    func testLongNoticeGetsTimeToReadAndIsCapped() {
+        // 140 characters: 2 + 140/14 = 12, exactly the cap.
+        XCTAssertEqual(noticeSeconds(for: String(repeating: "a", count: 140)), 12)
+        XCTAssertEqual(noticeSeconds(for: String(repeating: "a", count: 1000)), 12)
+        // 98 characters: 2 + 7 = 9.
+        XCTAssertEqual(noticeSeconds(for: String(repeating: "a", count: 98)), 9)
+    }
+
+    func testTwoSentenceHostKeyNoteOutlastsTheOldTwoAndAHalfSeconds() {
+        let text = "This server's key changed since you last connected. It was not trusted."
+        XCTAssertGreaterThan(noticeSeconds(for: text), 2.5)
+    }
+
+    func testNoticeBannerIsNeutralDismissibleAndTimed() {
+        let b = noticeBanner("Copied")
+        XCTAssertEqual(b.id, BannerSlot.notice)
+        XCTAssertEqual(b.severity, .neutral)
+        XCTAssertTrue(b.isDismissible)
+        XCTAssertEqual(b.autoDismissAfter, 4)
+        XCTAssertEqual(b.text, "Copied")
+    }
+}

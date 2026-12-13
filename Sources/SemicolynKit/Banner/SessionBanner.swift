@@ -74,12 +74,14 @@ public enum BannerSlot {
     public static let moshFallback = "mosh-fallback"
     public static let tmuxDegraded = "tmux-degraded"
     public static let resumeNotice = "resume-notice"
+    public static let notice = "notice"
 
     public static let sessionEndedPriority = 100
     public static let connectionStatusPriority = 80
     public static let moshFallbackPriority = 60
     public static let resumeNoticePriority = 50
     public static let tmuxDegradedPriority = 40
+    public static let noticePriority = 20
 }
 
 /// The banners posted over a session and which of them are on screen.

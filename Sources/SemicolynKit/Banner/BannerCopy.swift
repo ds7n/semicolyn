@@ -102,3 +102,15 @@ public func lostSessionNotice(tmuxSessionName: String?) -> SessionBanner {
         id: BannerSlot.resumeNotice, priority: BannerSlot.resumeNoticePriority,
         severity: .warning, text: text, autoDismissAfter: resumeNoticeSeconds)
 }
+
+/// How long a short notice stays up: long enough to read, from 4 seconds up to 12 for a
+/// long one (about 14 characters a second, plus two seconds to notice it).
+public func noticeSeconds(for text: String) -> TimeInterval {
+    min(12, max(4, 2 + Double(text.count) / 14))
+}
+
+/// A brief notice over the session (a refused clipboard write, a host-key note).
+public func noticeBanner(_ text: String) -> SessionBanner {
+    SessionBanner(id: BannerSlot.notice, priority: BannerSlot.noticePriority, severity: .neutral,
+                  text: text, autoDismissAfter: noticeSeconds(for: text))
+}
