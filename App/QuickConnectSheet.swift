@@ -61,7 +61,7 @@ struct QuickConnectEntrySheet: View {
     @FocusState private var focused: Bool
 
     /// The Connection Defaults user, read when the sheet opens.
-    private let defaultUser: String? = (try? AppStores.shared.hosts.defaults())?.user.value
+    private var defaultUser: String? { (try? AppStores.shared.hosts.defaults())?.user.value }
 
     private var input: QuickConnectInput { quickConnectInput(address, defaultUser: defaultUser) }
 
