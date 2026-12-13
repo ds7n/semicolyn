@@ -712,6 +712,62 @@ extension HostEditorView {
     }
 }
 
+// MARK: - Older algorithms section
+
+extension HostEditorView {
+
+    /// Older algorithms: two independent per-host opt-ins for servers that only offer
+    /// algorithms semicolyn leaves out by default. Off for every host until switched on
+    /// here; never inherited from Connection Defaults.
+    var olderAlgorithmsSection: some View {
+        DisclosureGroup(isExpanded: $olderAlgorithmsExpanded) {
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(isOn: Binding(
+                    get: { vm.host.semicolyn.value?.allowLegacyAlgorithms ?? false },
+                    set: { on in
+                        var cfg = vm.host.semicolyn.value ?? SemicolynConfig()
+                        cfg.setAllowLegacyAlgorithms(on)
+                        vm.host.semicolyn = .explicit(cfg)
+                        vm.revalidate()
+                    }
+                )) {
+                    Text("Allow older algorithms")
+                        .foregroundStyle(Color(theme.text.primary))
+                }
+                Text("For older servers. Adds SHA-256 key exchange (group 14 and group-exchange) "
+                     + "and AES-CBC encryption. Still considered safe enough for a trusted network.")
+                    .font(.caption)
+                    .foregroundStyle(Color(theme.text.secondary))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(isOn: Binding(
+                    get: { vm.host.semicolyn.value?.allowDeprecatedAlgorithms ?? false },
+                    set: { on in
+                        var cfg = vm.host.semicolyn.value ?? SemicolynConfig()
+                        cfg.setAllowDeprecatedAlgorithms(on)
+                        vm.host.semicolyn = .explicit(cfg)
+                        vm.revalidate()
+                    }
+                )) {
+                    Text("Allow outdated algorithms")
+                        .foregroundStyle(Color(theme.text.primary))
+                }
+                Text("Risky. Adds broken SHA-1 algorithms (key exchange, ssh-rsa server keys, "
+                     + "HMAC-SHA1) that an attacker on the network may be able to exploit. "
+                     + "Turn this on only for a server you cannot update. semicolyn asks before the "
+                     + "first connection that uses one, and shows a warning for as long as it is in use.")
+                    .font(.caption)
+                    .foregroundStyle(Color(theme.text.secondary))
+            }
+        } label: {
+            Text("Older algorithms")
+                .font(.headline)
+                .foregroundStyle(Color(theme.text.primary))
+        }
+    }
+}
+
 // MARK: - Delete section
 
 extension HostEditorView {

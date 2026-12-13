@@ -27,6 +27,10 @@ struct SessionView: View {
     var resume: ResumeAction?
 
     @StateObject private var vm = ConnectionViewModel()
+    /// The host being edited from the older-algorithms failure (nil = no editor sheet).
+    @State private var algorithmEditorHost: IdentifiableHost?
+    @State private var algorithmEditorHostID: UUID?
+    @State private var algorithmEditorBefore: SemicolynKit.Host?
     @StateObject private var hardwareKeyboard = HardwareKeyboardMonitor()
     /// Observed so a font-face/size change in the Terminal settings picker
     /// invalidates `body` and re-applies live to the active terminal (via
@@ -107,30 +111,25 @@ struct SessionView: View {
                                    onWebLink: { url in pendingWebLink = url },
                                    vm: vm,
                                    keybarSettings: AppStores.shared.keybarSettings,
-                                   hardwareKeyboardConnected: hardwareKeyboard.isConnected,
+                                   hardwareKeyboard: hardwareKeyboard,
                                    keyboardFocusRequestToken: vm.keyboardFocusRequestToken)
                         // Connecting overlay (in-band tmux launch over Mosh): hides the
                         // login shell, the typed launch and the tmux spawn stall until tmux
                         // paints. Drawn ABOVE the still-mounted terminal (which keeps
                         // receiving output, sizing and first responder) and BELOW the
                         // banners, so a tmux-missing degrade banner shows over it. Opaque and
-                        // hit-testable so no touch reaches tmux mid-launch.
+                        // hit-testable so no touch reaches tmux mid-launch. Before that, while
+                        // a fresh Mosh session waits for its first frame (up to ten seconds
+                        // when UDP is blocked), a "Waiting for Mosh" variant says so.
                         .overlay {
                             if vm.connectOverlay {
-                                connectingOverlay
+                                connectingOverlay(label: "Connecting to \(host.label)…")
+                            } else if vm.moshWaiting {
+                                connectingOverlay(label: "Waiting for Mosh…", showsDisconnect: true)
                             }
                         }
-                        .overlay(alignment: .top) {
-                            if let reason = vm.degraded {
-                                DegradedBanner(reason: reason) { vm.degraded = nil }
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                                    .task {
-                                        try? await Task.sleep(nanoseconds: 4_000_000_000)
-                                        vm.degraded = nil
-                                    }
-                            }
-                        }
-                        .animation(.easeInOut, value: vm.degraded)
+                        // An ended session keeps its last screen but looks finished.
+                        .opacity(vm.sessionEnd == nil ? 1 : 0.6)
                         // Diagnostic-only (2026-08-08): a zero-size background GeometryReader probes
                         // what SwiftUI believes the available height + safe-area is at the terminal's
                         // mount point, WITHOUT changing layout. Logged alongside the UIView-side
@@ -146,26 +145,6 @@ struct SessionView: View {
                                     }
                             }
                         )
-                        .overlay(alignment: .top) {
-                            if let reason = vm.moshFallback {
-                                MoshFallbackBanner(reason: reason) { vm.moshFallback = nil }
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                                    .task {
-                                        try? await Task.sleep(nanoseconds: 4_000_000_000)
-                                        vm.moshFallback = nil
-                                    }
-                            }
-                        }
-                        .animation(.easeInOut, value: vm.moshFallback)
-                        .overlay(alignment: .top) {
-                            if vm.crashBanner != nil {
-                                CrashBanner(
-                                    onReconnect: { vm.reconnect() },
-                                    onDismiss: { vm.dismissCrashBanner() })
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-                        }
-                        .animation(.easeInOut, value: vm.crashBanner)
                         // Keybar + predictor now mount as the terminal's inputAccessoryView
                         // (see TerminalScreen); no .safeAreaInset keybar here anymore.
                 }
@@ -192,29 +171,30 @@ struct SessionView: View {
                 statusView
             }
         }
-        // Resume-failure banner (cold Mosh reattach failed): mirrors CrashBanner.
-        // Shown regardless of session state (it appears with .idle, no live shell).
-        .overlay(alignment: .top) {
-            if let label = vm.resumeFailure {
-                ResumeFailureBanner(
-                    hostLabel: label,
-                    onRetry: { vm.resumeRetry() },
-                    onStartFresh: { vm.resumeStartFresh() },
-                    onBackToHosts: { vm.resumeBackToHosts(); dismiss() })
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        // Resume cards, centered over an otherwise empty screen: the cold Mosh reattach
+        // failed ("Couldn't resume <host>", with the reason), or a saved SSH session asks
+        // whether to reconnect. Shown regardless of session state (they appear with .idle).
+        .overlay {
+            if let card = vm.resumeFailure {
+                ResumeCardView(
+                    icon: "exclamationmark.triangle", title: card.title, message: card.message,
+                    buttons: [
+                        ResumeCardButton(label: card.retryLabel, isPrimary: true) { vm.resumeRetry() },
+                        ResumeCardButton(label: card.startFreshLabel) { vm.resumeStartFresh() },
+                        ResumeCardButton(label: card.backLabel) { vm.resumeBackToHosts(); dismiss() },
+                    ])
+                    .transition(.opacity)
+            } else if let card = vm.resumeRawPrompt {
+                ResumeCardView(
+                    icon: "arrow.clockwise.circle", title: card.title, message: card.message,
+                    buttons: [
+                        ResumeCardButton(label: card.reconnectLabel, isPrimary: true) { vm.resumeRawReconnect(host: host) },
+                        ResumeCardButton(label: card.notNowLabel) { vm.resumeRawDecline(host: host); dismiss() },
+                    ])
+                    .transition(.opacity)
             }
         }
         .animation(.easeInOut, value: vm.resumeFailure)
-        // Raw-SSH resume prompt (lighter inline element): "Reconnect to <host>?".
-        .overlay(alignment: .top) {
-            if let label = vm.resumeRawPrompt {
-                ResumeRawPrompt(
-                    hostLabel: label,
-                    onReconnect: { vm.resumeRawReconnect(host: host) },
-                    onNotNow: { vm.resumeRawDecline(host: host); dismiss() })
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         .animation(.easeInOut, value: vm.resumeRawPrompt)
         // The way into the session menu when the keybar is NOT on screen (keyboard down
         // or failed, or the keybar hidden with a hardware keyboard): tap opens the
@@ -260,22 +240,10 @@ struct SessionView: View {
                 .padding(.leading, 6).padding(.top, 2)
             }
         }
+        // Every banner (connection status, session ended, tmux and Mosh fallbacks, notices)
+        // in one column, so none draws over another. Announced to VoiceOver as they appear.
         .overlay(alignment: .top) {
-            // The animation is scoped to this container so it can't animate unrelated
-            // layout changes (keyboard, resize) that land in the same transaction.
-            ZStack {
-                if let notice = vm.notice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color.black.opacity(0.75), in: Capsule())
-                        .padding(.top, 36)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut, value: vm.notice)
-            .allowsHitTesting(false)
+            SessionBannerStackView(vm: vm)
         }
         .overlay(alignment: .top) {
             if showDebugPanel {
@@ -314,23 +282,40 @@ struct SessionView: View {
             if case .shell = newState { DebugLog.shared.logConfig(reason: "connect") }
         }
         // Host-key prompt sheet.
-        // `onDismiss` fails closed: if the sheet is dismissed without an explicit
-        // button tap, treat it as rejection so the continuation is never leaked.
-        .sheet(item: $vm.pendingPrompt, onDismiss: { vm.resolvePrompt(false) }) { prompt in
+        // Going away without a button tap fails closed (see `onDisappear` below), so the
+        // continuation is never leaked.
+        .sheet(item: $vm.pendingPrompt) { prompt in
             Group {
                 switch prompt {
                 case let .firstTrust(hostLabel, keyType, offered):
                     FirstTrustModal(hostLabel: hostLabel, keyType: keyType, offered: offered,
-                                    onDecision: { vm.resolvePrompt($0) })
+                                    onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 case let .newKeyType(hostLabel, keyType, offered, knownTypes):
                     NewKeyTypeModal(hostLabel: hostLabel, keyType: keyType, offered: offered,
-                                    knownTypes: knownTypes, onDecision: { vm.resolvePrompt($0) })
+                                    knownTypes: knownTypes, onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 case let .mismatch(hostLabel, keyType, stored, offered):
                     MismatchModal(hostLabel: hostLabel, keyType: keyType, stored: stored,
-                                  offered: offered, onDecision: { vm.resolvePrompt($0) })
+                                  offered: offered, onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
+                case let .outdatedAlgorithms(hostLabel, algorithms):
+                    OutdatedAlgorithmsModal(hostLabel: hostLabel, algorithms: algorithms,
+                                            onDecision: { vm.resolvePrompt(id: prompt.id, accept: $0) })
                 }
             }
             .interactiveDismissDisabled()
+            // Fails closed if the sheet goes away without a tap. Keyed to this prompt's id,
+            // so the first sheet closing after "Trust" cannot decline the next prompt.
+            .onDisappear { vm.resolvePrompt(id: prompt.id, accept: false) }
+        }
+        // Host editor opened from the "needs older algorithms" failure, at its older-algorithms
+        // section. Saving there and closing it tries the connection again.
+        .sheet(item: $algorithmEditorHost, onDismiss: {
+            if let id = algorithmEditorHostID, let before = algorithmEditorBefore {
+                vm.retryAfterHostEdit(hostID: id, before: before)
+            }
+            algorithmEditorHostID = nil
+            algorithmEditorBefore = nil
+        }) { wrapper in
+            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: true)
         }
         // Keyboard-interactive sign-in (one-time codes, PAM prompts). Closing it by
         // swipe cancels the attempt.
@@ -444,7 +429,7 @@ struct SessionView: View {
         case .tips:
             NavigationStack { TipsView() }
         case .hostPicker:
-            HostListView()
+            HostListView(isSessionPicker: true)
         case let .quickConnect(target):
             QuickConnectSheet(
                 target: target,
@@ -517,24 +502,37 @@ struct SessionView: View {
             // `authenticate` tries each resolved key in order, then this password
             // (a stored one, if any). With no stored password it is empty and the
             // password step is skipped once a key has been tried.
-            vm.connect(savedHost: host, password: storedPassword ?? "")
+            vm.connect(savedHost: currentHost, password: storedPassword ?? "")
         case .connectWithStoredPassword:
             password = storedPassword ?? ""
-            vm.connect(savedHost: host, password: password)
+            vm.connect(savedHost: currentHost, password: password)
         case .promptForPassword:
             needsPasswordEntry = true
         }
     }
 
+    /// Opens this host's editor at its older-algorithms section (the failure screen's
+    /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
+    private func openAlgorithmEditor() {
+        guard let stored = vm.algorithmRetryHostFromStore() else { return }
+        algorithmEditorHostID = stored.id
+        algorithmEditorBefore = stored
+        algorithmEditorHost = IdentifiableHost(stored)
+    }
+
+    /// The host as stored now: the editor can change it (or the older-algorithms sheet can)
+    /// while this screen is up, and `host` is only the copy it was opened with.
+    private var currentHost: Host { vm.storedHost(id: host.id) ?? host }
+
     /// The host's non-empty stored password, or nil (absent, unreadable, or empty).
     private func storedPassword() -> String? {
-        ConnectionViewModel.storedPassword(for: host)
+        ConnectionViewModel.storedPassword(for: currentHost)
     }
 
     /// True if any identity the host resolves to has its private key on this
     /// device, the same check `ConnectionViewModel.authenticate` gates on.
     private func hostHasUsableKey(defaults: Defaults) -> Bool {
-        ConnectionViewModel.hasUsableKey(host: host, defaults: defaults)
+        ConnectionViewModel.hasUsableKey(host: currentHost, defaults: defaults)
     }
 
     // MARK: - Password prompt
@@ -583,7 +581,10 @@ struct SessionView: View {
                    vm.connectFailure?.cause != .passwordNeeded {
                     Section {
                         if let failure = vm.connectFailure {
-                            ConnectFailureView(failure: failure, centered: false)
+                            ConnectFailureView(failure: failure, centered: false,
+                                               onConnectWithSSH: { vm.connectWithSSHThisTime() },
+                                               onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
                         } else {
                             Text(message)
                                 .font(.caption)
@@ -595,7 +596,7 @@ struct SessionView: View {
             .navigationTitle("Connect")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") { InputClickFeedback.play(); dismiss() }
+                    Button("Cancel") { InputClickFeedback.play(); vm.cancelConnectAttempt(); dismiss() }
                 }
             }
             .onAppear { focusPasswordSoon() }
@@ -616,7 +617,7 @@ struct SessionView: View {
         guard !password.isEmpty, vm.state != .connecting else { return }
         InputClickFeedback.play()
         credentialsResolved = true
-        vm.connect(savedHost: host, password: password)
+        vm.connect(savedHost: currentHost, password: password)
     }
 
     // MARK: - Status / connecting / error
@@ -626,16 +627,21 @@ struct SessionView: View {
     /// reveal does not flash a different color. `contentShape` + hit testing + an empty
     /// tap handler make it swallow every touch (nothing reaches the terminal's gesture
     /// engine or tmux while the launch is in flight).
-    private var connectingOverlay: some View {
+    private func connectingOverlay(label: String, showsDisconnect: Bool = false) -> some View {
         ZStack {
             Color(theme.terminal.bg)
             VStack(spacing: 20) {
                 ProgressView()
                     .scaleEffect(1.5)
-                Text("Connecting to \(host.label)…")
+                Text(label)
                     .foregroundStyle(Color(theme.text.secondary))
+                if showsDisconnect {
+                    Button("Disconnect") { InputClickFeedback.play(); vm.disconnect() }
+                        .buttonStyle(.bordered)
+                }
             }
         }
+        .accessibilityElement(children: .contain)
         .contentShape(Rectangle())
         .allowsHitTesting(true)
         .onTapGesture {}
@@ -666,7 +672,10 @@ struct SessionView: View {
                         .foregroundStyle(Color(theme.state.broken))
                     Group {
                         if let failure = vm.connectFailure {
-                            ConnectFailureView(failure: failure)
+                            ConnectFailureView(failure: failure,
+                                               onConnectWithSSH: { vm.connectWithSSHThisTime() },
+                                               onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
                         } else {
                             Text(message)
                                 .multilineTextAlignment(.center)
@@ -675,7 +684,7 @@ struct SessionView: View {
                     }
                     .padding(.horizontal, 32)
                     HStack(spacing: 16) {
-                        Button("Close") { InputClickFeedback.play(); dismiss() }
+                        Button("Close") { InputClickFeedback.play(); vm.cancelConnectAttempt(); dismiss() }
                             .buttonStyle(.bordered)
                         // A rejected password never reaches here: SessionView's `.onChange`
                         // sends it back to the password form instead, so Retry only ever
@@ -687,7 +696,7 @@ struct SessionView: View {
                             } else {
                                 // A typed password the server accepted earlier (the session
                                 // later dropped): reuse it. A rejected one is cleared, never here.
-                                vm.connect(savedHost: host, password: password)
+                                vm.connect(savedHost: currentHost, password: password)
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -702,7 +711,7 @@ struct SessionView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Close") { InputClickFeedback.play(); dismiss() }
+                    Button("Close") { InputClickFeedback.play(); vm.cancelConnectAttempt(); dismiss() }
                 }
             }
         }
@@ -733,8 +742,10 @@ private struct SessionMenuButton: View {
                 .foregroundStyle(Color(theme.text.secondary))
                 .frame(width: 32, height: 32)
                 .background(Color(theme.surface.panel).opacity(0.85), in: Circle())
-                .contentShape(Circle())
-                .padding(.top, 4).padding(.trailing, 6)
+                // A 44pt touch target around the 32pt disc.
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .padding(.top, 0).padding(.trailing, 2)
                 .onTapGesture {
                     InputClickFeedback.play()
                     vm.presentedSheet = .settings

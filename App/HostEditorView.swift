@@ -45,6 +45,10 @@ struct HostEditorView: View {
     @State var tmuxExpanded = false
     /// Whether the Privacy section is expanded.
     @State var privacyExpanded = false
+    /// Whether the Older algorithms section is expanded.
+    @State var olderAlgorithmsExpanded = false
+    /// Open with the Older algorithms section expanded (the failure screen's deep link).
+    private let expandOlderAlgorithms: Bool
 
     // Task 6, identity picker state
     /// Whether the inline identity picker half-sheet is presented.
@@ -63,10 +67,12 @@ struct HostEditorView: View {
 
     init(creating: Bool, template: Host? = nil) {
         _vm = StateObject(wrappedValue: HostEditorViewModel(creating: creating, template: template))
+        expandOlderAlgorithms = false
     }
 
-    init(editing host: Host) {
+    init(editing host: Host, expandOlderAlgorithms: Bool = false) {
         _vm = StateObject(wrappedValue: HostEditorViewModel(editing: host))
+        self.expandOlderAlgorithms = expandOlderAlgorithms
     }
 
     // MARK: - Computed
@@ -92,6 +98,7 @@ struct HostEditorView: View {
                 connectionSection
                 tmuxSection
                 privacySection
+                olderAlgorithmsSection
                 if selectedTransport == .mosh {
                     moshSection
                 }
@@ -525,7 +532,9 @@ struct HostEditorView: View {
             let cfg = vm.host.semicolyn.value
             tmuxExpanded = cfg?.tmux?.useTmux != nil || cfg?.tmux?.sessionName != nil
             privacyExpanded = cfg?.predictor?.incognito != nil || cfg?.osc52?.allow != nil
+            olderAlgorithmsExpanded = cfg?.allowLegacyAlgorithms == true || cfg?.allowDeprecatedAlgorithms == true
         }
+        if expandOlderAlgorithms { olderAlgorithmsExpanded = true }
         // Auto-expand on hard issues (also triggered live via onChange → revalidate)
         syncSectionAutoExpand()
     }

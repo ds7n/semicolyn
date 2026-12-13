@@ -117,15 +117,31 @@ final class ConnectFailureTests: XCTestCase {
         XCTAssertEqual(describe("Connection timeout").cause, .timeout)
     }
 
-    func testNoCommonAlgorithmMentionsOlderAlgorithmsAndPointsAt2bHook() {
-        let raw = "No common Kex algorithm - ours: [curve25519], theirs: [diffie-hellman-group1-sha1]"
+    func testNoCommonAlgorithmWithOnlyTier3OfferedGoesToTheEditor() {
+        let raw = "No common Kex algorithm - ours: [curve25519], theirs: [diffie-hellman-group14-sha1]"
         let f = describe(raw)
         XCTAssertEqual(f.cause, .noCommonAlgorithm)
         XCTAssertEqual(f.title, "Server needs older algorithms")
+        XCTAssertEqual(f.nextAction, .openAlgorithmSettings)
+        XCTAssertEqual(f.rawDetail, raw)
+    }
+
+    func testNoCommonAlgorithmUnsupportedOnlyHasNoToggle() {
+        let raw = "No common Kex algorithm - ours: [curve25519], theirs: [diffie-hellman-group1-sha1]"
+        let f = describe(raw)
+        XCTAssertEqual(f.cause, .noCommonAlgorithm)
+        XCTAssertNil(f.nextAction)
+        XCTAssertEqual(f.rawDetail, raw)
+    }
+
+    func testNoCommonAlgorithmTier2OffersOneTap() {
+        let f = describe("No common Cipher algorithm - ours: [a], theirs: [aes128-cbc]")
         XCTAssertEqual(f.nextAction, .allowOlderAlgorithms)
         XCTAssertTrue(f.message.contains("older security algorithms"), f.message)
-        XCTAssertTrue(f.message.contains("is coming"), f.message)
-        XCTAssertEqual(f.rawDetail, raw)
+    }
+
+    func testUnparseableNoCommonFallsBackToTheLadder() {
+        XCTAssertEqual(describe("no common algorithm").nextAction, .allowOlderAlgorithms)
     }
 
     func testOtherNoCommonKindsAreAlsoRecognised() {
@@ -173,5 +189,17 @@ final class ConnectFailureTests: XCTestCase {
         XCTAssertTrue(needed.isPasswordProblem)
         XCTAssertFalse(key.isPasswordProblem)
         XCTAssertFalse(net.isPasswordProblem)
+    }
+}
+
+final class MoshSetupFailureTests: XCTestCase {
+    func testCarriesTheSpecificReasonAndOffersSSHThisTime() {
+        let f = moshSetupFailure(reason: moshServerMissingReason)
+        XCTAssertEqual(f.cause, .moshUnavailable)
+        XCTAssertEqual(f.title, "Mosh couldn't start")
+        XCTAssertEqual(f.message, moshServerMissingReason)
+        XCTAssertEqual(f.nextAction, .connectWithSSHThisTime)
+        XCTAssertFalse(f.isPasswordProblem)
+        XCTAssertFalse(f.message.contains("using SSH"))
     }
 }

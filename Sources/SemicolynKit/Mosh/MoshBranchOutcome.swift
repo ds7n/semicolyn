@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import Foundation
+
 /// The `ConnectionViewModel` Mosh-branch decision: hand off to a Mosh session,
-/// or fall back to SSH with a user-facing banner string. Extracted here (pure,
-/// Linux-tested) so the decision is covered off the Apple-only bridge gate.
+/// or report why Mosh could not start. Extracted here (pure, Linux-tested) so the
+/// decision is covered off the Apple-only bridge gate.
 public enum MoshBranchOutcome: Equatable, Sendable {
     case mosh(port: Int, key: String)
-    /// `reason` is the exact banner text shown before the SSH fallback runs.
+    /// `reason` says why Mosh could not start and what to do about it. A host set to
+    /// Mosh does not quietly use SSH, so it carries no "using SSH" wording.
     case fallback(reason: String)
 }
 
@@ -21,16 +24,39 @@ public func moshBranchOutcome(stdout: String, enabled: Bool) -> MoshBranchOutcom
         // Re-derive a user-facing banner from the underlying cause. Recompute the
         // parse to distinguish the failure classes (cheap; keeps this a pure map).
         if !enabled {
-            return .fallback(reason: "Mosh not enabled for this host, using SSH")
+            return .fallback(reason: "Mosh is turned off for this host.")
         }
         switch parseMoshConnect(stdout) {
         case .failed(.noConnectLine):
-            return .fallback(reason: "mosh-server not found on host, using SSH")
+            return .fallback(reason: moshServerMissingReason)
         case .failed(.malformed):
-            return .fallback(reason: "couldn't parse mosh-server output, using SSH")
+            return .fallback(reason: moshServerUnreadableReason)
         case .success:
             // Unreachable: enabled + success would have returned .mosh above.
-            return .fallback(reason: "mosh-server not found on host, using SSH")
+            return .fallback(reason: moshServerMissingReason)
         }
     }
+}
+
+/// mosh-server did not answer the bootstrap: not installed, or not on the SSH login's PATH.
+public let moshServerMissingReason =
+    "mosh-server isn't installed on this host, or isn't on its PATH. "
+    + "Install mosh on the server, or set the Server path under Mosh in this host's settings."
+
+/// mosh-server answered, but not in a form the app can use.
+public let moshServerUnreadableReason =
+    "mosh-server replied in a way semicolyn couldn't read. "
+    + "Check that mosh is installed correctly on the server."
+
+/// No numeric address to start the UDP session against.
+public func moshUnresolvedReason(hostName: String) -> String {
+    "semicolyn couldn't find an address for \(hostName) to start Mosh. Check the host name."
+}
+
+/// Mosh was running (or starting) and stopped before it connected, and the session
+/// carried on over SSH. `detail` is mosh's own message when it gave one.
+public func moshFellBackToSSHText(detail: String?) -> String {
+    let because = normalizeMoshReason(detail).map { " (\($0))" } ?? ""
+    return "Mosh couldn't connect\(because), so this session is using SSH. "
+        + "Check that UDP ports 60000 to 61000 are open on the server."
 }
