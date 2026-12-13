@@ -19,6 +19,9 @@ struct TerminalFontPickerView: View {
     /// Deleting the face in use asks first (the terminal falls back to the default).
     @State private var pendingActiveDelete: TerminalFontProvider.ImportedFontFile?
 
+    /// Why the last import failed (file name and reason), shown in an alert.
+    @State private var importError: String?
+
     private static let sample = "AaBb 0O ==> !=  \u{e0b0} \u{f07b} \u{f09b}"
 
     private var systemFace: TerminalFont { TerminalFont(kind: .system, displayName: "System") }
@@ -66,6 +69,12 @@ struct TerminalFontPickerView: View {
         } message: { _ in
             Text("It's the typeface in use. The terminal switches to \(FontCatalog.default.face.displayName).")
         }
+        .alert("Couldn't import font", isPresented: Binding(get: { importError != nil },
+                                                           set: { if !$0 { importError = nil } })) {
+            Button("OK", role: .cancel) { InputClickFeedback.play() }
+        } message: {
+            Text(importError ?? "")
+        }
         .fileImporter(
             isPresented: $importing,
             allowedContentTypes: [UTType(filenameExtension: "ttf"), UTType(filenameExtension: "otf")]
@@ -108,28 +117,61 @@ struct TerminalFontPickerView: View {
     }
 
     private func handleImport(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let src = urls.first else { return }
-        guard let dest = copyIntoAppSupport(src) else { return }
-        if TerminalFontProvider.shared.registerImported(fileURL: dest) != nil {
-            importedFiles = TerminalFontProvider.shared.importedFiles
-            if let file = importedFiles.first(where: { $0.url == dest }) {
-                store.settings.fontFace = file.face
+        let src: URL
+        switch result {
+        case .failure(let error):
+            if (error as? CocoaError)?.code == .userCancelled { return }
+            importError = "Couldn't open the file. \(error.localizedDescription)"
+            return
+        case .success(let urls):
+            guard let first = urls.first else { return }
+            src = first
+        }
+        let name = src.lastPathComponent
+        let dest: URL
+        switch copyIntoAppSupport(src) {
+        case .failure(let failure):
+            importError = failure.message(for: name)
+            return
+        case .success(let url):
+            dest = url
+        }
+        guard TerminalFontProvider.shared.registerImported(fileURL: dest) != nil else {
+            // Don't keep a file that isn't a usable font.
+            try? FileManager.default.removeItem(at: dest)
+            importError = "\(name) isn't a font iOS can use. Choose a TrueType (.ttf) or OpenType (.otf) font file."
+            return
+        }
+        importedFiles = TerminalFontProvider.shared.importedFiles
+        if let file = importedFiles.first(where: { $0.url == dest }) {
+            store.settings.fontFace = file.face
+        }
+    }
+
+    private enum CopyFailure {
+        case noFolder, alreadyImported, copyFailed(String)
+
+        func message(for name: String) -> String {
+            switch self {
+            case .noFolder: return "Couldn't import \(name). The app has nowhere to keep the font."
+            case .alreadyImported: return "A font file named \(name) is already imported. Delete it first to import a different file with that name."
+            case .copyFailed(let reason): return "Couldn't import \(name). \(reason)"
             }
         }
     }
 
-    private func copyIntoAppSupport(_ src: URL) -> URL? {
+    private func copyIntoAppSupport(_ src: URL) -> Result<URL, CopyFailure> {
         let needsStop = src.startAccessingSecurityScopedResource()
         defer { if needsStop { src.stopAccessingSecurityScopedResource() } }
-        guard let dir = TerminalFontProvider.ensureImportedFontsDirectory() else { return nil }
+        guard let dir = TerminalFontProvider.ensureImportedFontsDirectory() else { return .failure(.noFolder) }
         let fm = FileManager.default
         let dest = dir.appendingPathComponent(src.lastPathComponent)
-        try? fm.removeItem(at: dest)
+        if fm.fileExists(atPath: dest.path) { return .failure(.alreadyImported) }
         do {
             try fm.copyItem(at: src, to: dest)
-            return dest
+            return .success(dest)
         } catch {
-            return nil
+            return .failure(.copyFailed(error.localizedDescription))
         }
     }
 

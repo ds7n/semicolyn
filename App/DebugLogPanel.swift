@@ -21,24 +21,26 @@ struct DebugLogPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("debug log (\(log.lines.count))")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                Text("Debug Log (\(log.lines.count))")
+                    .font(.footnote.weight(.semibold).monospaced())
                 Spacer()
                 Menu {
                     Button("Copy (shareable)") { copyShareable() }
                     Button("Copy Full (includes typed keys)") { Task { await copyFull() } }
                 } label: {
-                    Text("Copy")
+                    Text("Copy").frame(minHeight: 44)
                 } primaryAction: {
                     copyShareable()
                 }
-                .font(.system(size: 11))
+                .font(.footnote)
                 Button("Clear") { InputClickFeedback.play(); log.clear() }
-                    .font(.system(size: 11))
+                    .font(.footnote)
+                    .frame(minHeight: 44)
                 Button("Close") { InputClickFeedback.play(); onClose() }
-                    .font(.system(size: 11))
+                    .font(.footnote)
+                    .frame(minHeight: 44)
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, 8)
             .background(Color.black.opacity(0.9))
 
             ScrollViewReader { proxy in
@@ -46,7 +48,7 @@ struct DebugLogPanel: View {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(log.lines.enumerated()), id: \.offset) { idx, line in
                             Text(renderLogLine(line.line, .full))
-                                .font(.system(size: 9, design: .monospaced))
+                                .font(.caption2.monospaced())
                                 .foregroundStyle(.green)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .id(idx)

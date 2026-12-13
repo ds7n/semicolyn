@@ -24,18 +24,16 @@ struct DiagnosticsContent: View {
     @State private var transportRaw = LogServerStore.shared.settings.transport.rawValue
     @AppStorage(RemoteLogConfig.keystrokeContentKey) private var keystrokeContent = false
 
-    /// Result of the last "Test connection", driving both the label text and its color.
+    /// Result of the last "Test Connection", driving both the label text and its color.
     enum TestResult {
         case testing
-        case connected
-        case failed
+        case done(LogServerTestOutcome)
         case needsHost
 
         var text: String {
             switch self {
             case .testing: return "Testing…"
-            case .connected: return "✓ Connected"
-            case .failed: return "✗ Failed"
+            case let .done(outcome): return outcome.isSuccess ? "✓ \(outcome.text)" : "✗ \(outcome.text)"
             case .needsHost: return "Enter a host first."
             }
         }
@@ -44,8 +42,7 @@ struct DiagnosticsContent: View {
         /// red for the terminal states, secondary (system gray) for the transient/neutral.
         var color: Color {
             switch self {
-            case .connected: return .green
-            case .failed: return .red
+            case let .done(outcome): return outcome.isSuccess ? .green : .red
             case .testing, .needsHost: return .secondary
             }
         }
@@ -125,10 +122,8 @@ struct DiagnosticsContent: View {
             Section {
                 Toggle("Show debug log panel", isOn: $showDebugPanel)
             } footer: {
-                Text("A destination for logs (requires \"Enable logging\"). Adds a 🐞 button in "
-                     + "a connected session that opens a scrollable log. Copy gives a shareable "
-                     + "version (typed keys, hosts, users and server messages replaced); hold it "
-                     + "for Copy Full, which asks for Face ID.")
+                Text("Adds a 🐞 button in a session that opens the log. Copy removes typed keys, "
+                     + "hosts, users and server messages. Hold it for Copy Full, which asks for Face ID.")
             }
 
             Section {
@@ -186,7 +181,7 @@ struct DiagnosticsContent: View {
                             LabeledContent("Certificate", value: "Remembered on first connect")
                         }
                     }
-                    Button("Test connection") { runTest() }
+                    Button("Test Connection") { runTest() }
                     if let testResult {
                         Text(testResult.text)
                             .font(.footnote)
@@ -196,11 +191,9 @@ struct DiagnosticsContent: View {
             } header: {
                 Text("Stream logs to a server")
             } footer: {
-                Text("Sends diagnostic logs to your own syslog server (RFC 5424). TLS remembers "
-                     + "the server's certificate the first time and asks you if it changes. "
-                     + "TCP and UDP are unencrypted, so typed keys are never sent over them, and "
-                     + "host names, user names and server messages are replaced by short tags "
-                     + "(host#a3f2) or their length.")
+                Text("Sends logs to your own syslog server. TLS remembers the server's certificate "
+                     + "and asks you if it changes. TCP and UDP are unencrypted, so typed keys are "
+                     + "never sent over them and host names are replaced by short tags.")
             }
 
             Section {
@@ -230,11 +223,10 @@ struct DiagnosticsContent: View {
                              + "troubleshooting.")
                     }
             } footer: {
-                Text("Off: only structural key events (lengths, backspace) are logged. On: the "
-                     + "actual keys are logged too, shown in the debug panel and streamed over "
-                     + "TLS only; password prompts are redacted. Turning it on asks for Face ID, "
-                     + "a red \"Logging keys\" label shows in sessions while it's on, and "
-                     + "changing where logs stream turns it off. Off by default.")
+                Text("Also needs the Typing category below. Off: only key lengths and backspaces "
+                     + "are logged. On: the keys themselves are logged too, over TLS only, with "
+                     + "password prompts hidden. Turning it on asks for Face ID and shows a red "
+                     + "\"Logging keys\" label in sessions. Changing the log server turns it off.")
             }
 
             Section {
@@ -251,8 +243,7 @@ struct DiagnosticsContent: View {
             } header: {
                 Text("Log categories")
             } footer: {
-                Text("Which events are recorded. Gesture, Input, Predictor, Keybar and Transport "
-                     + "are verbose and off by default.")
+                Text("Which events are recorded. The ones marked Verbose are off by default.")
             }
             }
             .disabled(!loggingEnabled)
@@ -282,9 +273,9 @@ struct DiagnosticsContent: View {
         guard !remoteHost.isEmpty else { testResult = .needsHost; return }
         testResult = .testing
         let sink = RemoteLogSink(host: remoteHost, port: remotePort, transport: transport, connect: false)
-        sink.test { ok in
+        sink.test { outcome in
             DispatchQueue.main.async {
-                testResult = ok ? .connected : .failed
+                testResult = .done(outcome)
                 pinnedCert = RemoteLogCertPins.pin(for: pinKey)   // a first connect pins it
             }
         }
