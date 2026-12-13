@@ -45,6 +45,11 @@ pub enum ConnectError {
     /// keepalive/inactivity teardown (which surfaces as a normal session close).
     #[error("connection timed out")]
     Timeout,
+    /// An outdated (Tier 3) algorithm was about to be used that the user has not
+    /// accepted: a rekey introduced it mid-session, or a SHA-1 RSA signature was
+    /// needed to sign in. Nothing was sent with it.
+    #[error("outdated algorithm {algorithm} not accepted")]
+    Tier3NotAccepted { algorithm: String },
 }
 
 impl From<russh::Error> for ConnectError {
@@ -299,6 +304,38 @@ use crate::algorithms::build_preferred;
 pub(crate) type ForwardMap =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u32, (String, u16)>>>;
 
+/// What the handshake negotiated that is Tier 3, and what the user accepted. Shared
+/// between the event handler (which records) and the `Connection` (which the app reads
+/// and answers through).
+pub(crate) struct Tier3State {
+    /// Tier-3 wire names negotiated so far.
+    names: Mutex<Vec<String>>,
+    /// Names the user accepted; `None` until the app says (via `accept_tier3`).
+    accepted: Mutex<Option<Vec<String>>>,
+    /// Whether the host opted into Tier 3 at all.
+    allow_deprecated: bool,
+    /// Key exchanges completed (the first is the handshake; later ones are rekeys).
+    kex_count: std::sync::atomic::AtomicU32,
+}
+
+impl Tier3State {
+    fn new(allow_deprecated: bool) -> Self {
+        Self {
+            names: Mutex::new(Vec::new()),
+            accepted: Mutex::new(None),
+            allow_deprecated,
+            kex_count: std::sync::atomic::AtomicU32::new(0),
+        }
+    }
+
+    fn flag(&self, name: &str) {
+        let mut names = self.names.lock().unwrap();
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    }
+}
+
 /// russh client event handler. Trust decisions go to the injected delegate;
 /// `kex_done` records negotiated algorithm names for Tier-3 detection (Task 3).
 pub(crate) struct ClientHandler {
@@ -307,7 +344,7 @@ pub(crate) struct ClientHandler {
     /// Set when the delegate rejects the key, so `connect_core` can distinguish
     /// "delegate said no" from a generic transport failure.
     rejected: Arc<AtomicBool>,
-    tier3_in_use: Arc<Mutex<Vec<String>>>,
+    tier3_in_use: Arc<Tier3State>,
     forwards: ForwardMap,
     /// Pauses the handshake deadline while the user decides on the host key.
     gate: Arc<PauseGate>,
@@ -396,20 +433,30 @@ impl client::Handler for ClientHandler {
         names: &russh::Names,
         _session: &mut russh::client::Session,
     ) -> Result<(), Self::Error> {
-        // Collect every negotiated algorithm's wire name and keep the Tier-3
-        // ones for the outdated-cryptography warning.
-        let negotiated = [
+        // Keep the Tier-3 names for the outdated-cryptography warning. A rekey that
+        // brings in one nobody accepted ends the session instead (fail closed).
+        let new = crate::algorithms::negotiated_tier3(
             names.kex.as_ref(),
             names.key.as_str(),
             names.cipher.as_ref(),
             names.client_mac.as_ref(),
             names.server_mac.as_ref(),
-        ];
-        let mut flagged = self.tier3_in_use.lock().unwrap();
-        for name in negotiated {
-            if crate::algorithms::is_tier3(name) && !flagged.iter().any(|n| n == name) {
-                flagged.push(name.to_string());
-            }
+        );
+        let first = self
+            .tier3_in_use
+            .kex_count
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            == 0;
+        let verdict = {
+            let flagged = self.tier3_in_use.names.lock().unwrap();
+            let accepted = self.tier3_in_use.accepted.lock().unwrap();
+            crate::algorithms::kex_verdict(first, accepted.as_deref(), &flagged, &new)
+        };
+        if let crate::algorithms::KexVerdict::Reject { algorithm } = verdict {
+            return Err(ConnectError::Tier3NotAccepted { algorithm });
+        }
+        for name in &new {
+            self.tier3_in_use.flag(name);
         }
         Ok(())
     }
@@ -420,7 +467,7 @@ impl client::Handler for ClientHandler {
 #[derive(uniffi::Object)]
 pub struct Connection {
     handle: std::sync::Arc<tokio::sync::Mutex<client::Handle<ClientHandler>>>,
-    tier3_in_use: Arc<Mutex<Vec<String>>>,
+    tier3_in_use: Arc<Tier3State>,
     forwards: ForwardMap,
     /// Handles of every hop closer to the device, for a connection reached
     /// through one or more jump hosts (`proxyJump`). Their transports carry
@@ -457,7 +504,7 @@ impl Connection {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("tier3_in_use", &*self.tier3_in_use.lock().unwrap())
+            .field("tier3_in_use", &*self.tier3_in_use.names.lock().unwrap())
             .finish_non_exhaustive()
     }
 }
@@ -468,7 +515,26 @@ impl Connection {
     /// when the session is fully modern). Drives the outdated-cryptography
     /// warning per ssh-algorithms-design §"Tier 3 warning UX".
     pub fn tier3_in_use(&self) -> Vec<String> {
-        self.tier3_in_use.lock().unwrap().clone()
+        self.tier3_in_use.names.lock().unwrap().clone()
+    }
+
+    /// Records which Tier-3 algorithm names the user accepted for this connection (the
+    /// host's earlier acceptances plus this prompt's). A later rekey or SHA-1 RSA
+    /// signature naming anything else is refused.
+    pub fn accept_tier3(&self, names: Vec<String>) {
+        *self.tier3_in_use.accepted.lock().unwrap() = Some(names);
+    }
+
+    /// Whether signing in with an RSA key would need the Tier-3 SHA-1 signature: the host
+    /// allows Tier 3 and the server accepts no SHA-2 RSA signature (or never said). The
+    /// app asks before sign-in so the warning can come before anything is signed.
+    pub async fn rsa_sha1_signature_needed(&self) -> bool {
+        if !self.tier3_in_use.allow_deprecated {
+            return false;
+        }
+        let handle = self.handle.lock().await;
+        let best = handle.best_supported_rsa_hash().await.ok().flatten();
+        crate::algorithms::rsa_auth_hash(best, true).sha1
     }
 
     /// The numeric IP this connection's TCP socket reached (IPv6 without
@@ -525,7 +591,31 @@ impl Connection {
         let mut handle = self.handle.lock().await;
         // For RSA keys, advertise the strongest server-supported SHA-2 hash;
         // ignored for ed25519/ecdsa.
-        let hash = handle.best_supported_rsa_hash().await?.flatten();
+        // Never SHA-1 unless the host allows Tier 3 and the user accepted it (see
+        // `rsa_auth_hash`); a SHA-1 signature counts as Tier 3 in use.
+        let hash = if matches!(key.algorithm(), russh::keys::ssh_key::Algorithm::Rsa { .. }) {
+            let best = handle.best_supported_rsa_hash().await?;
+            let choice = crate::algorithms::rsa_auth_hash(best, self.tier3_in_use.allow_deprecated);
+            if choice.sha1 {
+                let consented = {
+                    let accepted = self.tier3_in_use.accepted.lock().unwrap();
+                    accepted
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|n| n == "ssh-rsa")
+                };
+                if !consented {
+                    return Err(ConnectError::Tier3NotAccepted {
+                        algorithm: "ssh-rsa".into(),
+                    });
+                }
+                self.tier3_in_use.flag("ssh-rsa");
+            }
+            choice.hash
+        } else {
+            None
+        };
         let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
         Ok(self.record(handle.authenticate_publickey(user, key).await?))
     }
@@ -1014,7 +1104,7 @@ async fn pump(
 type Prepared = (
     Arc<client::Config>,
     ClientHandler,
-    Arc<Mutex<Vec<String>>>,
+    Arc<Tier3State>,
     Arc<AtomicBool>,
     ForwardMap,
     Arc<PauseGate>,
@@ -1215,7 +1305,7 @@ fn prepare(
     keepalive: KeepaliveConfig,
     verifier: Arc<dyn HostKeyVerifier>,
 ) -> Prepared {
-    let tier3_in_use = Arc::new(Mutex::new(Vec::new()));
+    let tier3_in_use = Arc::new(Tier3State::new(allow_deprecated));
     let rejected = Arc::new(AtomicBool::new(false));
     let forwards: ForwardMap =
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));

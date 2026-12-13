@@ -122,6 +122,98 @@ pub(crate) fn is_tier3(name: &str) -> bool {
     TIER3_WIRE_NAMES.contains(&name)
 }
 
+/// True for ciphers that authenticate the packet themselves (AEAD). Their MAC
+/// negotiation is unused on the wire, so a Tier-3 MAC name there is not "in use".
+pub(crate) fn is_aead_cipher(name: &str) -> bool {
+    name == "chacha20-poly1305@openssh.com" || name.contains("-gcm@")
+}
+
+/// The Tier-3 algorithm names a key exchange actually put in use, in first-seen order
+/// without repeats. MAC names count only when the cipher is not AEAD.
+pub(crate) fn negotiated_tier3(
+    kex: &str,
+    key: &str,
+    cipher: &str,
+    client_mac: &str,
+    server_mac: &str,
+) -> Vec<String> {
+    let mut names = vec![kex, key, cipher];
+    if !is_aead_cipher(cipher) {
+        names.push(client_mac);
+        names.push(server_mac);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if is_tier3(name) && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// Whether a key exchange may proceed, given the Tier-3 names it introduces.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KexVerdict {
+    Allow,
+    /// A rekey brought in a Tier-3 algorithm the user was never told about.
+    Reject {
+        algorithm: String,
+    },
+}
+
+/// The first key exchange is always allowed: the app decides about it right after the
+/// handshake, before any credential is sent. A later one (a rekey) is refused when it
+/// introduces a Tier-3 name that was neither in use before nor accepted by the user,
+/// so a server cannot quietly downgrade a live session.
+pub(crate) fn kex_verdict(
+    first: bool,
+    accepted: Option<&[String]>,
+    already_flagged: &[String],
+    new: &[String],
+) -> KexVerdict {
+    if first {
+        return KexVerdict::Allow;
+    }
+    let accepted = accepted.unwrap_or(&[]);
+    for name in new {
+        if !already_flagged.contains(name) && !accepted.contains(name) {
+            return KexVerdict::Reject {
+                algorithm: name.clone(),
+            };
+        }
+    }
+    KexVerdict::Allow
+}
+
+/// The hash an RSA user key signs with, and whether that is the Tier-3 SHA-1 signature.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RsaAuthHash {
+    pub hash: Option<HashAlg>,
+    pub sha1: bool,
+}
+
+/// Picks the RSA signature hash from what the server advertised (`best`: `Some(Some(h))`
+/// = strongest SHA-2 it accepts, `Some(None)` = only SHA-1 `ssh-rsa`, `None` = it never
+/// said). Without Tier 3 the signature is never SHA-1: like OpenSSH 8.8+, an unknown
+/// server gets `rsa-sha2-256` (and may refuse it, which is a normal auth failure). With
+/// Tier 3 on, a server that only offers SHA-1, or says nothing, gets SHA-1.
+pub(crate) fn rsa_auth_hash(best: Option<Option<HashAlg>>, allow_deprecated: bool) -> RsaAuthHash {
+    match best {
+        Some(Some(hash)) => RsaAuthHash {
+            hash: Some(hash),
+            sha1: false,
+        },
+        Some(None) | None if allow_deprecated => RsaAuthHash {
+            hash: None,
+            sha1: true,
+        },
+        _ => RsaAuthHash {
+            hash: Some(HashAlg::Sha256),
+            sha1: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +407,142 @@ mod tests {
             assert!(
                 !is_tier3(name),
                 "Tier-2 algorithm {name} must not be Tier-3"
+            );
+        }
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn aead_cipher_classification() {
+        assert!(is_aead_cipher("chacha20-poly1305@openssh.com"));
+        assert!(is_aead_cipher("aes256-gcm@openssh.com"));
+        assert!(is_aead_cipher("aes128-gcm@openssh.com"));
+        assert!(!is_aead_cipher("aes256-ctr"));
+        assert!(!is_aead_cipher("aes128-cbc"));
+    }
+
+    #[test]
+    fn mac_is_not_in_use_under_an_aead_cipher() {
+        // hmac-sha1 negotiated but unused: the cipher authenticates the packets.
+        let got = negotiated_tier3(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "chacha20-poly1305@openssh.com",
+            "hmac-sha1",
+            "hmac-sha1",
+        );
+        assert!(got.is_empty(), "got {got:?}");
+        let gcm = negotiated_tier3(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "aes256-gcm@openssh.com",
+            "hmac-sha1",
+            "hmac-sha1",
+        );
+        assert!(gcm.is_empty(), "got {gcm:?}");
+    }
+
+    #[test]
+    fn mac_counts_under_a_non_aead_cipher_and_names_are_deduped() {
+        let got = negotiated_tier3(
+            "diffie-hellman-group14-sha1",
+            "ssh-rsa",
+            "aes256-ctr",
+            "hmac-sha1",
+            "hmac-sha1",
+        );
+        assert_eq!(
+            got,
+            names(&["diffie-hellman-group14-sha1", "ssh-rsa", "hmac-sha1"])
+        );
+    }
+
+    #[test]
+    fn first_kex_is_always_allowed() {
+        assert_eq!(
+            kex_verdict(true, None, &[], &names(&["ssh-rsa"])),
+            KexVerdict::Allow
+        );
+    }
+
+    #[test]
+    fn rekey_with_a_new_tier3_name_is_rejected_naming_it() {
+        assert_eq!(
+            kex_verdict(
+                false,
+                Some(&names(&["ssh-rsa"])),
+                &names(&["ssh-rsa"]),
+                &names(&["hmac-sha1"])
+            ),
+            KexVerdict::Reject {
+                algorithm: "hmac-sha1".into()
+            }
+        );
+        // Nothing accepted yet (the app never answered): still rejected.
+        assert_eq!(
+            kex_verdict(false, None, &[], &names(&["ssh-rsa"])),
+            KexVerdict::Reject {
+                algorithm: "ssh-rsa".into()
+            }
+        );
+    }
+
+    #[test]
+    fn rekey_repeating_known_or_accepted_names_is_allowed() {
+        assert_eq!(
+            kex_verdict(false, None, &names(&["ssh-rsa"]), &names(&["ssh-rsa"])),
+            KexVerdict::Allow
+        );
+        assert_eq!(
+            kex_verdict(
+                false,
+                Some(&names(&["hmac-sha1"])),
+                &[],
+                &names(&["hmac-sha1"])
+            ),
+            KexVerdict::Allow
+        );
+        assert_eq!(kex_verdict(false, None, &[], &[]), KexVerdict::Allow);
+    }
+
+    #[test]
+    fn rsa_hash_prefers_the_servers_sha2() {
+        for deprecated in [false, true] {
+            assert_eq!(
+                rsa_auth_hash(Some(Some(HashAlg::Sha512)), deprecated),
+                RsaAuthHash {
+                    hash: Some(HashAlg::Sha512),
+                    sha1: false
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn rsa_hash_never_sha1_without_tier3() {
+        for best in [None, Some(None)] {
+            assert_eq!(
+                rsa_auth_hash(best, false),
+                RsaAuthHash {
+                    hash: Some(HashAlg::Sha256),
+                    sha1: false
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn rsa_hash_falls_back_to_flagged_sha1_with_tier3() {
+        for best in [None, Some(None)] {
+            assert_eq!(
+                rsa_auth_hash(best, true),
+                RsaAuthHash {
+                    hash: None,
+                    sha1: true
+                }
             );
         }
     }
