@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
-/// Coalesce a burst of size changes (rotation / keyboard show-hide) into a single
-/// resize once input goes quiet for `quiet` seconds (~10Hz). Timestamp-injected.
+/// Coalesce a burst of size changes (rotation / keyboard show-hide / window drags) into a
+/// single resize once input goes quiet for the burst's quiet window (0.1s, or 0.4s once a
+/// window resize is part of the burst). Timestamp-injected.
 public struct ResizeDebounce: Equatable, Sendable {
     public static let quiet: TimeInterval = 0.1
     /// Quiet window used while the hosting WINDOW itself is being resized (iPad Split View
-    /// divider drag, Stage Manager window drag, rotation). A drag pauses and restarts, so
+    /// divider drag, Stage Manager window drag). A drag pauses and restarts, so
     /// the 0.1s default would emit several intermediate sizes; this waits long enough
     /// that the server sees one resize at the end.
     public static let liveResizeQuiet: TimeInterval = 0.4
@@ -32,27 +33,45 @@ public struct ResizeDebounce: Equatable, Sendable {
     /// Longer than `quiet` once the burst includes a window resize.
     public var pendingQuietWindow: TimeInterval { pendingQuiet }
 
+    /// True while a size is noted but not yet emitted or suppressed by `tick`.
+    public var hasPending: Bool { lastChange != nil }
+
     /// Record a requested size; resets the quiet timer. `windowResizing` marks a change
-    /// caused by the hosting window changing size (Split View / Stage Manager / rotation);
-    /// it stretches the quiet window for the whole burst.
+    /// caused by the hosting window being resized (Split View / Stage Manager drag, see
+    /// `isLiveWindowResize`); it stretches the quiet window for the whole burst.
     public mutating func note(cols: Int, rows: Int, at now: Date, windowResizing: Bool = false) {
         let base = lastChange == nil ? Self.quiet : pendingQuiet
         pendingQuiet = windowResizing ? max(base, Self.liveResizeQuiet) : base
         pendingCols = cols; pendingRows = rows; lastChange = now
     }
 
-    /// If a pending size has been quiet for `quiet` AND differs from the last emitted size,
-    /// return and clear it; else nil (an unchanged size is suppressed, not re-emitted). The
-    /// `quiet` threshold defaults to `Self.quiet` (0.1s); callers pass a LONGER window during a
-    /// window-switch settle so the keyboard/keybar grow animation's intermediate sizes coalesce
-    /// to a single final emit (device #2 Build 2) instead of resizing tmux mid-animation.
+    /// If a pending size has been quiet for the burst's window AND differs from the last
+    /// emitted size, return and clear it; else nil (an unchanged size is suppressed, not
+    /// re-emitted). The window is `max(quiet, pendingQuietWindow)`: `quiet` is a floor
+    /// (default `Self.quiet`, 0.1s), and `pendingQuietWindow` raises it to 0.4s when the burst
+    /// includes a window resize, so intermediate sizes coalesce to a single final emit.
     public mutating func tick(at now: Date, quiet: TimeInterval = ResizeDebounce.quiet) -> (cols: Int, rows: Int)? {
         guard let lc = lastChange, let c = pendingCols, let r = pendingRows else { return nil }
-        guard now.timeIntervalSince(lc) >= max(quiet, pendingQuiet) - 1e-6 else { return nil }
+        guard now.timeIntervalSince(lc) >= max(quiet, pendingQuiet) else { return nil }
         pendingCols = nil; pendingRows = nil; lastChange = nil; pendingQuiet = Self.quiet
         // Suppress a no-op resize: nothing changed since the last emit, so don't nudge tmux.
         if lastEmittedCols == c, lastEmittedRows == r { return nil }
         lastEmittedCols = c; lastEmittedRows = r
         return (c, r)
     }
+}
+
+/// Whether a grid change came from the hosting window being resized by the user (Split View
+/// divider or Stage Manager drag) rather than from rotation or the keyboard. Rotation swaps
+/// width and height, settles in one step, and keeps the short quiet window; a keyboard
+/// change leaves the window size alone.
+/// - Parameters: the window size at the previous and the current grid change, nil when the
+///   view had no window.
+public func isLiveWindowResize(previous: (width: Double, height: Double)?,
+                               current: (width: Double, height: Double)?) -> Bool {
+    guard let previous, let current else { return false }
+    if previous.width == current.width, previous.height == current.height { return false }
+    // A rotation swaps the two dimensions.
+    if previous.width == current.height, previous.height == current.width { return false }
+    return true
 }

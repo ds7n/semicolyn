@@ -540,12 +540,21 @@ struct TerminalScreen: UIViewRepresentable {
                         + "accFrame=\(source.inputAccessoryView.map { "\(Int($0.frame.width))x\(Int($0.frame.height))@y\(Int($0.frame.minY))" } ?? "none")")
                 }
             }
-            // A changed window size means a Split View / Stage Manager drag or rotation: wait
-            // out the longer live-resize window so the server sees one resize at the end.
+            // A window being dragged (Split View / Stage Manager) waits out the longer
+            // live-resize window so the server sees one resize at the end; rotation does not.
             let windowSize = MainActor.assumeIsolated { source.window?.bounds.size }
-            let windowResizing = lastWindowSize != nil && windowSize != nil && windowSize != lastWindowSize
-            if windowSize != nil { lastWindowSize = windowSize }
+            let windowResizing = isLiveWindowResize(
+                previous: lastWindowSize.map { (Double($0.width), Double($0.height)) },
+                current: windowSize.map { (Double($0.width), Double($0.height)) })
+            lastWindowSize = windowSize
             resizeDebounce.note(cols: newCols, rows: newRows, at: Date(), windowResizing: windowResizing)
+            scheduleResizeTick()
+        }
+
+        /// Fire `resizeDebounce.tick` once the burst's quiet window passes. If the tick
+        /// yields nothing while a size is still pending (a newer note, or the wall clock
+        /// stepping back), wait again rather than dropping the resize.
+        private func scheduleResizeTick() {
             let session = self.session
             let onResize = self.onResize
             DispatchQueue.main.asyncAfter(deadline: .now() + resizeDebounce.pendingQuietWindow + 0.01) { [weak self] in
@@ -559,6 +568,8 @@ struct TerminalScreen: UIViewRepresentable {
                         // Raw-SSH path: resize the retained ShellSession directly.
                         Task { try? await session?.resize(cols: UInt32(size.cols), rows: UInt32(size.rows)) }
                     }
+                } else if self.resizeDebounce.hasPending {
+                    self.scheduleResizeTick()
                 }
             }
         }
