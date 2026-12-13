@@ -13,6 +13,9 @@ enum HostKeyPrompt: Identifiable, Equatable {
     /// `knownTypes`: the key types already stored for the host.
     case newKeyType(hostLabel: String, keyType: String, offered: String, knownTypes: [String])
     case mismatch(hostLabel: String, keyType: String, stored: String, offered: String)
+    /// The handshake negotiated outdated (Tier 3) algorithms the user has not accepted for
+    /// this host yet. Asked before any password or key is sent.
+    case outdatedAlgorithms(hostLabel: String, algorithms: [String])
 
     /// Stable identifier per case + content, safe for `.sheet(item:)`.
     var id: String {
@@ -23,6 +26,8 @@ enum HostKeyPrompt: Identifiable, Equatable {
             return "newKeyType|\(h)|\(k)|\(o)|\(known.joined(separator: ","))"
         case .mismatch(let h, let k, let s, let o):
             return "mismatch|\(h)|\(k)|\(s)|\(o)"
+        case .outdatedAlgorithms(let h, let a):
+            return "outdatedAlgorithms|\(h)|\(a.joined(separator: ","))"
         }
     }
 }
@@ -310,6 +315,64 @@ struct MismatchModal: View {
                         "The new key will replace the previous one for this host. If this change is unexpected, do not continue."
                     )
                 }
+            }
+            .padding()
+        }
+    }
+}
+
+// MARK: - Outdated algorithms modal
+
+/// "Outdated encryption", shown before signing in when the server negotiated Tier 3
+/// algorithms (SHA-1 and the like) the user has not accepted for this host. Resolves via
+/// `onDecision`: `true` = continue, `false` = cancel (the connection is dropped before any
+/// credential is sent). All wording comes from `tier3Warning` (SemicolynKit).
+struct OutdatedAlgorithmsModal: View {
+    let hostLabel: String
+    let algorithms: [String]
+    let onDecision: (Bool) -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let warning = tier3Warning(hostLabel: hostLabel, inUse: algorithms)
+        let strip = bannerColors(severity: .warning, theme: theme)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("\u{26A0} \(warning.title)")
+                .font(.headline)
+                .foregroundStyle(Color(strip.foreground))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                .background(Color(strip.background))
+
+            ScrollView {
+                Text(warning.message)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(theme.text.primary))
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Button {
+                    InputClickFeedback.play()
+                    onDecision(false)
+                } label: {
+                    Text(warning.cancelLabel).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(theme.accent.primary))
+
+                Button {
+                    InputClickFeedback.play()
+                    onDecision(true)
+                } label: {
+                    Text(warning.continueLabel).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .foregroundStyle(Color(theme.text.secondary))
             }
             .padding()
         }

@@ -37,7 +37,10 @@ public func duplicateHost(_ host: Host, id: UUID, existingLabels: [String]) -> H
                 strictHostKeyChecking: host.strictHostKeyChecking,
                 forwardAgent: host.forwardAgent,
                 preferredAuthentications: host.preferredAuthentications,
-                mosh: host.mosh, tailscale: host.tailscale, semicolyn: host.semicolyn,
+                mosh: host.mosh, tailscale: host.tailscale,
+                // A copy may point at a new server: it starts on modern algorithms, with no
+                // accepted outdated-encryption warnings carried over.
+                semicolyn: host.semicolyn.resettingAlgorithms(),
                 transport: host.transport)
 }
 
