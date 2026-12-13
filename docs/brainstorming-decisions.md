@@ -364,7 +364,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 | App preferences: Keybar | Single drill-down row, passes through to the editable list specced in `2026-06-15-keybar-customization-design.md`. No new UI. |
 | App preferences: iCloud sync | Three category toggles (**Macros · Keybar customizations · Predictor sketches**), all default ON per the iCloud sync scope spec. Toggling off stops bidirectional sync for that category; existing local data untouched. Footer caption telegraphs the on-device encryption story. Per-macro "don't sync" flag lives on the macro itself, not here. |
 | App preferences: Haptics | Single global toggle, default ON. Off disables cursor engage/lift tick, window-switch wrap tick, long-press feedback, modifier-engage feedback. No per-event tuning in v1. |
-| App preferences cuts | No **Appearance** section (one palette in v1, no light mode, no theme picker). No **Connection defaults** entry (Defaults editor lives under `Settings → Hosts`). No **Predictor display tuning** (confidence floor / row position, defaults from predictor spec carry v1). |
+| App preferences cuts | **Appearance** is a section (theme, a "Light & Dark Mode" System/Light/Dark picker, app icon, font, cursor; the TestFlight-only Supporter preview toggle sits last). The original v1 cut (one palette, no light mode, no theme picker) is superseded. No **Connection defaults** entry (Defaults editor lives under `Settings → Hosts`). No **Predictor display tuning** (confidence floor / row position, defaults from predictor spec carry v1). |
 | About & Help | Five rows: **Tips & Gestures** (secondary path to the same screen the Esc-pill picker opens) · **Privacy statement** (plain-English drill-down; storage-is-the-security framing, sync scope, no telemetry) · **Open source** (alphabetical OSS list with licenses, generated at archive time) · **Send feedback** (`MFMailComposeViewController` with version/build pre-filled; fall-back to copyable email if no Mail set up) · **Semicolyn 1.0.0 (1234)** read-only row, tap to copy. |
 | About & Help cuts | No **Terms of Service** (no account, no service). No **Rate the app** (friction-y). No **Changelog** (defer until v1.5 has content). |
 | Cross-cutting | All destructive actions use the same action-sheet idiom as Identity delete (destructive row in top group, Cancel in bottom group). Footer captions used sparingly, only Predictor toggle, iCloud sync group, App lock when on. No badges, no "new" pips anywhere in Settings. |
@@ -449,9 +449,9 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Rapid-bell behavior | Halo doesn't re-trigger from zero; holds at peak until the bell stream goes quiet for ~400ms, then fades. A busy `tput bel` loop produces one held glow, not strobing. |
 | Multi-pane | Halo appears on **the pane that rang**, not always the focused pane. Lets background-task users see which pane finished. |
 | Haptic | `UIImpactFeedbackGenerator(style: .soft)`, Apple's gentlest impact. Rate-limited ~500ms. Respects the App preferences → Haptics master toggle. |
-| Defaults | Visual ON, haptic OFF. |
+| Defaults | Halo ON, haptic ON (as shipped), VoiceOver announcement OFF. Each is its own setting. |
 | Audio | **Rejected with prejudice.** No sound option, ever. iOS users expect notifications from notifications; a remote `\x07` playing a ding is alien. |
-| Settings | App preferences → Terminal → Feedback. |
+| Settings | Settings → Terminal → Bell: Flash the screen edge, Tap the phone, Announce with VoiceOver. |
 
 **Full spec**: see `docs/superpowers/specs/2026-06-17-terminal-feedback-design.md`.
 
