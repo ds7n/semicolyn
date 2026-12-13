@@ -31,7 +31,7 @@ final class ResumeCopyTests: XCTestCase {
                                          hadTmux: false).message,
                        "The session on the server is no longer running.")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .keyAccessRefused, hadTmux: false).message,
-                       "Your key wasn't unlocked, so semicolyn didn't reconnect.")
+                       "Your key wasn't unlocked, so Semicolyn didn't reconnect.")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .serverSessionEnded(reason: "Network exception: fake failure"),
                                          hadTmux: false).message,
                        "The session on the server is no longer running (Network exception: fake failure).")

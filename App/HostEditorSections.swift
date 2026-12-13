@@ -758,7 +758,7 @@ extension HostEditorView {
                 }
                 Text("Risky. Adds broken SHA-1 algorithms (key exchange, ssh-rsa server keys, "
                      + "HMAC-SHA1) that an attacker on the network may be able to exploit. "
-                     + "Turn this on only for a server you cannot update. semicolyn asks before the "
+                     + "Turn this on only for a server you cannot update. Semicolyn asks before the "
                      + "first connection that uses one, and shows a warning for as long as it is in use.")
                     .font(.caption)
                     .foregroundStyle(Color(theme.text.secondary))

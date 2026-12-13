@@ -34,7 +34,7 @@ public func resumeFailureCard(hostLabel: String, cause: ResumeFailureCause, hadT
     case .noStoredSecret:
         message = "The saved details for this session are gone, so it can't be picked up again."
     case .keyAccessRefused:
-        message = "Your key wasn't unlocked, so semicolyn didn't reconnect."
+        message = "Your key wasn't unlocked, so Semicolyn didn't reconnect."
     case .cannotResolveHost:
         message = "semicolyn couldn't find this host's address. Check your network, then try again."
     case .serverSessionEnded(let reason):

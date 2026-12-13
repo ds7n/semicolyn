@@ -110,6 +110,14 @@ struct PrivacySettingsView: View {
             }
 
             Section {
+                if let url = URL(string: About.privacyPolicyURL) {
+                    Link(destination: url) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                }
+            }
+
+            Section {
                 NavigationLink {
                     DiagnosticsSettingsView()
                 } label: {

@@ -45,6 +45,11 @@ public struct AcknowledgementGroup: Equatable, Sendable {
 public enum About {
     public static let sourceCodeURL = "https://github.com/ds7n/semicolyn"
     public static let license = "GPL-3.0"
+    /// The privacy policy, linked from About and from Suggestions & Privacy (App Review
+    /// requires an in-app link). The only place this address is written.
+    public static let privacyPolicyURL = "https://truepositive.dev/semicolyn/privacy"
+    /// Where to report a problem or ask for help.
+    public static let supportURL = "https://github.com/ds7n/semicolyn/issues"
     /// semicolyn's own licence texts, bundled like the acknowledgements' files: the GNU
     /// GPL v3 (`LICENSE`) and the App Store permission (`LICENSE.IOS`).
     public static let licenseFiles = ["GPL-3.0.txt", "semicolyn-App-Store-exception.txt"]

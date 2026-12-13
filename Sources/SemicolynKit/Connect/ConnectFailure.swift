@@ -115,7 +115,7 @@ public func describeConnectFailure(kind: ConnectErrorKind, rawMessage: String,
     case .hostKeyRejected:
         return ConnectFailure(
             cause: .hostKeyRejected, title: "Host key not trusted",
-            message: "semicolyn didn't connect because the server's key wasn't trusted. "
+            message: "Semicolyn didn't connect because the server's key wasn't trusted. "
                 + "Connect again and compare the fingerprint with the one on your server.",
             rawDetail: detail)
     case .timeout:

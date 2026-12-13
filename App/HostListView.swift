@@ -143,7 +143,7 @@ struct HostListView: View {
                         do {
                             quickConnectHost = try ConnectionViewModel.savedOrNewHost(for: target)
                         } catch {
-                            pendingQuickConnectError = "The host couldn't be saved, so semicolyn didn't connect. \(error.localizedDescription)"
+                            pendingQuickConnectError = "The host couldn't be saved, so Semicolyn didn't connect. \(error.localizedDescription)"
                         }
                         showingQuickConnect = false
                     },
