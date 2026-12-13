@@ -78,6 +78,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// re-evaluates.
     @Published private(set) var connectionEpoch: Int = 0
     @Published var pendingPrompt: HostKeyPrompt?
+    /// Plain-language detail for the latest connect or sign-in failure (the `.failed`
+    /// message is its one-line summary). Nil when `.failed` came from anywhere else.
+    @Published var connectFailure: ConnectFailure?
+    /// True while the keyboard-interactive sign-in form is up (it stays up across rounds).
+    @Published var keyboardInteractiveActive = false
+    /// The round the form is asking for now; nil between rounds.
+    @Published var keyboardInteractiveRound: KeyboardInteractiveRound?
+    /// Changes with every round so the form resets its fields.
+    @Published private(set) var keyboardInteractiveRoundID = 0
     /// Set by a Cmd-shortcut to ask `SessionView` to present a modal (Phase 4e).
     @Published var presentedSheet: SessionSheet?
     /// Non-nil when we fell back from tmux to a raw shell; drives the amber banner
@@ -233,6 +242,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     @Published private(set) var keyboardFocusRequestToken: Int = 0
 
     private var promptContinuation: CheckedContinuation<Bool, Never>?
+    /// Resumed with the typed answers (nil = cancelled) when the sign-in form is submitted.
+    private var keyboardInteractiveContinuation: CheckedContinuation<[String]?, Never>?
 
     private var connection: Connection?
     /// Non-nil while a Mosh session is driving the terminal. Retained so teardown
@@ -436,6 +447,41 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         promptContinuation = nil
     }
 
+    /// Drops a host-key sheet that is still open when the attempt ends (a failure or a
+    /// timeout), so it cannot linger over the error. Resolves as rejected, the safe side.
+    private func clearHostKeyPrompt() {
+        guard pendingPrompt != nil || promptContinuation != nil else { return }
+        DebugLog.shared.log(.connect, "hostkey: attempt ended with a prompt still open → closing it (rejected)")
+        resolvePrompt(false)
+    }
+
+    // MARK: - Keyboard-interactive sign-in
+
+    /// Shows one round of the server's sign-in prompts and suspends until the user
+    /// answers or cancels. The answers pass straight through: never logged or stored.
+    func presentKeyboardInteractive(_ round: KeyboardInteractiveRound) async -> [String]? {
+        await withCheckedContinuation { cont in
+            keyboardInteractiveContinuation?.resume(returning: nil)
+            keyboardInteractiveContinuation = cont
+            keyboardInteractiveRoundID += 1
+            keyboardInteractiveRound = round
+            keyboardInteractiveActive = true
+        }
+    }
+
+    /// Called by the form: the typed answers, or nil to cancel.
+    func resolveKeyboardInteractive(_ answers: [String]?) {
+        keyboardInteractiveRound = nil
+        keyboardInteractiveContinuation?.resume(returning: answers)
+        keyboardInteractiveContinuation = nil
+    }
+
+    /// Closes the form when the keyboard-interactive attempt is over (any outcome).
+    func endKeyboardInteractive() {
+        resolveKeyboardInteractive(nil)
+        keyboardInteractiveActive = false
+    }
+
     // MARK: - Input routing
 
     func fnTap() { fnState.tap() }
@@ -611,16 +657,27 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         connect(savedHost: host, password: password)
     }
 
-    /// The password for a fresh connect that no prompt ran for (resume banners, the
-    /// dead-server watchdogs): this session's password, else the stored one, else ""
-    /// (keys only, or the server rejects it as before).
-    private func freshConnectPassword(for host: Host) -> String {
-        if case .password(let p) = reconnectCredential(lastPassword: lastPassword,
-                                                       storedPassword: Self.storedPassword(for: host),
-                                                       hasUsableKey: false) {
-            return p
+    /// A fresh connect that no prompt ran for (resume banners, the dead-server watchdogs):
+    /// uses this session's password, else the stored one, else the host's keys; with none
+    /// of them the password is asked for (a `.passwordNeeded` failure SessionView turns
+    /// into its password form) rather than sending an empty one.
+    private func freshConnect(host: Host) {
+        let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
+        switch reconnectCredential(lastPassword: lastPassword,
+                                   storedPassword: Self.storedPassword(for: host),
+                                   hasUsableKey: Self.hasUsableKey(host: host, defaults: defaults)) {
+        case .password(let password): connect(savedHost: host, password: password)
+        case .keysOnly:               connect(savedHost: host, password: "")
+        case .askForPassword:
+            // A cold launch has no password to reuse and the host has no key: sending ""
+            // would only fail, so SessionView shows its password form instead.
+            DebugLog.shared.log(.connect, "freshConnect: no key or password for \(logHost(host.hostName)) → ask")
+            let failure = ConnectFailure(
+                cause: .passwordNeeded, title: "Password needed",
+                message: "Enter the password for \(host.label) to connect.")
+            connectFailure = failure
+            state = .failed(failure.summary)
         }
-        return ""
     }
 
     /// The host's non-empty stored password, or nil (absent, unreadable, or empty).
@@ -1153,7 +1210,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // Full fresh connect (SSH auth -> new mosh bootstrap) using stored
             // creds, the same entry the host list uses (the stored password when
             // there is one, else keys only).
-            self.connect(savedHost: host, password: self.freshConnectPassword(for: host))
+            self.freshConnect(host: host)
         }
     }
 
@@ -1201,7 +1258,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // the fresh-relaunch watchdog; connect() then tears down + flips to
             // `.connecting`, which also resets the state-resume flags via teardown().
             self.state = .idle
-            self.connect(savedHost: host, password: self.freshConnectPassword(for: host))
+            self.freshConnect(host: host)
         }
     }
 
@@ -1239,7 +1296,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.connect, "resume:startFresh host=\(logHost(mem.host.label))")
         resumeFailure = nil
         resumeInMemory = nil
-        connect(savedHost: mem.host, password: freshConnectPassword(for: mem.host))
+        freshConnect(host: mem.host)
     }
 
     /// Banner Back to hosts: drop the in-memory copy and dismiss to the host list.
@@ -1256,7 +1313,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         DebugLog.shared.log(.connect, "resume:rawReconnect host=\(logHost(host.label))")
         resumeRawPrompt = nil
         resumeRawRecord = nil
-        connect(savedHost: host, password: freshConnectPassword(for: host))
+        freshConnect(host: host)
     }
 
     /// Raw-SSH prompt Not now: clear the resumed record and dismiss to the host list.
@@ -1272,21 +1329,32 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     // MARK: - Auth
 
-    /// Authenticate `conn` for `host`: if the host references a stored identity
-    /// whose private key is available, use publickey; otherwise fall back to the
-    /// supplied password. Returns the outcome; the caller maps non-success to a
-    /// `.failed` state.
+    /// The result of `authenticate`: signed in, or why not in plain words.
+    private enum AuthResult {
+        case success
+        case failed(ConnectFailure)
+    }
+
+    /// Authenticate `conn` for `host`: each key on this device in order, then the
+    /// password, then (only when the server asks for it) keyboard-interactive prompts.
+    /// A failure carries the specific reason (`describeAuthFailure`).
     ///
     /// Publickey-present-but-rejected is NOT silently promoted to password auth,
     /// the outcome is returned as-is (matches the cert-auth no-fallback rule).
+    ///
+    /// Keyboard-interactive comes last on purpose: a server that still accepts passwords
+    /// is never prompted a second time after a wrong password (`shouldTryKeyboardInteractive`).
+    /// Prompt answers are secrets and never reach the log.
     private func authenticate(conn: Connection, user: String, host: Host,
-                              defaults: Defaults, password: String) async throws -> AuthOutcome {
+                              defaults: Defaults, password: String) async throws -> AuthResult {
         // Resolve identities through Defaults inheritance, not just the host's explicit
         // value. Each key on this device is tried in order, then the password
         // (`authenticateInOrder`). A key that can't be read or used (Keychain error,
         // corrupt key) is logged and skipped, like an absent key, so it never blocks
         // the next key or the password.
         let identities = resolveIdentities(host: host, defaults: defaults)
+        let responder = KeyboardInteractiveBridge(
+            present: { [weak self] round in await self?.presentKeyboardInteractive(round) })
         let sequence = try await authenticateInOrder(
             identities: identities,
             password: password,
@@ -1308,6 +1376,19 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 DebugLog.shared.log(.connect, "authenticate: password → \(String(describing: outcome))")
                 return AuthAttemptResult(outcome)
             },
+            remainingMethods: { conn.remainingAuthMethods() },
+            tryKeyboardInteractive: { [weak self] in
+                DebugLog.shared.log(.connect, "authenticate: keyboard-interactive (server asked for prompts)")
+                do {
+                    let outcome = try await conn.authenticateKeyboardInteractiveWith(user: user, responder: responder)
+                    self?.endKeyboardInteractive()
+                    DebugLog.shared.log(.connect, "authenticate: keyboard-interactive → \(String(describing: outcome))")
+                    return AuthAttemptResult(outcome)
+                } catch {
+                    self?.endKeyboardInteractive()
+                    throw error
+                }
+            },
             onKeyError: { identityID, error in
                 DebugLog.shared.log(.connect, "authenticate: key \(identityID) skipped, error \(logServerText(String(describing: error)))")
             })
@@ -1320,7 +1401,52 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                       ("keyErrors", "\(sequence.keyErrors.count)"),
                       ("result", "\(sequence.result)")],
             reason: nil))
-        return AuthOutcome(sequence.result)
+        if sequence.result == .success { return .success }
+        let triedKey = sequence.attempts.compactMap { attempt -> IdentityRef? in
+            if case .publickey(let id) = attempt { return id }
+            return nil
+        }.first
+        let keyName = triedKey.flatMap { try? AppStores.shared.hosts.identity(id: $0)?.displayName }
+        return .failed(describeAuthFailure(outcome: sequence, remainingMethods: conn.remainingAuthMethods(),
+                                           keyName: keyName))
+    }
+
+    /// The plain-language failure for an error thrown while connecting.
+    private func failure(forError error: Error, host: String,
+                                verifier: TofuHostKeyVerifier?) -> ConnectFailure {
+        guard let connectError = error as? ConnectError else {
+            return describeConnectFailure(kind: .other, rawMessage: String(describing: error), host: host)
+        }
+        switch connectError {
+        case .HostKeyRejected:
+            if verifier?.refusedForStoreFailure == true {
+                return ConnectFailure(cause: .hostKeyRejected, title: "Couldn't check the host key",
+                                      message: TofuHostKeyVerifier.storeFailureMessage)
+            }
+            return describeConnectFailure(kind: .hostKeyRejected, rawMessage: "", host: host)
+        case .Timeout:
+            return describeConnectFailure(kind: .timeout, rawMessage: "", host: host)
+        case .Transport(let message):
+            return describeConnectFailure(kind: .transport, rawMessage: message, host: host)
+        case .CertificateInvalid(let message):
+            return describeConnectFailure(kind: .certificateInvalid, rawMessage: message, host: host)
+        }
+    }
+
+    /// Ends the attempt with `failure`: closes any host-key sheet or sign-in form still
+    /// open, forgets a password the server just refused, and shows the failure. `entry`
+    /// names the connect path for the log.
+    private func failConnect(_ failure: ConnectFailure, entry: String) {
+        DebugLog.shared.log(.connect, decisionLine(
+            "connect-failed",
+            inputs: [("entry", entry)],
+            outputs: [("cause", "\(failure.cause)")],
+            reason: nil))
+        clearHostKeyPrompt()
+        endKeyboardInteractive()
+        if failure.isPasswordProblem { lastPassword = nil }
+        connectFailure = failure
+        state = .failed(failure.summary)
     }
 
     // MARK: - Host record
@@ -2560,6 +2686,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         lastPassword = password
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
+        connectFailure = nil
         state = .connecting
         degraded = nil
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
@@ -2594,13 +2721,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     keepalive: keepaliveConfig(host: savedHost, defaults: defaults),
                     verifier: verifier)
                 DebugLog.shared.log(.connect, "connect(saved): TCP+handshake OK, authenticating")
-                let outcome = try await authenticate(conn: conn, user: user, host: savedHost, defaults: defaults, password: password)
-                switch outcome {
+                switch try await authenticate(conn: conn, user: user, host: savedHost, defaults: defaults, password: password) {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(saved): auth SUCCESS")
-                default:
-                    DebugLog.shared.log(.connect, "connect(saved): auth FAILED (\(String(describing: outcome))) → .failed")
-                    state = .failed("Authentication failed")
+                case .failed(let failure):
+                    DebugLog.shared.log(.connect, "connect(saved): auth FAILED (\(failure.cause)) → .failed")
+                    failConnect(failure, entry: "connect(saved)")
                     return
                 }
                 // Probe + branch on tmux availability.
@@ -2622,16 +2748,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch let refusal as KeyAccessError {
                 DebugLog.shared.log(.connect, "connect: key access refused (\(refusal)) → .failed")
                 state = .failed(refusal.errorDescription ?? "Authentication cancelled")
-            } catch ConnectError.HostKeyRejected {
-                DebugLog.shared.log(.connect, "connect(saved): HostKeyRejected → .failed")
-                state = .failed(verifier.refusedForStoreFailure
-                                ? TofuHostKeyVerifier.storeFailureMessage : "Host key not trusted")
-            } catch ConnectError.Timeout {
-                DebugLog.shared.log(.connect, "connect(saved): Timeout → .failed")
-                state = .failed("Couldn't reach host, connection timed out")
             } catch {
                 DebugLog.shared.log(.connect, "connect(saved): THREW \(logServerText(String(describing: error))) → .failed")
-                state = .failed(String(describing: error))
+                failConnect(failure(forError: error, host: savedHost.hostName, verifier: verifier),
+                            entry: "connect(saved)")
             }
         }
     }
@@ -2645,6 +2765,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         teardown()
         sessionID = UUID()   // fresh resume key for this connection (teardown cleared the old)
+        connectFailure = nil
         state = .connecting
         degraded = nil
         let addr = "\(host):\(port.isEmpty ? "22" : port)"
@@ -2670,13 +2791,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     keepalive: keepaliveConfig(host: hostRecord, defaults: defaults),
                     verifier: verifier)
                 DebugLog.shared.log(.connect, "connect(adhoc): TCP+handshake OK, authenticating")
-                let outcome = try await authenticate(conn: conn, user: user, host: hostRecord, defaults: defaults, password: password)
-                switch outcome {
+                switch try await authenticate(conn: conn, user: user, host: hostRecord, defaults: defaults, password: password) {
                 case .success:
                     DebugLog.shared.log(.connect, "connect(adhoc): auth SUCCESS")
-                default:
-                    DebugLog.shared.log(.connect, "connect(adhoc): auth FAILED (\(String(describing: outcome))) → .failed")
-                    state = .failed("Authentication failed")
+                case .failed(let failure):
+                    DebugLog.shared.log(.connect, "connect(adhoc): auth FAILED (\(failure.cause)) → .failed")
+                    failConnect(failure, entry: "connect(adhoc)")
                     return
                 }
                 // Probe + branch on tmux availability.
@@ -2698,16 +2818,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             } catch let refusal as KeyAccessError {
                 DebugLog.shared.log(.connect, "connect: key access refused (\(refusal)) → .failed")
                 state = .failed(refusal.errorDescription ?? "Authentication cancelled")
-            } catch ConnectError.HostKeyRejected {
-                DebugLog.shared.log(.connect, "connect(adhoc): HostKeyRejected → .failed")
-                state = .failed(adhocVerifier?.refusedForStoreFailure == true
-                                ? TofuHostKeyVerifier.storeFailureMessage : "Host key not trusted")
-            } catch ConnectError.Timeout {
-                DebugLog.shared.log(.connect, "connect(adhoc): Timeout → .failed")
-                state = .failed("Couldn't reach host, connection timed out")
             } catch {
                 DebugLog.shared.log(.connect, "connect(adhoc): THREW \(logServerText(String(describing: error))) → .failed")
-                state = .failed(String(describing: error))
+                failConnect(failure(forError: error, host: host, verifier: adhocVerifier),
+                            entry: "connect(adhoc)")
             }
         }
     }

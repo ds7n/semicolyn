@@ -44,6 +44,9 @@ struct SessionView: View {
     /// Set to true when the stored secret lookup failed to find a password,
     /// indicating the user must provide one manually.
     @State private var needsPasswordEntry = false
+    /// Keeps the password field focused: on appear, and again after a rejected password
+    /// clears it.
+    @FocusState private var passwordFocused: Bool
     /// The password typed into the Reconnect prompt (`vm.reconnectNeedsPassword`).
     @State private var reconnectPassword = ""
     /// True while `resolveCredentials()` has not yet run (first `onAppear` not
@@ -167,6 +170,10 @@ struct SessionView: View {
                         // (see TerminalScreen); no .safeAreaInset keybar here anymore.
                 }
                 .id(vm.connectionEpoch)   // fresh mount per connection/reattach (see above)
+            } else if needsPasswordEntry {
+                // Before the `.idle` branch: a fresh view is `.idle` until the first connect,
+                // and the form must show then (it is also what a rejected password returns to).
+                passwordPrompt
             } else if case .idle = vm.state {
                 // Teardown in progress: a clean disconnect/exit sets `.idle`, and the
                 // `.onChange` below fires `dismiss()`. Render a BARE `Color.clear` (NOT
@@ -181,8 +188,6 @@ struct SessionView: View {
                 // so the "Connecting to <host>…" text never flashes before we
                 // know which path to take.
                 ProgressView()
-            } else if needsPasswordEntry {
-                passwordPrompt
             } else {
                 statusView
             }
@@ -291,6 +296,16 @@ struct SessionView: View {
             // SessionView to run in; `moshSuspendedForResume` suppresses dismiss until
             // the `.active` handler below either re-homes (→ `.shell`) or dismisses.
             if case .idle = newState, vm.resumeFailure == nil, !vm.moshSuspendedForResume { dismiss() }
+            // A live session ends the password form; a later drop shows the failure screen.
+            if case .shell = newState { needsPasswordEntry = false }
+            // A failure about the password: ask again with a blank, focused field and the
+            // failure shown inline, never resending the rejected one. A cold launch with
+            // nothing to sign in with arrives the same way.
+            if case .failed = newState, let failure = vm.connectFailure, failure.isPasswordProblem {
+                password = ""
+                needsPasswordEntry = true
+                passwordFocused = true
+            }
             // Dump the effective logging config once a session goes live, so a device
             // trace shows whether logging/categories were actually on (build 44: the
             // stream was empty because the master gate was off, this makes that explicit
@@ -315,6 +330,14 @@ struct SessionView: View {
                 }
             }
             .interactiveDismissDisabled()
+        }
+        // Keyboard-interactive sign-in (one-time codes, PAM prompts). Closing it by
+        // swipe cancels the attempt.
+        .sheet(isPresented: Binding(
+            get: { vm.keyboardInteractiveActive },
+            set: { if !$0 { vm.endKeyboardInteractive() } }
+        )) {
+            KeyboardInteractiveSheet(vm: vm)
         }
         // Hardware-keyboard Cmd-shortcuts, registered only while in the shell so
         // they never shadow text editing on the connect/password screens (4e).
@@ -473,6 +496,12 @@ struct SessionView: View {
             if vm.executeResume(resume, host: host) { return }
         }
 
+        connectFromCredentials()
+    }
+
+    /// Connects with what the host already has (a key or a stored password), or shows the
+    /// password form when it has neither. Also what Retry runs.
+    private func connectFromCredentials() {
         let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         let storedPassword = storedPassword()
         // Mirror the connect-path auth precedence so a key-configured host never
@@ -520,6 +549,11 @@ struct SessionView: View {
 
                 Section("Authentication") {
                     SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .focused($passwordFocused)
+                        .submitLabel(.go)
+                        .disabled(vm.state == .connecting)
+                        .onSubmit { submitPassword() }
                     // This prompt only appears when the host has no usable key. Key
                     // auth is used automatically for hosts with an assigned identity.
                     Text("Enter your password. To sign in with an SSH key instead, edit this host and add a key.")
@@ -529,10 +563,7 @@ struct SessionView: View {
 
                 Section {
                     Button {
-                        InputClickFeedback.play()
-                        credentialsResolved = true
-                        needsPasswordEntry = false
-                        vm.connect(savedHost: host, password: password)
+                        submitPassword()
                     } label: {
                         if vm.state == .connecting {
                             ProgressView()
@@ -543,21 +574,35 @@ struct SessionView: View {
                     .disabled(password.isEmpty || vm.state == .connecting)
                 }
 
-                if case .failed(let message) = vm.state {
+                if case .failed(let message) = vm.state,
+                   vm.connectFailure?.cause != .passwordNeeded {
                     Section {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                        if let failure = vm.connectFailure {
+                            ConnectFailureView(failure: failure, centered: false)
+                        } else {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
                     }
                 }
             }
             .navigationTitle("Connect")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Close") { InputClickFeedback.play(); dismiss() }
+                    Button("Cancel") { InputClickFeedback.play(); dismiss() }
                 }
             }
+            .onAppear { passwordFocused = true }
         }
+    }
+
+    /// Connects with the typed password. The form stays up so a rejection lands back in it.
+    private func submitPassword() {
+        guard !password.isEmpty, vm.state != .connecting else { return }
+        InputClickFeedback.play()
+        credentialsResolved = true
+        vm.connect(savedHost: host, password: password)
     }
 
     // MARK: - Status / connecting / error
@@ -605,16 +650,25 @@ struct SessionView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.largeTitle)
                         .foregroundStyle(Color(theme.state.broken))
-                    Text(message)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Color(theme.text.primary))
-                        .padding(.horizontal, 32)
+                    Group {
+                        if let failure = vm.connectFailure {
+                            ConnectFailureView(failure: failure)
+                        } else {
+                            Text(message)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(Color(theme.text.primary))
+                        }
+                    }
+                    .padding(.horizontal, 32)
                     HStack(spacing: 16) {
                         Button("Close") { InputClickFeedback.play(); dismiss() }
                             .buttonStyle(.bordered)
+                        // A rejected password never reaches here: SessionView's `.onChange`
+                        // sends it back to the password form instead, so Retry only ever
+                        // repeats a key or stored-password sign-in.
                         Button("Retry") {
                             InputClickFeedback.play()
-                            vm.connect(savedHost: host, password: password)
+                            connectFromCredentials()
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Color(theme.accent.primary))
