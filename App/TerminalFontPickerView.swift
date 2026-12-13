@@ -89,12 +89,17 @@ struct TerminalFontPickerView: View {
                         Image(systemName: "checkmark").foregroundStyle(.tint)
                     }
                 }
+                // The sample is a string of glyphs (icons included): not worth reading aloud.
                 Text(Self.sample)
                     .font(previewFont(for: face))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(face.displayName)
+        .accessibilityAddTraits(face == store.settings.fontFace ? [.isButton, .isSelected] : .isButton)
     }
 
     private func previewFont(for face: TerminalFont) -> Font {

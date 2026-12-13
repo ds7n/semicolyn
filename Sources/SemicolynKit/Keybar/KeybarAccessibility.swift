@@ -194,3 +194,35 @@ public func customSlotAccessibilityActions(_ slot: CustomSlot,
         return CustomSlotAccessibilityAction(gesture: gesture, name: "\(prefix): \(label)")
     }
 }
+
+// MARK: - Macro steps
+
+/// How VoiceOver says one macro step: its modifiers, then its key ("Control R", "Return",
+/// "space", "F5").
+public func macroEventSpokenName(_ event: MacroEvent) -> String {
+    spokenName(for: .key(event.key, event.modifiers))
+}
+
+/// The label for step `index` (zero based) of a macro being built: "Step 2, Control R".
+public func macroStepAccessibilityLabel(index: Int, event: MacroEvent) -> String {
+    "Step \(index + 1), \(macroEventSpokenName(event))"
+}
+
+/// The events typing `text` records in "Build it". `modifiers` apply to the FIRST character
+/// only (they arm one key, like the keybar's modifiers), so Ctrl with "r" is Ctrl+R and
+/// Ctrl with "ls" is Ctrl+L then S. Empty text records nothing.
+public func macroEvents(forText text: String, modifiers: KeyModifiers) -> [MacroEvent] {
+    text.enumerated().map { index, ch in
+        MacroEvent(key: .char(ch), modifiers: index == 0 ? modifiers : KeyModifiers())
+    }
+}
+
+// MARK: - Appearance pickers
+
+/// The spoken label of a theme row: its name, then "Supporter" for a locked theme or
+/// "previewing" while a locked theme is being previewed. Whether it is the chosen theme is
+/// the selected trait's job, not part of the label.
+public func themeRowAccessibilityLabel(name: String, locked: Bool, previewing: Bool) -> String {
+    guard locked else { return name }
+    return previewing ? "\(name), previewing" : "\(name), Supporter"
+}

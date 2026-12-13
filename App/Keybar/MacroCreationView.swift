@@ -46,6 +46,8 @@ struct MacroCreationView: View {
     @State private var templateText = ""
     @State private var recorder = MacroRecorder()
     @State private var pendingText = ""
+    /// Modifiers armed for the next key added in "Build it" (one-shot, like the keybar's).
+    @State private var pendingModifiers = KeyModifiers()
 
     /// The parsed body for the current mode, or nil if the template is malformed.
     private var parsedBody: [MacroEvent]? {
@@ -120,7 +122,9 @@ struct MacroCreationView: View {
                 Button("Add") { appendPending() }
                     .disabled(pendingText.isEmpty)
             }
+            modifierToggles
             specialKeyButtons
+            functionKeyMenu
         }
         Section("Sequence") {
             if recorder.isEmpty {
@@ -128,7 +132,7 @@ struct MacroCreationView: View {
             } else {
                 ForEach(Array(recorder.events.enumerated()), id: \.offset) { idx, event in
                     Text(macroEventLabel(event)).font(.system(.body, design: .monospaced))
-                        .accessibilityLabel("event \(idx + 1)")
+                        .accessibilityLabel(macroStepAccessibilityLabel(index: idx, event: event))
                 }
                 .onDelete { $0.forEach { recorder.removeEvent(at: $0) } }
                 .onMove { recorder.moveEvent(from: $0.first ?? 0, to: $1) }
@@ -145,9 +149,30 @@ struct MacroCreationView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack {
                 ForEach(Array(keys.enumerated()), id: \.offset) { _, pair in
-                    Button(pair.0) { recorder.record(MacroEvent(key: pair.1)) }
+                    Button(pair.0) { recordKey(pair.1) }
                         .buttonStyle(.bordered)
+                        .accessibilityLabel(macroEventSpokenName(MacroEvent(key: pair.1)))
                 }
+            }
+        }
+    }
+
+    /// Ctrl / Alt / Shift for the next key added (cleared once a key is added).
+    private var modifierToggles: some View {
+        HStack {
+            Text("Next key with").foregroundStyle(.secondary)
+            Toggle("Ctrl", isOn: $pendingModifiers.control)
+            Toggle("Alt", isOn: $pendingModifiers.option)
+            Toggle("Shift", isOn: $pendingModifiers.shift)
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.bordered)
+    }
+
+    private var functionKeyMenu: some View {
+        Menu("F1 to F12") {
+            ForEach(1...12, id: \.self) { n in
+                Button("F\(n)") { recordKey(.function(n)) }
             }
         }
     }
@@ -175,8 +200,15 @@ struct MacroCreationView: View {
     // MARK: - Actions
 
     private func appendPending() {
-        for ch in pendingText { recorder.record(MacroEvent(key: .char(ch))) }
+        for event in macroEvents(forText: pendingText, modifiers: pendingModifiers) { recorder.record(event) }
         pendingText = ""
+        pendingModifiers = KeyModifiers()
+    }
+
+    /// Adds a special key with the armed modifiers, then clears them.
+    private func recordKey(_ key: KeyInput) {
+        recorder.record(MacroEvent(key: key, modifiers: pendingModifiers))
+        pendingModifiers = KeyModifiers()
     }
 
     private func save() {

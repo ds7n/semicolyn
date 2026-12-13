@@ -85,9 +85,21 @@ struct CustomSlotEditorView: View {
 
     @ViewBuilder private func bindingRow(_ gesture: CustomSlotGesture) -> some View {
         HStack {
-            Text(gestureLabel(gesture))
-            Spacer()
-            Text(boundName(gesture)).foregroundStyle(.secondary)
+            Button { pickingGesture = gesture } label: {
+                HStack {
+                    Text(gestureLabel(gesture))
+                    Spacer()
+                    Text(boundName(gesture)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(gestureLabel(gesture)), \(boundName(gesture))")
+            .accessibilityHint("Choose the macro this gesture runs")
             if bindings[gesture] != nil {
                 Button {
                     bindings[gesture] = nil
@@ -98,8 +110,6 @@ struct CustomSlotEditorView: View {
                 .accessibilityLabel("Clear \(gestureLabel(gesture)) binding")
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { pickingGesture = gesture }
     }
 
     private func boundName(_ gesture: CustomSlotGesture) -> String {

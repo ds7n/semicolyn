@@ -165,3 +165,47 @@ final class KeybarAccessibilityTests: XCTestCase {
         XCTAssertEqual(customSlotAccessibilityLabel(slot(tap: "zzz"), macroName: name), "Gesture key")
     }
 }
+
+final class MacroStepAccessibilityTests: XCTestCase {
+    func testStepLabelsSpeakModifiersAndKeys() {
+        XCTAssertEqual(macroStepAccessibilityLabel(index: 0, event: MacroEvent(key: .char("r"), modifiers: KeyModifiers(control: true))),
+                       "Step 1, Control r")
+        XCTAssertEqual(macroStepAccessibilityLabel(index: 1, event: MacroEvent(key: .enter)), "Step 2, Return")
+        XCTAssertEqual(macroStepAccessibilityLabel(index: 9, event: MacroEvent(key: .char(" "))), "Step 10, space")
+        XCTAssertEqual(macroEventSpokenName(MacroEvent(key: .function(12))), "F12")
+        XCTAssertEqual(macroEventSpokenName(MacroEvent(key: .arrow(.down), modifiers: KeyModifiers(option: true))),
+                       "Option down arrow")
+    }
+
+    func testTextEventsCarryModifiersOnTheFirstCharacterOnly() {
+        let ctrl = KeyModifiers(control: true)
+        XCTAssertEqual(macroEvents(forText: "ls", modifiers: ctrl), [
+            MacroEvent(key: .char("l"), modifiers: ctrl),
+            MacroEvent(key: .char("s")),
+        ])
+    }
+
+    func testTextEventsWithoutModifiersAreLiteral() {
+        XCTAssertEqual(macroEvents(forText: "a b", modifiers: KeyModifiers()), [
+            MacroEvent(key: .char("a")), MacroEvent(key: .char(" ")), MacroEvent(key: .char("b")),
+        ])
+    }
+
+    func testEmptyTextRecordsNothing() {
+        XCTAssertEqual(macroEvents(forText: "", modifiers: KeyModifiers(control: true)), [])
+    }
+}
+
+final class ThemeRowAccessibilityTests: XCTestCase {
+    func testUnlockedThemeIsJustItsName() {
+        XCTAssertEqual(themeRowAccessibilityLabel(name: "Glacier", locked: false, previewing: false), "Glacier")
+        XCTAssertEqual(themeRowAccessibilityLabel(name: "Glacier", locked: false, previewing: true), "Glacier")
+    }
+
+    func testLockedThemeNamesSupporterOrPreviewing() {
+        XCTAssertEqual(themeRowAccessibilityLabel(name: "Bell Bronze", locked: true, previewing: false),
+                       "Bell Bronze, Supporter")
+        XCTAssertEqual(themeRowAccessibilityLabel(name: "Bell Bronze", locked: true, previewing: true),
+                       "Bell Bronze, previewing")
+    }
+}
