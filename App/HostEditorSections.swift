@@ -768,7 +768,7 @@ extension HostEditorView {
 extension HostEditorView {
 
     /// Delete host row, edit mode only. Destructive styling; tapping opens the
-    /// confirmation sheet managed in `HostEditorView.body`.
+    /// confirmation dialog attached to this button.
     var deleteSection: some View {
         Section {
             Button(role: .destructive) {
@@ -781,6 +781,16 @@ extension HostEditorView {
                         .foregroundStyle(Color(theme.state.broken))
                     Spacer()
                 }
+            }
+            .confirmationDialog(
+                "Delete “\(vm.host.label)”?",
+                isPresented: $showingDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) { InputClickFeedback.play(); performDelete() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(hostDeleteMessage)
             }
         }
     }

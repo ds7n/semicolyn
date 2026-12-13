@@ -55,19 +55,19 @@ struct CustomSlotEditorView: View {
             if editingID != nil {
                 Section {
                     Button("Delete Gesture Key", role: .destructive) { confirmingDelete = true }
+                    .confirmationDialog("Delete this gesture key?", isPresented: $confirmingDelete,
+                                        titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            guard let id = editingID else { return }
+                            store.deleteCustomSlot(id)
+                            dismiss()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
                 }
             }
         }
         .navigationTitle(editingID == nil ? "New Gesture Key" : "Edit Gesture Key")
-        .confirmationDialog("Delete this gesture key?", isPresented: $confirmingDelete,
-                            titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                guard let id = editingID else { return }
-                store.deleteCustomSlot(id)
-                dismiss()
-            }
-            Button("Cancel", role: .cancel) {}
-        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {

@@ -140,25 +140,6 @@ struct HostEditorView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .confirmationDialog(
-            "You have unsaved changes.",
-            isPresented: $showingDiscardConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Discard Changes", role: .destructive) { InputClickFeedback.play(); dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        }
-        // Task 5, delete confirmation sheet
-        .confirmationDialog(
-            "Delete “\(vm.host.label)”?",
-            isPresented: $showingDeleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) { InputClickFeedback.play(); performDelete() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(hostDeleteMessage)
-        }
         // Task 5, delete refusal alert (host is referenced as jumphost)
         .alert(
             "Can't Delete “\(vm.host.label)”",
@@ -216,6 +197,14 @@ struct HostEditorView: View {
                 } else {
                     dismiss()
                 }
+            }
+            .confirmationDialog(
+                "You have unsaved changes.",
+                isPresented: $showingDiscardConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Discard Changes", role: .destructive) { InputClickFeedback.play(); dismiss() }
+                Button("Keep Editing", role: .cancel) {}
             }
         }
         // No "unsaved / up to date" subtitle: Save already reflects change state.
