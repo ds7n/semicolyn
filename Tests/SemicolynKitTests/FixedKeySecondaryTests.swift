@@ -69,4 +69,29 @@ final class FixedKeySecondaryTests: XCTestCase {
         r.emitSecondary(.key(.tab, KeyModifiers(shift: true)))
         XCTAssertEqual(sent, Array("\u{1b}[Z".utf8))   // back-tab
     }
+
+    // MARK: - empty text is no swipe (KEYBAR-14)
+
+    func testEmptyTextNormalizesToNoValue() {
+        XCTAssertNil(SecondaryValue.literal("").normalized)
+    }
+
+    func testNonEmptyValuesNormalizeToThemselves() {
+        XCTAssertEqual(SecondaryValue.literal(" ").normalized, .literal(" "))   // a space is text
+        XCTAssertEqual(SecondaryValue.literal("x").normalized, .literal("x"))
+        let key = SecondaryValue.key(.tab, KeyModifiers(shift: true))
+        XCTAssertEqual(key.normalized, key)
+    }
+
+    /// A saved empty-text override (written before this fix) resolves to unbound: no
+    /// hint glyph, no bubble, nothing sent.
+    func testResolveTreatsASavedEmptyTextOverrideAsUnbound() {
+        let ov: [FixedKeyID: SwipeSecondaries] =
+            [.symbol("-"): SwipeSecondaries(up: .literal(""), down: .literal("="))]
+        let resolved = resolveSecondaries(for: .symbol("-"), overrides: ov)
+        XCTAssertNil(resolved.up)
+        XCTAssertEqual(resolved.down, .literal("="))
+        XCTAssertNil(hintGlyphs(for: resolved).up)
+        XCTAssertEqual(hintGlyphs(for: resolved).down, "=")
+    }
 }

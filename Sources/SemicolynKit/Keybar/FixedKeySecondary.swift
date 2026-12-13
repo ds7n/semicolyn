@@ -7,6 +7,15 @@ public enum SecondaryValue: Equatable, Sendable, Codable {
     case key(KeyInput, KeyModifiers)
 }
 
+extension SecondaryValue {
+    /// The value to store and send: an empty text sends nothing, so it is no value at
+    /// all (the direction is unbound) rather than a swipe that does nothing.
+    public var normalized: SecondaryValue? {
+        if case .literal(let text) = self, text.isEmpty { return nil }
+        return self
+    }
+}
+
 /// The swipe-up / swipe-down secondaries bound to a fixed key. Either may be nil.
 public struct SwipeSecondaries: Equatable, Sendable, Codable {
     public var up: SecondaryValue?
@@ -62,5 +71,6 @@ public enum FixedKeyDefaults {
 /// per-direction (predictable).
 public func resolveSecondaries(for id: FixedKeyID,
                                overrides: [FixedKeyID: SwipeSecondaries]) -> SwipeSecondaries {
-    overrides[id] ?? FixedKeyDefaults.defaults(for: id)
+    let pair = overrides[id] ?? FixedKeyDefaults.defaults(for: id)
+    return SwipeSecondaries(up: pair.up?.normalized, down: pair.down?.normalized)
 }

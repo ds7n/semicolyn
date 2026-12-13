@@ -55,6 +55,23 @@ public func suggestionSlotCount(width: Double) -> Int {
     width / 4 >= suggestionSlotMinWidth ? 4 : 3
 }
 
+/// The suggestion strip's fixed geometry (pt).
+public enum PredictorStripLayout {
+    /// The strip's constant row height.
+    public static let rowHeight: Double = 34
+    /// Padding before the first slot (the slots end at the eraser, with none after).
+    public static let leadingPadding: Double = 8
+    /// The forget-last-line control's touch width: the full 44 pt target, with its glyph
+    /// centred so a clear gap separates it from the last suggestion.
+    public static let eraserWidth: Double = 44
+
+    /// The width left for suggestion slots in a strip `stripWidth` wide; the eraser takes
+    /// its width only while it is shown (suggestions present).
+    public static func slotWidth(stripWidth: Double, eraserShown: Bool) -> Double {
+        stripWidth - leadingPadding - (eraserShown ? eraserWidth : 0)
+    }
+}
+
 /// The slot index a tap should accept, or nil when the touched slot no longer holds the
 /// word that was pressed (the strip refreshed between touch-down and release). Pure.
 public func acceptedSuggestionIndex(pressed: String, index: Int, current: [String]) -> Int? {
