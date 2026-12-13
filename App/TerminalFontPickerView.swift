@@ -95,6 +95,7 @@ struct TerminalFontPickerView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

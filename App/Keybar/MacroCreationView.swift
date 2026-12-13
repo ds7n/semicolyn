@@ -159,14 +159,26 @@ struct MacroCreationView: View {
 
     /// Ctrl / Alt / Shift for the next key added (cleared once a key is added).
     private var modifierToggles: some View {
-        HStack {
-            Text("Next key with").foregroundStyle(.secondary)
-            Toggle("Ctrl", isOn: $pendingModifiers.control)
-            Toggle("Alt", isOn: $pendingModifiers.option)
-            Toggle("Shift", isOn: $pendingModifiers.shift)
+        // With text typed, a modifier its first character cannot take is disabled (unless
+        // already armed, so it can still be turned off).
+        let supported = pendingText.first.map { modifiersSupported(for: .char($0)) }
+            ?? KeyModifiers(control: true, option: true, shift: true)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Next key with").foregroundStyle(.secondary)
+                Toggle("Ctrl", isOn: $pendingModifiers.control)
+                    .disabled(!supported.control && !pendingModifiers.control)
+                Toggle("Alt", isOn: $pendingModifiers.option)
+                    .disabled(!supported.option && !pendingModifiers.option)
+                Toggle("Shift", isOn: $pendingModifiers.shift)
+                    .disabled(!supported.shift && !pendingModifiers.shift)
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.bordered)
+            Text("Modifiers apply to letters and symbols, and Shift to Tab. Arrows, Enter, Esc, Backspace and F-keys are sent without them, and the modifiers stay armed for the next key.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        .toggleStyle(.button)
-        .buttonStyle(.bordered)
     }
 
     private var functionKeyMenu: some View {
@@ -200,15 +212,18 @@ struct MacroCreationView: View {
     // MARK: - Actions
 
     private func appendPending() {
-        for event in macroEvents(forText: pendingText, modifiers: pendingModifiers) { recorder.record(event) }
+        let typed = macroEvents(forText: pendingText, modifiers: pendingModifiers)
+        for event in typed.events { recorder.record(event) }
         pendingText = ""
-        pendingModifiers = KeyModifiers()
+        pendingModifiers = typed.remaining
     }
 
-    /// Adds a special key with the armed modifiers, then clears them.
+    /// Adds a special key with the armed modifiers it supports (Kit `applyModifiers`).
     private func recordKey(_ key: KeyInput) {
-        recorder.record(MacroEvent(key: key, modifiers: pendingModifiers))
-        pendingModifiers = KeyModifiers()
+        // Only the modifiers this key really sends are recorded; the rest stay armed.
+        let split = applyModifiers(pendingModifiers, to: key)
+        recorder.record(MacroEvent(key: key, modifiers: split.applied))
+        pendingModifiers = split.kept
     }
 
     private func save() {

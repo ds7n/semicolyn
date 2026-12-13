@@ -114,27 +114,42 @@ final class PaneTerminalView: TerminalView {
     // while the program has bracketed paste (mode 2004) on; otherwise the text is sent bare,
     // with line endings as CR, so a password prompt or a plain shell gets exactly the text.
     override func paste(_ sender: Any?) {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        performPaste()
+    }
+
+    /// Pastes the clipboard through the sanitizing path. False when nothing was sent (empty
+    /// clipboard, or no handler).
+    @discardableResult
+    func performPaste() -> Bool {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return false }
         let bytes = SemicolynKit.bracketedPasteBytes(text, bracketed: bracketedPasteModeOn)
         // Fail closed: an ungated send would let the predictor learn the pasted text, so with
         // no handler the paste is dropped (and logged), never sent around the gate.
         guard let onPaste else {
             DebugLog.shared.log(.input, "paste:dropped reason=noHandler bytes=\(bytes.count)")
-            return
+            return false
         }
         // The old path (`send`) snapped a scrolled-back view to the prompt; keep that.
         scrollToLiveBottom()
         onPaste(bytes)
         selectNone()
+        return true
     }
 
     // SwiftTerm's own `copy:` (the edit menu's Copy and ⌘C) writes the plain clipboard,
     // which Universal Clipboard sends to the user's other devices. Copy through the
     // privacy settings instead (privacy audit P-M4).
     override func copy(_ sender: Any?) {
-        guard let text = getSelection(), !text.isEmpty else { return }
+        performCopy()
+    }
+
+    /// Copies the selection through the privacy settings. False when nothing was selected.
+    @discardableResult
+    func performCopy() -> Bool {
+        guard let text = getSelection(), !text.isEmpty else { return false }
         copyToClipboard(text, source: .app)
         selectNone()
+        return true
     }
 
     // MARK: VoiceOver
@@ -156,9 +171,15 @@ final class PaneTerminalView: TerminalView {
             guard let provider = accessibilityActionsProvider else { return super.accessibilityCustomActions }
             return provider().map { action in
                 UIAccessibilityCustomAction(name: action.title) { [weak self] _ in
-                    guard let self, let run = self.onAccessibilityAction, run(action) else { return false }
-                    UIAccessibility.post(notification: .announcement, argument: action.announcement)
-                    return true
+                    guard let self, let run = self.onAccessibilityAction else { return false }
+                    let performed = run(action)
+                    // A short delay: SwiftTerm posts a layout change after a redraw, which
+                    // would cut an announcement made at once.
+                    let text = action.announcement(performed: performed)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        UIAccessibility.post(notification: .announcement, argument: text)
+                    }
+                    return performed
                 }
             }
         }
@@ -166,7 +187,10 @@ final class PaneTerminalView: TerminalView {
     }
 
     override func accessibilityActivate() -> Bool {
-        guard let onAccessibilityActivate else { return super.accessibilityActivate() }
+        // Only VoiceOver's double-tap; Switch Control and others keep the normal tap.
+        guard UIAccessibility.isVoiceOverRunning, let onAccessibilityActivate else {
+            return super.accessibilityActivate()
+        }
         onAccessibilityActivate()
         return true
     }

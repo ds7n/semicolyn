@@ -64,16 +64,18 @@ struct LongPressMarker: View {
 
 extension View {
     /// Makes a keybar key ONE VoiceOver element: a spoken label (not the raw glyph), the
-    /// keyboard-key trait, and an optional state value and hint. The swipes, long press and
+    /// keyboard-key trait (only for character and modifier keys: `keyboardKey: false` for
+    /// macro and gesture keys, which type no key), and an optional state value and hint. The swipes, long press and
     /// pad movement a sighted user makes are named actions added next to this (the
     /// `fixedKeyAccessibility` / per-key `accessibilityActions`). Apply it to the key's
     /// chrome, BEFORE its gestures, as `FnSlotView` does.
-    func keyAccessibility(label: String, value: String? = nil, hint: String? = nil) -> some View {
+    func keyAccessibility(label: String, value: String? = nil, hint: String? = nil,
+                          keyboardKey: Bool = true) -> some View {
         accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue(value ?? "")
             .accessibilityHint(hint ?? "")
-            .accessibilityAddTraits(.isKeyboardKey)
+            .accessibilityAddTraits(keyboardKey ? .isKeyboardKey : [])
     }
 
     /// A fixed key's swipe secondaries as named actions ("Send underscore"), per Kit
@@ -81,7 +83,7 @@ extension View {
     func swipeSecondaryActions(_ secondaries: SwipeSecondaries,
                                emit: @escaping (SecondaryValue) -> Void) -> some View {
         accessibilityActions {
-            ForEach(fixedKeyAccessibilityActions(secondaries), id: \.name) { action in
+            ForEach(fixedKeyAccessibilityActions(secondaries)) { action in
                 Button(action.name) {
                     InputClickFeedback.play()
                     let value = action.direction == .up ? secondaries.up : secondaries.down
@@ -136,7 +138,7 @@ struct TabSlotView: View {
                 }
             }
         }
-        .keyAccessibility(label: "Tab")
+        .keyAccessibility(label: "Tab", hint: tabAccessibilityHint(tmuxOnScreen: inTmux))
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
         .accessibilityActions {
             if tabLongPressAction(inTmux: inTmux) == .paneMenu {
@@ -584,7 +586,7 @@ struct ModifierSlotView: View {
         .keyAccessibility(label: modifierKeyAccessibilityLabel,
                           value: modifierAccessibilityValue(modifiers))
         .accessibilityActions {
-            ForEach(modifierAccessibilityActions(modifiers), id: \.name) { action in
+            ForEach(modifierAccessibilityActions(modifiers)) { action in
                 Button(action.name) {
                     InputClickFeedback.play()
                     switch action.toggle {
@@ -647,7 +649,7 @@ struct PinnedMacroSlotView: View {
             Text(macro.name).font(.caption).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
-        .keyAccessibility(label: macro.name)
+        .keyAccessibility(label: macro.name, keyboardKey: false)
         .keyTap {
             DebugLog.shared.log(.keybar, "keybar:macroResolved events=\(macro.body.count)")
             vm.keybar.fireMacro(macro.body)
@@ -682,9 +684,10 @@ struct CustomSlotView: View {
     private var accessibleKey: some View {
         let macroName: (MacroID) -> String? = { library.macro($0)?.name }
         return key
-            .keyAccessibility(label: customSlotAccessibilityLabel(slot, macroName: macroName))
+            .keyAccessibility(label: customSlotAccessibilityLabel(slot, macroName: macroName),
+                              keyboardKey: false)
             .accessibilityActions {
-                ForEach(customSlotAccessibilityActions(slot, macroName: macroName), id: \.name) { action in
+                ForEach(customSlotAccessibilityActions(slot, macroName: macroName)) { action in
                     Button(action.name) {
                         InputClickFeedback.play()
                         fire(action.gesture)
@@ -779,7 +782,7 @@ struct PadView: View {
         }
         .keyAccessibility(label: padAccessibilityLabel, hint: padAccessibilityHint)
         .accessibilityActions {
-            ForEach(padAccessibilityActions(tmuxOnScreen: inTmux), id: \.name) { action in
+            ForEach(padAccessibilityActions(tmuxOnScreen: inTmux), id: \.self) { action in
                 Button(action.name) {
                     switch action {
                     case .arrow(let direction):
