@@ -11,7 +11,7 @@ import SemicolynKit
 /// NavigationStack, so Back returns to Settings. Plain headed sections.
 ///
 /// An unset row reads "Default (X)" (pickers) or "Default: X" (text fields), X being
-/// the built-in value. Swipe-left on a set row resets it ("Clear override").
+/// the built-in value. Swipe-left on a set row resets it ("Reset to Default").
 ///
 /// Options that are stored but not applied yet (`UnwiredOptions`) are hidden. Jump
 /// chain and port forwarding have no global default and are not listed here.
@@ -80,7 +80,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.user {
-                    Button("Clear override") { vm.defaults.user = .inherit }
+                    Button("Reset to Default") { vm.defaults.user = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
             }
@@ -102,9 +102,12 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.port {
-                    Button("Clear override") { vm.defaults.port = .inherit }
+                    Button("Reset to Default") { vm.defaults.port = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
+            }
+            if let message = vm.portMessage {
+                IssueBanner(message: message, severity: .hardBlock)
             }
         } header: {
             Text("Basics")
@@ -143,7 +146,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.transport {
-                    Button("Clear override") { vm.defaults.transport = .inherit }
+                    Button("Reset to Default") { vm.defaults.transport = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
             }
@@ -180,7 +183,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.serverAliveInterval {
-                    Button("Clear override") { vm.defaults.serverAliveInterval = .inherit }
+                    Button("Reset to Default") { vm.defaults.serverAliveInterval = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
             }
@@ -202,7 +205,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.serverAliveCountMax {
-                    Button("Clear override") { vm.defaults.serverAliveCountMax = .inherit }
+                    Button("Reset to Default") { vm.defaults.serverAliveCountMax = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
             }
@@ -229,7 +232,7 @@ struct DefaultsEditorView: View {
         }
         .swipeActions {
             if case .explicit = vm.defaults.compression {
-                Button("Clear override") { vm.defaults.compression = .inherit }
+                Button("Reset to Default") { vm.defaults.compression = .inherit }
                     .tint(Color(theme.accent.primary))
             }
         }
@@ -249,7 +252,7 @@ struct DefaultsEditorView: View {
         }
         .swipeActions {
             if case .explicit = vm.defaults.forwardAgent {
-                Button("Clear override") { vm.defaults.forwardAgent = .inherit }
+                Button("Reset to Default") { vm.defaults.forwardAgent = .inherit }
                     .tint(Color(theme.accent.primary))
             }
         }
@@ -271,7 +274,7 @@ struct DefaultsEditorView: View {
         }
         .swipeActions {
             if case .explicit = vm.defaults.strictHostKeyChecking {
-                Button("Clear override") { vm.defaults.strictHostKeyChecking = .inherit }
+                Button("Reset to Default") { vm.defaults.strictHostKeyChecking = .inherit }
                     .tint(Color(theme.accent.primary))
             }
         }
@@ -336,7 +339,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if case .explicit = vm.defaults.tailscale {
-                    Button("Clear override") { vm.defaults.tailscale = .inherit }
+                    Button("Reset to Default") { vm.defaults.tailscale = .inherit }
                         .tint(Color(theme.accent.primary))
                 }
             }
@@ -451,6 +454,9 @@ struct DefaultsEditorView: View {
                         .foregroundStyle(Color(theme.text.primary))
                 }
                 caption("Leave blank unless your firewall needs a fixed range, for example 60000 to 61000.")
+                if let problem = vm.udpRangeProblem {
+                    IssueBanner(message: problem.message, severity: .hardBlock)
+                }
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -536,7 +542,7 @@ struct DefaultsEditorView: View {
             }
             .swipeActions {
                 if vm.defaults.semicolyn.value?.tmux?.sessionName != nil {
-                    Button("Clear override") {
+                    Button("Reset to Default") {
                         var cfg = vm.defaults.semicolyn.value ?? SemicolynConfig()
                         var tmux = cfg.tmux ?? TmuxConfig()
                         tmux.sessionName = nil
@@ -600,7 +606,11 @@ struct DefaultsEditorView: View {
         } header: {
             Text("Sign-in")
         } footer: {
-            Text("Used by hosts that have no SSH key of their own.")
+            if vm.identities.isEmpty {
+                Text("You have no SSH keys yet. Create one in Settings > SSH Keys, then pick it here. Used by hosts that have no SSH key of their own.")
+            } else {
+                Text("Used by hosts that have no SSH key of their own.")
+            }
         }
     }
 }

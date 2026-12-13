@@ -5,8 +5,8 @@ import SemicolynKit
 
 /// Single-scrollable host editor, handles both create and edit.
 ///
-/// Sections always expanded for v1: Basics (label, hostName, user, port) and
-/// Auth (identities pill row + password toggle). Sections 3-9 are deferred to
+/// Sections always expanded for v1: Basics (name, address, user, port) and
+/// Sign-in (identities pill row + password toggle). Sections 3-9 are deferred to
 /// later tasks. Validation spine is wired to `HostFormValidation` via
 /// `HostEditorViewModel`; soft-block issues render as non-blocking inline banners.
 struct HostEditorView: View {
@@ -22,8 +22,8 @@ struct HostEditorView: View {
     /// Resolved defaults (loaded once on appear for hint labels).
     /// `internal` (not `private`): read by the section extensions in a separate file.
     @State var defaults: Defaults = Defaults()
-    /// Tracks whether the user has changed anything since the form opened.
-    private let originalHost: Host
+    /// Names the SSH key picker marks as already on this host (set when it opens).
+    @State private var pickerUsedKeys: Set<IdentityRef> = []
 
     // Fix 4, touched tracking (gate required-field banners)
     /// True once the user has interacted with the Label field.
@@ -64,22 +64,18 @@ struct HostEditorView: View {
 
     // MARK: - Init
 
-    init(creating: Bool) {
-        _vm = StateObject(wrappedValue: HostEditorViewModel(creating: creating))
-        originalHost = Host(id: UUID(), label: "", hostName: "")
+    init(creating: Bool, template: Host? = nil) {
+        _vm = StateObject(wrappedValue: HostEditorViewModel(creating: creating, template: template))
     }
 
     init(editing host: Host) {
         _vm = StateObject(wrappedValue: HostEditorViewModel(editing: host))
-        originalHost = host
     }
 
     // MARK: - Computed
 
-    private var hasChanges: Bool {
-        vm.host != originalHost
-            || vm.usePassword != (originalHost.passwordRef.value != nil)
-    }
+    /// Whether anything changed since the form opened (`HostEditorViewModel.hasChanges`).
+    private var hasChanges: Bool { vm.hasChanges }
 
     private var title: String {
         vm.isNew ? "New Host" : vm.host.label.isEmpty ? "Edit Host" : vm.host.label
@@ -121,9 +117,12 @@ struct HostEditorView: View {
                 syncSectionAutoExpand()
             }
         }
+        // Swiping the sheet down would throw away unsaved edits with no prompt: block it
+        // while the form is dirty (Cancel asks first).
+        .interactiveDismissDisabled(hasChanges)
         // Task 6, inline identity picker half-sheet
         .sheet(isPresented: $showingIdentityPicker) {
-            IdentityPickerSheet { identity in
+            IdentityPickerSheet(alreadyUsed: pickerUsedKeys) { identity in
                 var ids = vm.host.identities.value ?? []
                 if !ids.contains(identity.id) {
                     ids.append(identity.id)
@@ -166,24 +165,6 @@ struct HostEditorView: View {
                 let names = referrers.map { $0.label.isEmpty ? $0.id.uuidString : $0.label }
                     .joined(separator: ", ")
                 Text("Used as jumphost by: \(names). Remove these references first.")
-            }
-        }
-        // Fix 1, duplicate-label soft warning alert (save already succeeded)
-        .alert(
-            "Saved",
-            isPresented: Binding(
-                get: { vm.saveWarning != nil },
-                set: { if !$0 { vm.saveWarning = nil; dismiss() } }
-            )
-        ) {
-            Button("OK") {
-                InputClickFeedback.play()
-                vm.saveWarning = nil
-                dismiss()
-            }
-        } message: {
-            if let warning = vm.saveWarning {
-                Text(warning)
             }
         }
         // Generic error alert, unexpected save or delete failures
@@ -238,7 +219,7 @@ struct HostEditorView: View {
         Section("Basics") {
             // Label (required)
             LabeledContent {
-                TextField("e.g. Home server", text: $vm.host.label)
+                TextField("Required, e.g. Home server", text: $vm.host.label)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .onChange(of: vm.host.label) { _, _ in
@@ -246,21 +227,12 @@ struct HostEditorView: View {
                         vm.revalidate()
                     }
             } label: {
-                HStack(spacing: 2) {
-                    Text("Name")
-                    Text("•")
-                        .foregroundStyle(
-                            vm.host.label.isEmpty
-                                ? Color(theme.state.broken)
-                                : Color(theme.accent.primary)
-                        )
-                        .font(.caption)
-                }
+                requiredLabel("Name", missing: vm.host.label.isEmpty)
             }
 
             // Hostname (required)
             LabeledContent {
-                TextField("e.g. example.com or 192.168.1.10", text: $vm.host.hostName)
+                TextField("Required, e.g. example.com", text: $vm.host.hostName)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -269,16 +241,7 @@ struct HostEditorView: View {
                         vm.revalidate()
                     }
             } label: {
-                HStack(spacing: 2) {
-                    Text("Address")
-                    Text("•")
-                        .foregroundStyle(
-                            vm.host.hostName.isEmpty
-                                ? Color(theme.state.broken)
-                                : Color(theme.accent.primary)
-                        )
-                        .font(.caption)
-                }
+                requiredLabel("Address", missing: vm.host.hostName.isEmpty)
             }
 
             // User (optional, inheritable)
@@ -319,11 +282,9 @@ struct HostEditorView: View {
             if labelTouched && hasIssue(.missingLabel) {
                 IssueBanner(message: "Name is required to save.", severity: .hardBlock)
             }
-            if let dupIssue = duplicateLabelIssue,
-               case .duplicateLabel(let existing) = dupIssue.kind {
-                let labels = existing.map(\.label).joined(separator: ", ")
+            if duplicateLabelIssue != nil {
                 IssueBanner(
-                    message: "A host named '\(vm.host.label)' already exists (\(labels)). You can still save.",
+                    message: "Another host is already named \u{201C}\(vm.host.label)\u{201D}. You can still save.",
                     severity: .softBlock
                 )
             }
@@ -331,17 +292,65 @@ struct HostEditorView: View {
             if hostNameTouched && hasIssue(.missingHostName) {
                 IssueBanner(message: "Address is required to save.", severity: .hardBlock)
             }
+            addressAndPortBanners
             // Fix 2, gate no-user banner: suppress on a fresh untouched new-host form
             if hasNoUserIssue && ((!vm.isNew) || labelTouched || hostNameTouched) {
                 IssueBanner(
-                    message: "No user set here or in Connection Defaults. Connecting will require setting a user.",
+                    message: "No user is set here or in Connection Defaults. Set one before you connect.",
                     severity: .softBlock
                 )
             }
         }
     }
 
-    // MARK: - Auth section
+    /// A field label that says "Required" while the field is empty (shape, not just
+    /// colour, and read aloud by VoiceOver); nothing extra once it is filled.
+    private func requiredLabel(_ title: String, missing: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(title)
+            if missing {
+                Text("\u{2022}")
+                    .font(.caption)
+                    .foregroundStyle(Color(theme.state.broken))
+                    .accessibilityLabel("Required")
+            }
+        }
+    }
+
+    /// Inline problems with the Address and Port values, with a one-tap fix when the
+    /// Address holds a whole `user@host:port`.
+    @ViewBuilder
+    private var addressAndPortBanners: some View {
+        ForEach(Array(vm.issues.enumerated()), id: \.offset) { _, issue in
+            switch issue.kind {
+            case .addressNotValid(let problem):
+                if hostNameTouched { IssueBanner(message: problem.message, severity: .hardBlock) }
+            case .addressHasExtras(let parts):
+                VStack(alignment: .leading, spacing: 6) {
+                    IssueBanner(message: HostAddressCheck.movable(parts).message ?? "", severity: .hardBlock)
+                    Button(addressFixTitle(parts)) {
+                        InputClickFeedback.play()
+                        vm.applyAddressParts(parts)
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+            case .portOutOfRange:
+                IssueBanner(message: portProblem(vm.host.port.value) ?? "", severity: .hardBlock)
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    /// "Use alice, example.com and port 2222" for the one-tap Address fix.
+    private func addressFixTitle(_ parts: HostAddressParts) -> String {
+        var pieces = ["address \(parts.host)"]
+        if let user = parts.user { pieces.insert("user \(user)", at: 0) }
+        if let port = parts.port { pieces.append("port \(port)") }
+        return "Use " + pieces.joined(separator: ", ")
+    }
+
+    // MARK: - Sign-in section
 
     private var authSection: some View {
         Section {
@@ -369,6 +378,7 @@ struct HostEditorView: View {
             // Identity add button
             Button {
                 InputClickFeedback.play()
+                pickerUsedKeys = Set(vm.host.identities.value ?? [])
                 showingIdentityPicker = true
             } label: {
                 Label(
@@ -388,36 +398,68 @@ struct HostEditorView: View {
             .onChange(of: vm.usePassword) { _, newValue in
                 if !newValue {
                     vm.passwordText = ""
+                    vm.changingPassword = false
                     vm.host.passwordRef = .inherit
                 }
                 vm.revalidate()
             }
 
             // Password row, only visible when toggle is on
-            if vm.usePassword {
+            switch vm.passwordRow {
+            case .off:
+                EmptyView()
+            case .saved:
                 LabeledContent {
-                    SecureField("Password", text: $vm.passwordText)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: vm.passwordText) { _, _ in vm.revalidate() }
+                    HStack(spacing: 16) {
+                        Button("Change") {
+                            InputClickFeedback.play()
+                            vm.changingPassword = true
+                        }
+                        Button("Remove", role: .destructive) {
+                            InputClickFeedback.play()
+                            vm.usePassword = false
+                        }
+                    }
+                    .buttonStyle(.borderless)
                 } label: {
-                    Text("Password")
+                    Label("Password saved", systemImage: "checkmark.circle")
                         .foregroundStyle(Color(theme.text.primary))
                 }
-
-                if hasIssue(.stalePasswordRef) {
+            case .entering, .enteringEmpty:
+                passwordField
+                if vm.passwordRow == .enteringEmpty {
                     IssueBanner(
-                        message: "Linked password missing. Re-enter the password or remove it.",
-                        severity: .hardBlock
-                    )
+                        message: vm.host.passwordRef.value != nil
+                            ? "Leave this empty to keep the saved password."
+                            : "Enter a password to save, or turn this off. Nothing is saved while it is empty.",
+                        severity: .softBlock)
                 }
             }
 
+            if vm.usePassword && hasIssue(.stalePasswordRef) {
+                IssueBanner(
+                    message: "Linked password missing. Re-enter the password or remove it.",
+                    severity: .hardBlock
+                )
+            }
+
         } header: {
-            Text("Auth")
+            Text("Sign-in")
         } footer: {
             // Matches `authenticateInOrder`: keys in order, then the saved password.
             Text("SSH keys are tried in order. The saved password is used if this host has no key on this device or the server rejects them.")
+        }
+    }
+
+    private var passwordField: some View {
+        LabeledContent {
+            SecureField("Password", text: $vm.passwordText)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onChange(of: vm.passwordText) { _, _ in vm.revalidate() }
+        } label: {
+            Text("Password")
+                .foregroundStyle(Color(theme.text.primary))
         }
     }
 
@@ -537,14 +579,8 @@ struct HostEditorView: View {
 
     private func performSave() {
         do {
-            let outcome = try vm.save()
-            // Fix 1, if duplicateLabels is non-empty, saveWarning is set on vm;
-            // the .alert modifier above will present it before dismissing.
-            // If no warning, dismiss immediately.
-            if outcome.duplicateLabels.isEmpty {
-                dismiss()
-            }
-            // Otherwise vm.saveWarning is now set; the alert will dismiss after OK.
+            try vm.save()
+            dismiss()
         } catch EditorSaveError.hardBlocksPresent {
             // Issues are already reflected in vm.issues; the view renders them.
             // The Save button is disabled when hard blocks exist, so this branch

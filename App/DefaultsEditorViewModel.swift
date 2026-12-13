@@ -14,6 +14,18 @@ import SemicolynKit
         }
     }
 
+    /// The last record written to the store: an invalid port or UDP range is shown as an
+    /// error and never saved, so every other edit still saves around it.
+    private var lastSaved: Defaults
+
+    /// The problem with the typed port, if any.
+    var portMessage: String? { portProblem(defaults.port.value) }
+
+    /// The problem with the typed Mosh UDP range, if any.
+    var udpRangeProblem: UDPPortRangeProblem? {
+        udpPortRangeProblem(defaults.mosh.value?.udpPortRange)
+    }
+
     /// The last store failure, shown as an alert; nil when the last write succeeded.
     @Published var saveError: String?
 
@@ -21,7 +33,9 @@ import SemicolynKit
     let identities: [Identity]
 
     init() {
-        defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
+        let stored = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
+        defaults = stored
+        lastSaved = stored
         identities = (try? AppStores.shared.hosts.allIdentities()) ?? []
     }
 
@@ -29,8 +43,12 @@ import SemicolynKit
     var fallbacks: InheritedFallbacks { .builtIn }
 
     private func persist() {
+        var toSave = defaults
+        if portMessage != nil { toSave.port = lastSaved.port }
+        if udpRangeProblem != nil { toSave.mosh = lastSaved.mosh }
         do {
-            try AppStores.shared.hosts.saveDefaults(defaults)
+            try AppStores.shared.hosts.saveDefaults(toSave)
+            lastSaved = toSave
             saveError = nil
         } catch {
             DebugLog.shared.log(.lifecycle, "defaults:save FAILED \(error.localizedDescription)")

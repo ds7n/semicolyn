@@ -41,17 +41,24 @@ final class HostEditorViewModel: ObservableObject {
     /// `passwordText` and `host.passwordRef`.
     @Published var usePassword: Bool = false
 
-    /// Non-nil after a successful save when the store detected duplicate labels.
-    /// The view renders this as a soft warning before dismissing.
-    @Published var saveWarning: String? = nil
+    /// True after tapping Change on the "Password saved" row: the field is shown for a
+    /// replacement password.
+    @Published var changingPassword = false
+
+    /// The form as it was when it opened. Cancel and swipe-down compare against this.
+    private let initialSnapshot: HostEditorSnapshot
 
     // MARK: - Init
 
-    /// Opens the editor for a brand-new host.
-    init(creating: Bool) {
+    /// Opens the editor for a brand-new host, optionally pre-filled from `template`
+    /// (Duplicate). Nothing is saved until Save, so a template that is never saved
+    /// leaves no trace.
+    init(creating: Bool, template: Host? = nil) {
         self.isNew = creating
-        self.host = Host(id: UUID(), label: "", hostName: "")
+        let draft = template ?? Host(id: UUID(), label: "", hostName: "")
+        self.host = draft
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
+        self.initialSnapshot = HostEditorSnapshot(host: draft, usePassword: false)
     }
 
     /// Opens the editor for an existing host.
@@ -60,9 +67,35 @@ final class HostEditorViewModel: ObservableObject {
         self.host = host
         self.defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
         // Restore toggle state from stored passwordRef.
-        if host.passwordRef.value != nil {
+        let hasPassword = host.passwordRef.value != nil
+        if hasPassword {
             self.usePassword = true
         }
+        self.initialSnapshot = HostEditorSnapshot(host: host, usePassword: hasPassword)
+    }
+
+    // MARK: - Dirty tracking
+
+    /// True once the user has changed anything since the form opened (a typed password
+    /// counts). An untouched form is not dirty, so Cancel and swipe-down just close it.
+    var hasChanges: Bool {
+        hostEditorHasChanges(
+            initial: initialSnapshot,
+            current: HostEditorSnapshot(host: host, usePassword: usePassword, passwordText: passwordText))
+    }
+
+    /// What the Auth section's password row shows.
+    var passwordRow: PasswordRowState {
+        passwordRowState(usePassword: usePassword, hasSavedPassword: host.passwordRef.value != nil,
+                         changing: changingPassword, text: passwordText)
+    }
+
+    /// Puts the parts of a pasted `user@host:port` into the Address, User and Port fields.
+    func applyAddressParts(_ parts: HostAddressParts) {
+        host.hostName = parts.host
+        if let user = parts.user { host.user = .explicit(user) }
+        if let port = parts.port { host.port = .explicit(port) }
+        revalidate()
     }
 
     // MARK: - Validation
@@ -99,11 +132,12 @@ final class HostEditorViewModel: ObservableObject {
     /// - If a password was entered, writes it to the secret store and assigns
     ///   `host.passwordRef`.
     /// - Calls `HostStore.saveHost(_:)` and returns the `SaveOutcome`
-    ///   (caller surfaces `duplicateLabels` as a soft warning if needed).
+    ///   (a duplicate name is already warned about inline).
     ///
     /// - Returns: `SaveOutcome` from `HostStore.saveHost`.
     @discardableResult
     func save() throws -> SaveOutcome {
+        host.hostName = host.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
         // Persist a password if one was entered via the toggle.
         if usePassword && !passwordText.isEmpty {
             let ref: UUID = host.id  // use the host id as the stable password ref key
@@ -127,18 +161,17 @@ final class HostEditorViewModel: ObservableObject {
 
         let outcome = try AppStores.shared.hosts.saveHost(host)
 
+        // A password the user removed no longer belongs to this host: drop the secret.
+        if !usePassword, let removed = initialSnapshot.host.passwordRef.value {
+            try? AppStores.shared.secrets.deleteSecret(.password(id: removed))
+        }
+
         // Cleanup (spec): editing an existing host can change its endpoint
         // (hostname/port), invalidating any stored resume record. Conservatively clear
         // the resume record for this host on ANY existing-host save; a fresh create
         // (isNew) has no prior record so nothing to clear.
         if !isNew {
             AppStores.shared.resume.clear(hostID: host.id)
-        }
-
-        // Surface duplicate-label warning to the view if present.
-        if !outcome.duplicateLabels.isEmpty {
-            let dupeLabels = outcome.duplicateLabels.map(\.label).joined(separator: ", ")
-            saveWarning = "Saved. Another host already uses the label '\(host.label)': \(dupeLabels)."
         }
 
         return outcome
