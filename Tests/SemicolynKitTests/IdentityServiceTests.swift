@@ -124,6 +124,18 @@ final class IdentityServiceTests: XCTestCase {
         XCTAssertEqual(spy.setCount, 0)
     }
 
+    func testImportKeepsActionableKeyErrorsTyped() throws {
+        let store = makeStore(); let spy = SpySecretStore()
+        let svc = IdentityService(store: store, secrets: spy,
+                                  minter: FakeMinter(minted: sampleMinted, imported: sampleImported,
+                                                     importError: KeyImportError.wrongPassphrase))
+        XCTAssertThrowsError(try svc.importIdentity(displayName: "x", openssh: "k",
+                                                    passphrase: "p", biometricPolicy: .afterUnlock, now: Date())) {
+            XCTAssertEqual($0 as? IdentityServiceError, .keyImport(.wrongPassphrase))
+        }
+        XCTAssertEqual(spy.setCount, 0)
+    }
+
     func testMetadataSaveFailureRollsBackTheSecret() throws {
         let throwingStore = HostStore(records: EncryptedRecordStore(backend: ThrowingBlobStore(),
                                                                     key: SymmetricKey(size: .bits256)))

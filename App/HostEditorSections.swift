@@ -482,6 +482,11 @@ extension HostEditorView {
             Text("Leave blank unless your firewall needs a fixed range, for example 60000 to 61000.")
                 .font(.caption)
                 .foregroundStyle(Color(theme.text.secondary))
+            ForEach(Array(vm.issues.enumerated()), id: \.offset) { _, issue in
+                if case .invalidUDPPortRange(let problem) = issue.kind {
+                    IssueBanner(message: problem.message, severity: .hardBlock)
+                }
+            }
 
             // Local echo (mosh prediction mode). "Default" already sends adaptive, so
             // unset and .adaptive share the "Adaptive (default)" row.

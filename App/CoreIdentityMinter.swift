@@ -13,7 +13,8 @@ private struct UnmodeledAlgorithm: Error, CustomStringConvertible {
 
 /// `IdentityMinter` backed by the Rust SSH core. Translates the UniFFI
 /// `KeyMaterial`/`KeyError` into SemicolynKit's pure value types. Errors propagate
-/// as-is; `IdentityService` wraps them in `IdentityServiceError.minting`.
+/// as-is except import failures, which become `KeyImportError` (plain-language
+/// messages); `IdentityService` wraps other errors in `IdentityServiceError.minting`.
 ///
 /// Generated Swift field names (confirmed from `uniffi-bindgen` output):
 ///   `fingerprintSha256`, `privateKeyOpenssh`, `publicKeyOpenssh` (lower-camel).
@@ -25,7 +26,28 @@ struct CoreIdentityMinter: IdentityMinter {
     }
 
     func importPrivateKey(_ openssh: String, passphrase: String?) throws -> SemicolynKit.KeyMaterial {
-        try map(SemicolynSSHCoreFFI.importPrivateKey(openssh: openssh, passphrase: passphrase))
+        do {
+            return try map(SemicolynSSHCoreFFI.importPrivateKey(openssh: openssh, passphrase: passphrase))
+        } catch let error as SemicolynSSHCoreFFI.KeyError {
+            throw Self.importError(error)
+        }
+    }
+
+    /// The user-facing class of a core import failure: a 1:1 copy into `CoreKeyFailure`,
+    /// mapped by the (tested) `keyImportError(for:)`.
+    static func importError(_ error: SemicolynSSHCoreFFI.KeyError) -> Error {
+        let failure: CoreKeyFailure
+        switch error {
+        case .PassphraseRequired: failure = .passphraseRequired
+        case .WrongPassphrase: failure = .wrongPassphrase
+        case .PublicKeyPasted: failure = .publicKeyPasted
+        case .Parse: failure = .parse
+        case .Corrupt: failure = .corrupt
+        case .UnsupportedFormat(let format): failure = .unsupportedFormat(format)
+        case .UnsupportedAlgorithm(let algorithm): failure = .unsupportedAlgorithm(algorithm)
+        case .Generation: failure = .generation
+        }
+        return keyImportError(for: failure)
     }
 
     /// Maps a UniFFI `KeyMaterial` record to a `SemicolynKit.KeyMaterial` value.

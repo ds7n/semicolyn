@@ -3179,7 +3179,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             user = try resolveUser(host: savedHost, defaults: defaults)
         } catch ResolutionError.userUnset {
             DebugLog.shared.log(.connect, "connect(saved): user unset → .failed (pre-connect)")
-            state = .failed("Set a user for this host or in Defaults to connect.")
+            state = .failed("Set a user for this host or in Connection Defaults to connect.")
             return
         } catch {
             DebugLog.shared.log(.connect, "connect(saved): resolveUser THREW \(String(describing: error)) → .failed")
