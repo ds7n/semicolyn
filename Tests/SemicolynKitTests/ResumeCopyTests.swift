@@ -18,11 +18,23 @@ final class ResumeCopyTests: XCTestCase {
     }
 
     func testExactReasonText() {
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .noStoredSecret, hadTmux: false).message,
+                       "The saved details for this session are gone, so it can't be picked up again.")
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .cannotResolveHost, hadTmux: false).message,
+                       "semicolyn couldn't find this host's address. Check your network, then try again.")
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h",
+                                         cause: .serverSessionEnded(reason: "Mosh failed: Network exception: fake failure  - using SSH"),
+                                         hadTmux: false).message,
+                       "The session on the server is no longer running (Network exception: fake failure).")
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h",
+                                         cause: .serverSessionEnded(reason: "Mosh connection failed  - using SSH"),
+                                         hadTmux: false).message,
+                       "The session on the server is no longer running.")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .keyAccessRefused, hadTmux: false).message,
                        "Your key wasn't unlocked, so semicolyn didn't reconnect.")
-        XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .serverSessionEnded(reason: "Network error"),
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .serverSessionEnded(reason: "Network exception: fake failure"),
                                          hadTmux: false).message,
-                       "The session on the server is no longer running (Network error).")
+                       "The session on the server is no longer running (Network exception: fake failure).")
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .serverSessionEnded(reason: "  "),
                                          hadTmux: false).message,
                        "The session on the server is no longer running.")

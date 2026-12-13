@@ -58,13 +58,15 @@ final class MoshBranchOutcomeTests: XCTestCase {
 
     // The mid-session fallback really does use SSH, and says what to check.
     func testFellBackToSSHTextCarriesMoshsOwnDetailAndTheUDPHint() {
-        XCTAssertEqual(moshFellBackToSSHText(detail: "Crypto failed"),
-                       "Mosh couldn't connect (Crypto failed), so this session is using SSH. "
+        XCTAssertEqual(moshFellBackToSSHText(detail: "Mosh failed: Network exception: Crypto failed  - using SSH"),
+                       "Mosh couldn't connect (Network exception: Crypto failed), so this session is using SSH. "
                        + "Check that UDP ports 60000 to 61000 are open on the server.")
         // Boundary: no detail, and a blank one, leave out the parentheses.
         let plain = "Mosh couldn't connect, so this session is using SSH. "
             + "Check that UDP ports 60000 to 61000 are open on the server."
         XCTAssertEqual(moshFellBackToSSHText(detail: nil), plain)
+        XCTAssertEqual(moshFellBackToSSHText(detail: "Mosh connection failed  - using SSH"), plain)
+        XCTAssertEqual(moshFellBackToSSHText(detail: ""), plain)
         XCTAssertEqual(moshFellBackToSSHText(detail: "  \n"), plain)
     }
 }

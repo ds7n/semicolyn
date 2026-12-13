@@ -25,10 +25,27 @@ public func classifySSHExit(exitStatus: UInt32?, signal: String?, error: String?
     return exitStatus == 0 ? .cleanExit : .exitedWithStatus(Int(exitStatus))
 }
 
-/// Classifies a Mosh exit after the session was up: no reason = a clean exit.
+/// Strips the wrapper older bridge builds put around a Mosh failure message
+/// ("Mosh failed: <message>  - using SSH", "Mosh connection failed  - using SSH") and
+/// returns just mosh's own message, or nil when there is none (empty, or only the generic
+/// wrapper). Every function that words a Mosh reason runs it first.
+public func normalizeMoshReason(_ reason: String?) -> String? {
+    var text = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    for suffix in ["- using SSH", "-using SSH"] where text.hasSuffix(suffix) {
+        text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if text.hasPrefix("Mosh failed:") {
+        text = String(text.dropFirst("Mosh failed:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if text == "Mosh connection failed" { return nil }
+    return text.isEmpty ? nil : text
+}
+
+/// Classifies a Mosh exit after the session was up. `nil` = a clean exit; any other value
+/// (even an empty one: the bridge reports a failure with no message that way) is a crash.
 public func classifyMoshEnd(reason: String?) -> SessionEndKind {
-    let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return trimmed.isEmpty ? .cleanExit : .moshCrashed(reason: trimmed)
+    guard let reason else { return .cleanExit }
+    return .moshCrashed(reason: normalizeMoshReason(reason) ?? "")
 }
 
 /// The longest Mosh failure text a banner carries; the rest is in the log.
@@ -49,8 +66,14 @@ public func sessionEndedBanner(_ kind: SessionEndKind) -> SessionBanner {
     case .connectionLost:
         text = "Connection lost"; severity = .error
     case .moshCrashed(let reason):
-        let shown = reason.count > maxMoshReasonLength ? String(reason.prefix(maxMoshReasonLength)) + "..." : reason
-        text = "Mosh stopped: \(shown)"; severity = .error
+        let clean = normalizeMoshReason(reason)
+        if let clean {
+            let shown = clean.count > maxMoshReasonLength ? String(clean.prefix(maxMoshReasonLength)) + "..." : clean
+            text = "Mosh stopped: \(shown)"
+        } else {
+            text = "Mosh stopped unexpectedly"
+        }
+        severity = .error
     }
     return SessionBanner(
         id: BannerSlot.sessionEnded, priority: BannerSlot.sessionEndedPriority,
@@ -60,11 +83,9 @@ public func sessionEndedBanner(_ kind: SessionEndKind) -> SessionBanner {
         isDismissible: false, autoDismissAfter: nil)
 }
 
-/// How long the tmux fallback notice stays up when nobody dismisses it.
-public let tmuxFallbackBannerSeconds: TimeInterval = 10
-
 /// The banner for a tmux launch that did not happen, or nil when none is due. A host
-/// that has tmux turned off on purpose gets nothing: the user did not ask for tmux.
+/// that has tmux turned off on purpose gets nothing: the user did not ask for tmux. The
+/// banners carry a fix, so they stay until dismissed.
 public func degradeBanner(_ reason: DegradeReason) -> SessionBanner? {
     let text: String
     switch reason {
@@ -79,7 +100,7 @@ public func degradeBanner(_ reason: DegradeReason) -> SessionBanner? {
     }
     return SessionBanner(
         id: BannerSlot.tmuxDegraded, priority: BannerSlot.tmuxDegradedPriority,
-        severity: .warning, text: text, autoDismissAfter: tmuxFallbackBannerSeconds)
+        severity: .warning, text: text)
 }
 
 /// The banner for a Mosh session that fell back to SSH. It carries the real reason, so
@@ -94,10 +115,12 @@ public let resumeNoticeSeconds: TimeInterval = 15
 
 /// A Mosh session that could not be resumed was replaced by a new connection: say so,
 /// rather than letting a fresh shell pass for the old one.
+/// `tmuxSessionName` is the tmux session this connection actually attached, known only at
+/// the connected edge: the notice never claims a reattach before it happened.
 public func lostSessionNotice(tmuxSessionName: String?) -> SessionBanner {
-    let text = tmuxSessionName == nil
-        ? "Your previous session was no longer running, so this is a new one. Anything that was running in it is gone."
-        : "Your previous session was no longer running, so this is a new connection. It reattached your tmux session."
+    let text = tmuxSessionName.map {
+        "Your previous session was no longer running, so this is a new connection, attached to tmux session \($0)."
+    } ?? "Your previous session was no longer running, so this is a new one. Anything that was running in it is gone."
     return SessionBanner(
         id: BannerSlot.resumeNotice, priority: BannerSlot.resumeNoticePriority,
         severity: .warning, text: text, autoDismissAfter: resumeNoticeSeconds)

@@ -101,7 +101,7 @@ struct SessionBannerView: View {
     @ViewBuilder private var message: some View {
         if banner.lastSeenAt != nil {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(banner.displayText(now: ProcessInfo.processInfo.systemUptime))
+                Text(banner.displayText(now: bannerClockNow()))
                     .accessibilityLabel(banner.text)
             }
         } else {

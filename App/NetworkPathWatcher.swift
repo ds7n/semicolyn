@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
+import Foundation
 import Network
 
 /// Reports whether the device has a usable network path, for the connection-status
@@ -18,6 +19,8 @@ final class NetworkPathWatcher {
         }
         monitor.start(queue: queue)
     }
+
+    deinit { monitor.cancel() }
 
     /// Stops watching. A watcher cannot be restarted; make a new one.
     func stop() {

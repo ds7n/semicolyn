@@ -72,13 +72,12 @@ final class BannerStackTests: XCTestCase {
         stack.post(banner("blocker", priority: 9))
         stack.post(banner("late", priority: 1, auto: 4))
         stack.advance(now: 0)
-        stack.advance(now: 100)
-        XCTAssertTrue(stack.contains(id: "late"), "queued time does not count against it")
+        stack.advance(now: 3)
         stack.remove(id: "blocker")
-        stack.advance(now: 100)
-        stack.advance(now: 103.9)
+        stack.advance(now: 3)          // promoted: its own clock starts here, not at 0
+        stack.advance(now: 6.9)
         XCTAssertTrue(stack.contains(id: "late"))
-        stack.advance(now: 104)
+        stack.advance(now: 7)
         XCTAssertFalse(stack.contains(id: "late"))
     }
 
@@ -166,5 +165,62 @@ final class BannerStackTests: XCTestCase {
     func testDisplayTextWithoutACounterIsJustTheText() {
         let b = SessionBanner(id: "s", priority: 1, severity: .neutral, text: "Session ended")
         XCTAssertEqual(b.displayText(now: 5), "Session ended")
+    }
+
+    // MARK: review additions
+
+    func testExpiryAndPromotionHappenInOneAdvance() {
+        var stack = BannerStack(maxVisible: 1)
+        stack.post(banner("first", priority: 9, auto: 4))
+        stack.post(banner("second", priority: 1, text: "S", auto: 4))
+        stack.advance(now: 0)
+        let shown = stack.advance(now: 4)
+        XCTAssertEqual(stack.visible.map(\.id), ["second"], "the queued one takes the freed place in the same call")
+        XCTAssertEqual(shown.map(\.id), ["second"])
+        XCTAssertEqual(stack.nextDeadline, 8, "its own clock starts when it is promoted")
+    }
+
+    func testDismissRefusesABannerThatCannotBeDismissed() {
+        var stack = BannerStack()
+        stack.post(sessionEndedBanner(.cleanExit))
+        XCTAssertFalse(stack.dismiss(id: BannerSlot.sessionEnded))
+        XCTAssertTrue(stack.contains(id: BannerSlot.sessionEnded))
+        stack.post(banner("ok", priority: 1))
+        XCTAssertTrue(stack.dismiss(id: "ok"))
+        XCTAssertFalse(stack.dismiss(id: "ok"), "already gone")
+        XCTAssertTrue(stack.remove(id: BannerSlot.sessionEnded), "programmatic removal still works")
+    }
+
+    func testIdenticalRepostRestartsATimedBannersClockWithoutAnnouncingAgain() {
+        var stack = BannerStack()
+        stack.post(banner("n", priority: 1, text: "Same", auto: 4))
+        stack.advance(now: 0)
+        stack.post(banner("n", priority: 1, text: "Same", auto: 4))
+        XCTAssertEqual(stack.advance(now: 3), [], "no second announcement")
+        stack.advance(now: 6.9)
+        XCTAssertTrue(stack.contains(id: "n"), "clock restarted at 3, so it lasts to 7")
+        stack.advance(now: 7)
+        XCTAssertFalse(stack.contains(id: "n"))
+    }
+
+    func testTimedBannerThatWaitedLongerThanItsDurationInTheQueueIsDropped() {
+        var stack = BannerStack(maxVisible: 1)
+        stack.post(banner("blocker", priority: 9))
+        stack.post(banner("stale", priority: 1, auto: 4))
+        stack.advance(now: 0)
+        XCTAssertEqual(stack.nextDeadline, 4, "the queue wait is scheduled")
+        stack.advance(now: 3.9)
+        XCTAssertTrue(stack.contains(id: "stale"))
+        stack.advance(now: 4)
+        XCTAssertFalse(stack.contains(id: "stale"), "stale by the time it could show")
+    }
+
+    func testQueuedStickyBannerNeverExpiresInTheQueue() {
+        var stack = BannerStack(maxVisible: 1)
+        stack.post(banner("blocker", priority: 9))
+        stack.post(banner("sticky", priority: 1))
+        stack.advance(now: 0)
+        stack.advance(now: 100_000)
+        XCTAssertTrue(stack.contains(id: "sticky"))
     }
 }

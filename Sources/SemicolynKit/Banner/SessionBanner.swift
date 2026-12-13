@@ -90,7 +90,8 @@ public enum BannerSlot {
 /// older one first), laid out top to bottom so none draws over another. The rest wait
 /// in line and appear as room frees up. A banner's auto-dismiss clock starts when it
 /// becomes visible, not when it is posted, so a failure that was queued behind others
-/// is never gone before anyone saw it.
+/// is never gone before anyone saw it. A timed banner that waits in the queue longer
+/// than its own duration is dropped instead (it would be stale by the time it showed).
 public struct BannerStack: Equatable, Sendable {
     public static let defaultMaxVisible = 2
 
@@ -99,6 +100,11 @@ public struct BannerStack: Equatable, Sendable {
         var seq: Int
         /// When it became visible; nil while queued.
         var shownAt: TimeInterval?
+        /// When it started waiting in the queue; nil while visible.
+        var queuedSince: TimeInterval?
+        /// Re-posted unchanged: restart the auto-dismiss clock at the next `advance`
+        /// without announcing it again.
+        var restartClock = false
     }
 
     public let maxVisible: Int
@@ -111,28 +117,42 @@ public struct BannerStack: Equatable, Sendable {
     }
 
     /// Posts `banner`, replacing any banner with the same id. A replacement that says
-    /// the same thing (only the "last seen" time moved) keeps its place and its clock;
-    /// one that says something new starts over and is announced again.
+    /// the same thing (only the "last seen" time moved) keeps its place; if it is timed,
+    /// its clock restarts (the condition just happened again) but it is not announced
+    /// again. One that says something new starts over and is announced again.
     public mutating func post(_ banner: SessionBanner) {
         if let i = entries.firstIndex(where: { $0.banner.id == banner.id }) {
             let old = entries[i].banner
             let sameMessage = old.text == banner.text && old.severity == banner.severity
                 && old.actions == banner.actions
             entries[i].banner = banner
-            if !sameMessage { entries[i].shownAt = nil }
+            if !sameMessage {
+                entries[i].shownAt = nil
+                entries[i].queuedSince = nil
+            } else if banner.autoDismissAfter != nil {
+                entries[i].restartClock = true
+            }
             return
         }
-        entries.append(Entry(banner: banner, seq: nextSeq, shownAt: nil))
+        entries.append(Entry(banner: banner, seq: nextSeq))
         nextSeq += 1
     }
 
-    /// Removes the banner with `id` (dismissed, or the condition it reported is over).
-    /// Returns whether there was one.
+    /// Removes the banner with `id` because the condition it reported is over. Returns
+    /// whether there was one.
     @discardableResult
     public mutating func remove(id: String) -> Bool {
         let before = entries.count
         entries.removeAll { $0.banner.id == id }
         return entries.count != before
+    }
+
+    /// The user dismissed the banner with `id`. Refused (false) for a banner that cannot
+    /// be dismissed, such as an ended session's.
+    @discardableResult
+    public mutating func dismiss(id: String) -> Bool {
+        guard banner(id: id)?.isDismissible == true else { return false }
+        return remove(id: id)
     }
 
     public mutating func removeAll() { entries.removeAll() }
@@ -161,18 +181,24 @@ public struct BannerStack: Equatable, Sendable {
 
     /// Brings the stack up to date at `now`: starts the clock on banners that just
     /// became visible, drops auto-dismissed ones whose time is up (which can let queued
-    /// ones in), and pauses the clock of any banner pushed back into the queue.
+    /// ones in, in this same call), drops timed banners that waited too long in the queue,
+    /// and pauses the clock of any banner pushed back into the queue.
     /// Returns the banners that became visible (or changed what they say) in this call,
     /// for the announcement.
     @discardableResult
     public mutating func advance(now: TimeInterval) -> [SessionBanner] {
         var announcedSeqs: Set<Int> = []
-        // Each pass either settles or removes at least one entry, so this terminates.
+        // Phase 1: drop visible banners whose time is up; a freed place promotes the next
+        // one, so repeat until nothing more expires. Each pass removes at least one entry.
         while true {
             let visibleSeqs = Set(ranked.prefix(maxVisible).map(\.seq))
             var removedAny = false
-            for i in entries.indices.reversed() {
-                if !visibleSeqs.contains(entries[i].seq) { entries[i].shownAt = nil; continue }
+            for i in entries.indices.reversed() where visibleSeqs.contains(entries[i].seq) {
+                entries[i].queuedSince = nil
+                if entries[i].restartClock {
+                    entries[i].restartClock = false
+                    if entries[i].shownAt != nil { entries[i].shownAt = now }
+                }
                 guard let shownAt = entries[i].shownAt else {
                     entries[i].shownAt = now
                     announcedSeqs.insert(entries[i].seq)
@@ -185,14 +211,28 @@ public struct BannerStack: Equatable, Sendable {
             }
             if !removedAny { break }
         }
+        // Phase 2: whatever is still queued waits; a timed one that has waited longer than
+        // its own duration is stale and is dropped.
+        let visibleSeqs = Set(ranked.prefix(maxVisible).map(\.seq))
+        for i in entries.indices.reversed() where !visibleSeqs.contains(entries[i].seq) {
+            entries[i].shownAt = nil
+            let since = entries[i].queuedSince ?? now
+            entries[i].queuedSince = since
+            if let limit = entries[i].banner.autoDismissAfter, now - since >= limit {
+                entries.remove(at: i)
+            }
+        }
         return ranked.filter { announcedSeqs.contains($0.seq) }.map(\.banner)
     }
 
-    /// The soonest time an auto-dismiss comes due, for scheduling the next `advance`.
+    /// The soonest time an auto-dismiss or a queue expiry comes due, for scheduling the
+    /// next `advance`.
     public var nextDeadline: TimeInterval? {
-        ranked.prefix(maxVisible).compactMap { entry -> TimeInterval? in
-            guard let shownAt = entry.shownAt, let limit = entry.banner.autoDismissAfter else { return nil }
-            return shownAt + limit
+        entries.compactMap { entry -> TimeInterval? in
+            guard let limit = entry.banner.autoDismissAfter else { return nil }
+            if let shownAt = entry.shownAt { return shownAt + limit }
+            if let since = entry.queuedSince { return since + limit }
+            return nil
         }.min()
     }
 }

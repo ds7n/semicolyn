@@ -42,9 +42,6 @@ struct HostListView: View {
     /// Guards the once-per-launch resume sweep so re-entering `onAppear` (e.g. after a
     /// sheet dismiss) never re-triggers it.
     @State private var didRunResume = false
-    /// The sweep reads records that belong to the PREVIOUS process, so it runs once per
-    /// process, whichever list appears first.
-    private static var sweptThisProcess = false
     /// A host swiped for Delete, awaiting confirmation.
     @State private var pendingDelete: Host?
     /// The Hosts search text (`filterHosts`).
@@ -189,9 +186,8 @@ struct HostListView: View {
     /// the App only ever handles the cold + prompt cases here. A `.none` result (or an
     /// unresolvable host) leaves the user on the host list. Idempotent via `didRunResume`.
     private func runLaunchResumeIfNeeded() {
-        guard !isSessionPicker, !didRunResume, !Self.sweptThisProcess else { return }
+        guard !isSessionPicker, !didRunResume else { return }
         didRunResume = true
-        Self.sweptThisProcess = true
         let action = AppStores.shared.resume.resumeOnLaunch(isWarm: false)
         switch action {
         case .coldReattach(let record), .promptRaw(let record):

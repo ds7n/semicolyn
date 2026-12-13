@@ -38,10 +38,8 @@ public func resumeFailureCard(hostLabel: String, cause: ResumeFailureCause, hadT
     case .cannotResolveHost:
         message = "semicolyn couldn't find this host's address. Check your network, then try again."
     case .serverSessionEnded(let reason):
-        let detail = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        message = detail.isEmpty
-            ? "The session on the server is no longer running."
-            : "The session on the server is no longer running (\(detail))."
+        message = normalizeMoshReason(reason).map { "The session on the server is no longer running (\($0))." }
+            ?? "The session on the server is no longer running."
     }
     return ResumeFailureCard(
         title: "Couldn't resume \(hostLabel)",

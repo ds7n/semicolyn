@@ -30,13 +30,40 @@ final class SessionEndClassificationTests: XCTestCase {
         XCTAssertEqual(classifySSHExit(exitStatus: 0, signal: "", error: ""), .cleanExit)
     }
 
-    func testMoshNoReasonIsClean() {
+    // The strings the bridge really produces (older builds wrapped them).
+    private let bridgeWrapped = "Mosh failed: Network exception: fake failure  - using SSH"
+    private let bridgeGeneric = "Mosh connection failed  - using SSH"
+
+    func testMoshNilReasonIsClean() {
         XCTAssertEqual(classifyMoshEnd(reason: nil), .cleanExit)
-        XCTAssertEqual(classifyMoshEnd(reason: "  \n"), .cleanExit)
+    }
+
+    func testMoshEmptyReasonIsAFailureWithNoMessage() {
+        XCTAssertEqual(classifyMoshEnd(reason: ""), .moshCrashed(reason: ""))
     }
 
     func testMoshReasonIsKeptSoTheCrashCanBeExplained() {
-        XCTAssertEqual(classifyMoshEnd(reason: " Network error \n"), .moshCrashed(reason: "Network error"))
+        XCTAssertEqual(classifyMoshEnd(reason: "Network exception: fake failure"),
+                       .moshCrashed(reason: "Network exception: fake failure"))
+    }
+
+    func testNormalizerStripsTheBridgeWrapper() {
+        XCTAssertEqual(normalizeMoshReason(bridgeWrapped), "Network exception: fake failure")
+        XCTAssertNil(normalizeMoshReason(bridgeGeneric))
+        XCTAssertNil(normalizeMoshReason(nil))
+        XCTAssertNil(normalizeMoshReason(" \n"))
+        XCTAssertEqual(normalizeMoshReason("Network exception: fake failure"), "Network exception: fake failure")
+        XCTAssertEqual(classifyMoshEnd(reason: bridgeWrapped), .moshCrashed(reason: "Network exception: fake failure"))
+    }
+
+    func testBridgeWrapperNeverReachesTheBanners() {
+        XCTAssertEqual(sessionEndedBanner(classifyMoshEnd(reason: bridgeWrapped)).text,
+                       "Mosh stopped: Network exception: fake failure")
+        XCTAssertEqual(sessionEndedBanner(classifyMoshEnd(reason: bridgeGeneric)).text, "Mosh stopped unexpectedly")
+        XCTAssertEqual(sessionEndedBanner(classifyMoshEnd(reason: "")).text, "Mosh stopped unexpectedly")
+        XCTAssertEqual(moshFellBackToSSHText(detail: bridgeWrapped),
+                       "Mosh couldn't connect (Network exception: fake failure), so this session is using SSH. "
+                       + "Check that UDP ports 60000 to 61000 are open on the server.")
     }
 }
 
@@ -88,11 +115,18 @@ final class SessionEndedBannerTests: XCTestCase {
         }
     }
 
-    func testEndedOutranksEveryOtherBanner() {
-        XCTAssertGreaterThan(BannerSlot.sessionEndedPriority, BannerSlot.connectionStatusPriority)
-        XCTAssertGreaterThan(BannerSlot.connectionStatusPriority, BannerSlot.moshFallbackPriority)
-        XCTAssertGreaterThan(BannerSlot.moshFallbackPriority, BannerSlot.resumeNoticePriority)
-        XCTAssertGreaterThan(BannerSlot.resumeNoticePriority, BannerSlot.tmuxDegradedPriority)
+    func testEndedThenStatusThenFallbackAreTheOrderOnScreen() {
+        var stack = BannerStack(maxVisible: 10)
+        stack.post(degradeBanner(.tmuxNotFound)!)
+        stack.post(noticeBanner("n"))
+        stack.post(lostSessionNotice(tmuxSessionName: nil))
+        stack.post(moshFallbackBanner(text: "m"))
+        stack.post(SessionBanner(id: BannerSlot.connectionStatus, priority: BannerSlot.connectionStatusPriority,
+                                 severity: .warning, text: "s"))
+        stack.post(sessionEndedBanner(.cleanExit))
+        XCTAssertEqual(stack.visible.map(\.id), [BannerSlot.sessionEnded, BannerSlot.connectionStatus,
+                                                  BannerSlot.moshFallback, BannerSlot.resumeNotice,
+                                                  BannerSlot.tmuxDegraded, BannerSlot.notice])
     }
 }
 
@@ -118,10 +152,12 @@ final class DegradeBannerTests: XCTestCase {
                        "Couldn't start tmux. Check the session name in this host's settings. You're in a plain shell.")
     }
 
-    func testStaysLongerThanFourSecondsAndCanBeDismissed() {
-        let b = degradeBanner(.tmuxNotFound)
-        XCTAssertEqual(b?.autoDismissAfter, 10)
-        XCTAssertEqual(b?.isDismissible, true)
+    func testFailureBannersWithAFixPersistUntilDismissed() {
+        for reason in [DegradeReason.tmuxNotFound, .tooOld(TmuxVersion(major: 2, minor: 8)), .couldNotStart] {
+            let b = degradeBanner(reason)
+            XCTAssertNil(b?.autoDismissAfter, "\(reason)")
+            XCTAssertEqual(b?.isDismissible, true, "\(reason)")
+        }
     }
 }
 
@@ -139,8 +175,8 @@ final class OtherBannerTests: XCTestCase {
                        "Your previous session was no longer running, so this is a new one. "
                        + "Anything that was running in it is gone.")
         XCTAssertEqual(lostSessionNotice(tmuxSessionName: "main").text,
-                       "Your previous session was no longer running, so this is a new connection. "
-                       + "It reattached your tmux session.")
+                       "Your previous session was no longer running, so this is a new connection, "
+                       + "attached to tmux session main.")
         XCTAssertEqual(lostSessionNotice(tmuxSessionName: nil).autoDismissAfter, 15)
     }
 }

@@ -56,8 +56,7 @@ public func moshUnresolvedReason(hostName: String) -> String {
 /// Mosh was running (or starting) and stopped before it connected, and the session
 /// carried on over SSH. `detail` is mosh's own message when it gave one.
 public func moshFellBackToSSHText(detail: String?) -> String {
-    let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let because = trimmed.isEmpty ? "" : " (\(trimmed))"
+    let because = normalizeMoshReason(detail).map { " (\($0))" } ?? ""
     return "Mosh couldn't connect\(because), so this session is using SSH. "
         + "Check that UDP ports 60000 to 61000 are open on the server."
 }

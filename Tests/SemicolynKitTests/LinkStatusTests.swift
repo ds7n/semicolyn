@@ -24,48 +24,83 @@ final class LinkStatusTrackerTests: XCTestCase {
         XCTAssertNil(t.banner(transport: .ssh))
     }
 
-    func testLosingThePathStartsReconnectingAndAnchorsLastSeenAtThatMoment() {
+    func testShortPathDropIsInvisibleAndTheBoundaryIsExact() {
+        var t = LinkStatusTracker(now: 0, grace: 1.5)
+        t.pathChanged(satisfied: false, now: 10)
+        XCTAssertEqual(t.state, .healthy)
+        XCTAssertEqual(t.nextDeadline, 11.5)
+        t.tick(now: 11.499)
+        XCTAssertNil(t.banner(transport: .mosh), "inside the grace: no banner")
+        t.tick(now: 11.5)
+        XCTAssertEqual(t.state, .reconnecting)
+        XCTAssertNotNil(t.banner(transport: .mosh))
+    }
+
+    func testPathReturningInsideTheGraceNeverShowsAnything() {
+        var t = LinkStatusTracker(now: 0)
+        t.pathChanged(satisfied: false, now: 10)
+        t.tick(now: 11)
+        t.pathChanged(satisfied: true, now: 11.2)
+        t.tick(now: 20)
+        XCTAssertEqual(t.state, .healthy)
+        XCTAssertNil(t.banner(transport: .mosh))
+    }
+
+    func testLastSeenIsTheLaterOfOutputAndPathAndALossDoesNotMoveIt() {
         var t = LinkStatusTracker(now: 0)
         t.heardFromServer(now: 40)
         t.pathChanged(satisfied: false, now: 50)
+        XCTAssertEqual(t.lastHealthyAt, 40, "loss must not rewrite last seen")
+        t.tick(now: 60)
         XCTAssertEqual(t.state, .reconnecting)
-        XCTAssertEqual(t.lastHealthyAt, 50)
         let b = t.banner(transport: .mosh)
         XCTAssertEqual(b?.text, "Reconnecting")
         XCTAssertEqual(b?.severity, .warning)
-        XCTAssertEqual(b?.displayText(now: 62), "Reconnecting \u{00B7} last seen 12s ago")
-        XCTAssertEqual(b?.actions.map(\.id), [BannerActionID.disconnect])
+        XCTAssertEqual(b?.displayText(now: 62), "Reconnecting \u{00B7} last seen 22s ago")
         XCTAssertEqual(b?.id, BannerSlot.connectionStatus)
     }
 
-    func testSSHWordingDiffersFromMosh() {
+    func testPathReportBeforeAnyOutputAnchorsLastSeen() {
         var t = LinkStatusTracker(now: 0)
-        t.pathChanged(satisfied: false, now: 1)
-        XCTAssertEqual(t.banner(transport: .ssh)?.text, "Waiting for the network")
+        t.pathChanged(satisfied: true, now: 5)
+        XCTAssertEqual(t.lastHealthyAt, 5)
+        t.pathChanged(satisfied: true, now: 3)
+        XCTAssertEqual(t.lastHealthyAt, 5, "never moves backwards")
+    }
+
+    func testOnlyDisconnectIsOfferedBecauseRetryWouldDestroyASessionThatMayRoamBack() {
+        for transport in [Transport.mosh, .ssh] {
+            var t = LinkStatusTracker(now: 0)
+            t.pathChanged(satisfied: false, now: 0)
+            t.tick(now: 2)
+            XCTAssertEqual(t.banner(transport: transport)?.actions.map(\.id), [BannerActionID.disconnect])
+            t.tick(now: 31)
+            XCTAssertEqual(t.state, .lost)
+            XCTAssertEqual(t.banner(transport: transport)?.actions.map(\.id), [BannerActionID.disconnect])
+        }
+    }
+
+    func testSSHWordingDoesNotClaimTheConnectionIsGone() {
+        var t = LinkStatusTracker(now: 0)
+        t.pathChanged(satisfied: false, now: 0)
+        t.tick(now: 2)
+        XCTAssertEqual(t.banner(transport: .ssh)?.text, "No network. Waiting to reconnect")
         t.tick(now: 31)
-        XCTAssertEqual(t.banner(transport: .ssh)?.text, "Connection lost")
+        XCTAssertEqual(t.banner(transport: .ssh)?.text, "No network. Waiting to reconnect")
         XCTAssertEqual(t.banner(transport: .mosh)?.text, "Can't reach the server")
+        XCTAssertEqual(t.banner(transport: .mosh)?.severity, .error)
     }
 
     func testBecomesLostExactlyAtTheThreshold() {
         var t = LinkStatusTracker(now: 0, lostAfter: 30)
         t.pathChanged(satisfied: false, now: 100)
+        t.tick(now: 101.6)
+        XCTAssertEqual(t.nextDeadline, 130)
         t.tick(now: 129.999)
         XCTAssertEqual(t.state, .reconnecting)
-        XCTAssertEqual(t.nextDeadline, 130)
         t.tick(now: 130)
         XCTAssertEqual(t.state, .lost)
         XCTAssertNil(t.nextDeadline)
-    }
-
-    func testLostBannerIsRedWithRetryAndDisconnect() {
-        var t = LinkStatusTracker(now: 0)
-        t.pathChanged(satisfied: false, now: 0)
-        t.tick(now: 30)
-        let b = t.banner(transport: .ssh)
-        XCTAssertEqual(b?.severity, .error)
-        XCTAssertEqual(b?.actions.map(\.id), [BannerActionID.retry, BannerActionID.disconnect])
-        XCTAssertEqual(b?.actions.first?.isPrimary, true)
     }
 
     func testPathReturningHidesTheBannerAtOnce() {
@@ -75,12 +110,14 @@ final class LinkStatusTrackerTests: XCTestCase {
         t.pathChanged(satisfied: true, now: 60)
         XCTAssertEqual(t.state, .healthy)
         XCTAssertNil(t.banner(transport: .mosh))
+        XCTAssertTrue(t.isPathSatisfied)
         XCTAssertEqual(t.lastHealthyAt, 60)
     }
 
     func testSwipeAwayHidesUntilTheStateChanges() {
         var t = LinkStatusTracker(now: 0)
         t.pathChanged(satisfied: false, now: 0)
+        t.tick(now: 2)
         t.dismiss()
         XCTAssertNil(t.banner(transport: .mosh))
         t.tick(now: 10)
@@ -92,9 +129,11 @@ final class LinkStatusTrackerTests: XCTestCase {
     func testSwipeAwayDoesNotSurviveARecovery() {
         var t = LinkStatusTracker(now: 0)
         t.pathChanged(satisfied: false, now: 0)
+        t.tick(now: 2)
         t.dismiss()
         t.pathChanged(satisfied: true, now: 5)
         t.pathChanged(satisfied: false, now: 9)
+        t.tick(now: 11)
         XCTAssertEqual(t.banner(transport: .mosh)?.text, "Reconnecting", "a new outage is shown again")
     }
 
@@ -102,7 +141,6 @@ final class LinkStatusTrackerTests: XCTestCase {
         var t = LinkStatusTracker(now: 0)
         t.pathChanged(satisfied: false, now: 10)
         t.pathChanged(satisfied: false, now: 25)
-        XCTAssertEqual(t.lastHealthyAt, 10)
         t.tick(now: 40)
         XCTAssertEqual(t.state, .lost, "measured from the first loss at 10")
     }
@@ -111,7 +149,8 @@ final class LinkStatusTrackerTests: XCTestCase {
         var t = LinkStatusTracker(now: 0)
         t.pathChanged(satisfied: false, now: 10)
         t.heardFromServer(now: 20)
-        XCTAssertEqual(t.lastHealthyAt, 10)
+        XCTAssertEqual(t.lastHealthyAt, 0)
+        XCTAssertFalse(t.isPathSatisfied)
     }
 
     func testServerOutputWhileOnlineMovesLastSeenForward() {
