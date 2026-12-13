@@ -74,7 +74,7 @@ Two complementary input mechanisms central to the differentiation:
 | Pill gestures | tap = next, swipe right = next, swipe left = previous, long-press = picker |
 | Secondary path | Single-finger horizontal swipe **anywhere in the terminal area** also switches windows (Safari-tabs-style). |
 | Safety valves | (1) Auto-suspend terminal swipe when focused pane has mouse mode active. (2) User setting to globally disable. |
-| Cycling | Wraps in both directions. Light haptic tick (`UIImpactFeedbackGenerator.light`) on wrap; no visual chrome. |
+| Cycling | Wraps in both directions. Light haptic tick (`UIImpactFeedbackGenerator.light`) on wrap. The terminal swipe shows a thin edge cue once past the commit distance and ticks on commit (amended 2026-12-13, see Terminal fixes). |
 | Picker | Vertical list expanding upward from the pill. Drag finger up to highlight; release on a row to switch; release back on pill or outside = cancel. Each row: title + `•` activity badge if new output since last viewed. |
 | Picker at scale | Past top of screen, hold finger near top edge → auto-scroll. At **≥15 windows**, filter bar auto-appears at top of list (type to filter). |
 
@@ -613,6 +613,21 @@ The rows above are kept as written (this log is locked). This entry overrides th
 | Saved hosts | A stored transport of `"et"` (or any unknown value) decodes as SSH, never throws. Every ET host also ran sshd, since ET bootstrapped over SSH; Mosh may not be installed. No migration notice (pre-1.0, TestFlight only). |
 | Resume records | A record saved by an ET session loads as retired: never resumed, and the startup `reconcile` prunes it with its Keychain secret. Decoding never throws, so other records keep loading. |
 | Build | Removed: `ETerminal.xcframework` and its build script, the `eternaltermlib`, `swift-sodium` and `ios-cmake` submodules, `-lresolv`, the CMake/Ninja CI step, and the acknowledgements and licence texts of ET-only libraries. Kept: protobuf (Mosh uses it). The `ds7n/eternaltermlib` fork stays on GitHub; archiving it is the owner's call. |
+
+### Terminal fixes (2026-12-13)
+
+| Topic | Decision |
+|---|---|
+| Paste | Bracketed-paste markers are sent only while the program has mode 2004 on. Otherwise the text is sent bare, with LF and CRLF turned into CR. Every paste is folded into the predictor with its paste gate on, marker or not, so pasted text is never learned. |
+| Single tap | A tap that only brings the keyboard back does nothing else (no pane cycle, no cursor move). In plain tmux with the server's `mouse` off, the pane cycle waits out the multi-tap window, so the first tap of a double or triple tap never moves focus. This amends the single-tap rows of the 2026-10-04 gesture engine (tap 1 in plain tmux was immediate). With `mouse` on the click is still immediate. |
+| Raw cursor tap | Moves the cursor only along its own row; a tap on another row sends nothing (Up/Down would recall history). |
+| Scroll and selection | Scrolling in tmux or a full-screen app clears the selection (the screen redraws in place under it); local scrollback keeps it. |
+| Select All | Raw shell on the normal screen only. Under tmux it would grab every pane, so it is not offered; multi-screen copy there is a separate design item. |
+| Handle drag | A selection handle held within 36pt of the top or bottom edge auto-scrolls local scrollback (raw shell only). |
+| Pane-bounded lines | Triple-tap line selection in tmux stops at the nearest vertical border glyph (`│`) on each side of the touch, read from the local buffer (heuristic, no tmux query). |
+| Window swipe feedback | A thin edge cue shows once the swipe is past the commit distance, with a selection haptic; the commit ticks. A short swipe shows nothing and does nothing. |
+| Pinch | A pill shows the size and grid (`14 pt · 80×24`) while pinching and for a moment after. |
+| Alt / Shift | Flicking Ctrl up or down arms Alt or Shift for one key; the key shows an outline and a ⌥ / ⇧ badge, and flicking the same way again disarms it. |
 
 ---
 

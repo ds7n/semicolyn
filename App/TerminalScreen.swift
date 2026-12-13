@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+import GameController
 import SwiftTerm
 import SemicolynSSHCoreFFI
 import SemicolynKit
@@ -89,6 +90,8 @@ struct TerminalScreen: UIViewRepresentable {
         // Prime once at mount so a terminal that starts on the alt-screen (reattach
         // into a running vim/Claude) is correct from frame one.
         context.coordinator.modeTracker.recompute(modes: terminal.inputModes)
+        // Paste goes to the connection directly so its predictor paste gate is driven.
+        terminal.onPaste = { [weak vm = vm] bytes in vm?.sendPaste(bytes) }
         // Our keybar IS the terminal's input accessory view now (a real UIInputView
         // audio-feedback context, so `playInputClick()` fires). This replaces both
         // SwiftTerm's built-in bar and the old `.safeAreaInset` keybar mount.
@@ -339,6 +342,7 @@ struct TerminalScreen: UIViewRepresentable {
             self.lastAppliedCursorBlink = settings.cursorBlink
             self.lastAppliedScrollback = settings.effectiveScrollback
             self.halo = BellHaloView(frame: .zero)
+            self.fontHUD = FontSizeHUDView(frame: .zero)
             self.osc52Allowed = osc52Allowed
             self.onTitle = onTitle
             super.init()
@@ -368,6 +372,7 @@ struct TerminalScreen: UIViewRepresentable {
                 }
                 recognizer.scale = 1
                 baseSize = newSize
+                showFontReadout(on: terminal)
             case .ended:
                 // baseSize is up-to-date from the .changed accumulation; snap it to a
                 // whole pt on release (font sizes are always integers, the live scale
@@ -384,6 +389,8 @@ struct TerminalScreen: UIViewRepresentable {
                 // callback is delivered on the main thread but is a nonisolated
                 // context, so assume isolation. Guard so a no-op pinch doesn't churn
                 // the persisted store.
+                showFontReadout(on: terminal)
+                MainActor.assumeIsolated { fontHUD.hide(after: 0.8) }
                 MainActor.assumeIsolated {
                     DebugLog.shared.log(.lifecycle, "user-action: zoom pinch → font=\(baseSize)")
                     let store = AppStores.shared.terminalSettings
@@ -391,8 +398,22 @@ struct TerminalScreen: UIViewRepresentable {
                         store.settings.fontSize = baseSize
                     }
                 }
+            case .cancelled, .failed:
+                // An interrupted pinch must not leave the size pill on screen.
+                MainActor.assumeIsolated { fontHUD.hide(after: 0) }
             default:
                 break
+            }
+        }
+
+        /// The size pill shown while pinching: the size the pinch would commit and the grid it
+        /// gives, so a known size can be found again.
+        let fontHUD: FontSizeHUDView
+
+        private func showFontReadout(on terminal: TerminalView) {
+            MainActor.assumeIsolated {
+                let grid = terminal.gridSize
+                fontHUD.show(fontSizeReadout(points: baseSize, cols: grid.cols, rows: grid.rows), over: terminal)
             }
         }
 
@@ -503,7 +524,14 @@ struct TerminalScreen: UIViewRepresentable {
                 cellWidth: Double(cellW), cellHeight: Double(cellH),
                 cols: cols, rows: rows, topRow: terminal.topVisibleRow,
                 contentOffsetY: Double(terminal.contentOffset.y),
-                viewWidth: Double(terminal.bounds.width), scrollGain: gain)
+                viewWidth: Double(terminal.bounds.width), scrollGain: gain,
+                // The same decision the restore-keyboard hook acts on at the end of the tap.
+                keyboardHidden: tapRestoresKeyboard(
+                    action: keyboardRestoreAction(isFirstResponder: terminal.isFirstResponder,
+                                                  keyboardVisible: keybarAccessory?.window != nil),
+                    // With a hardware keyboard the accessory is often off screen for good;
+                    // that alone must not swallow every tap's pane cycle / cursor move.
+                    hardwareKeyboardConnected: GCKeyboard.coalesced != nil))
         }
 
         // Grid resize (rotation, layout) → remote window-change, debounced.

@@ -32,8 +32,8 @@ public final class KeybarInputRouter {
 
     // Modifier gestures (no keystroke emitted).
     public func tapCtrl()  { state.tapCtrl(); onModifierChange?() }
-    public func armAlt()   { state.armAlt(); onModifierChange?() }
-    public func armShift() { state.armShift(); onModifierChange?() }
+    public func toggleAlt()   { state.toggleAlt(); onModifierChange?() }
+    public func toggleShift() { state.toggleShift(); onModifierChange?() }
 
     // Keystroke gestures.
     /// A plain symbol is typed (see `typeText`); with a modifier armed it is encoded.

@@ -21,3 +21,16 @@ public func keyboardRestoreAction(isFirstResponder: Bool, keyboardVisible: Bool)
     guard isFirstResponder else { return .becomeFirstResponder }
     return keyboardVisible ? .none : .reloadInputViews
 }
+
+/// Whether a tap will visibly bring the keyboard back, so the same tap must not also cycle
+/// a pane or move the cursor. A lost focus always does. A hidden keyboard on a still-focused
+/// terminal does only without a hardware keyboard: with one attached the software keyboard
+/// (and often the keybar) is not on screen to begin with, so "not visible" is the normal
+/// state and the tap must keep working.
+public func tapRestoresKeyboard(action: KeyboardRestoreAction, hardwareKeyboardConnected: Bool) -> Bool {
+    switch action {
+    case .none: return false
+    case .becomeFirstResponder: return true
+    case .reloadInputViews: return !hardwareKeyboardConnected
+    }
+}
