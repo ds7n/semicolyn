@@ -104,7 +104,7 @@ struct TabSlotView: View {
     }
 
     private func longPress() {
-        let action = tabLongPressAction(inTmux: vm.plainTmux != nil)
+        let action = tabLongPressAction(inTmux: vm.tmuxOnScreen)
         DebugLog.shared.log(.keybar, "keybar:tab longPress -> \(action)")
         switch action {
         case .paneMenu:
@@ -715,7 +715,7 @@ struct PadView: View {
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.4)
                 .onEnded { _ in
-                    guard vm.plainTmux != nil else { return }
+                    guard vm.tmuxOnScreen else { return }
                     DebugLog.shared.log(.keybar, "keybar:dpad longPress -> window menu")
                     showWindowMenu = true
                 }

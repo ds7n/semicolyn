@@ -9,9 +9,11 @@ import SemicolynKit
 struct KeybarView: View {
     @ObservedObject var keybarSettings: KeybarSettingsStore
     @ObservedObject var vm: ConnectionViewModel
-    /// True when a hardware keyboard is connected, the bar shrinks to its compact
-    /// built-in subset, or hides entirely per the user's setting (4e).
-    var hardwareKeyboardConnected: Bool = false
+    /// Observed live, so attaching or detaching a hardware keyboard mid-session changes the
+    /// bar at once: with one connected the bar shrinks to its compact built-in subset, or
+    /// hides entirely per the user's setting (4e); detaching it brings the full bar back.
+    @ObservedObject var hardwareKeyboard: HardwareKeyboardMonitor
+    private var hardwareKeyboardConnected: Bool { hardwareKeyboard.isConnected }
     @Environment(\.theme) private var theme
     /// Opens Settings→Keybar (long-press the Esc pill). Seed of the spec's
     /// unified picker; the rest of that picker is a later slice.
@@ -132,9 +134,9 @@ struct KeybarView: View {
     @ViewBuilder private func slotView(_ slot: KeybarSlot) -> some View {
         switch slot {
         case .escPill:        EscPillView(vm: vm, onOpenSettings: { showingSettings = true })
-        case .pad:            PadView(vm: vm, inTmux: vm.plainTmuxActive)
+        case .pad:            PadView(vm: vm, inTmux: vm.tmuxOnScreen)
         case .modifier:       ModifierSlotView(ctrl: vm.keybar.modifiers.ctrl, vm: vm)
-        case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.plainTmuxActive)
+        case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.tmuxOnScreen)
         case .fn:             FnSlotView(mode: vm.fnState.mode, vm: vm)
         case .symbol(let s):  SymbolSlotView(symbol: s, vm: vm, keybarSettings: keybarSettings)
         case .pinnedMacro(let id):
