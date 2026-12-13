@@ -69,6 +69,12 @@ pub enum AuthOutcome {
     Failure,
 }
 
+/// Wire names ("password", "keyboard-interactive", ...) of the methods a server
+/// said could still continue after a failed or partial attempt.
+fn method_names(methods: &russh::MethodSet) -> Vec<String> {
+    methods.iter().map(String::from).collect()
+}
+
 fn outcome(result: russh::client::AuthResult) -> AuthOutcome {
     match result {
         russh::client::AuthResult::Success => AuthOutcome::Success,
@@ -300,6 +306,23 @@ pub struct Connection {
     /// The IP address the TCP connection reached, for a direct connection.
     /// `None` through a jump host (the device never reached the target itself).
     peer_ip: Option<std::net::IpAddr>,
+    /// The methods the server listed after the most recent failed or partial
+    /// authentication attempt (empty before any, and after a success).
+    auth_methods: Mutex<Vec<String>>,
+}
+
+impl Connection {
+    /// Records the server's remaining methods from `result`, then maps it.
+    fn record(&self, result: russh::client::AuthResult) -> AuthOutcome {
+        let methods = match &result {
+            russh::client::AuthResult::Failure {
+                remaining_methods, ..
+            } => method_names(remaining_methods),
+            russh::client::AuthResult::Success => Vec::new(),
+        };
+        *self.auth_methods.lock().unwrap() = methods;
+        outcome(result)
+    }
 }
 
 impl std::fmt::Debug for Connection {
@@ -326,6 +349,15 @@ impl Connection {
     pub fn peer_ip(&self) -> Option<String> {
         self.peer_ip.map(|ip| ip.to_string())
     }
+
+    /// Wire names of the authentication methods the server said could still
+    /// succeed after the last failed or partial attempt, e.g. `["password",
+    /// "keyboard-interactive"]`. Empty before any attempt and after a success.
+    /// Lets the app tell "wrong password" apart from "this server wants a
+    /// different method".
+    pub fn remaining_auth_methods(&self) -> Vec<String> {
+        self.auth_methods.lock().unwrap().clone()
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -338,7 +370,7 @@ impl Connection {
         password: String,
     ) -> Result<AuthOutcome, ConnectError> {
         let mut handle = self.handle.lock().await;
-        Ok(outcome(handle.authenticate_password(user, password).await?))
+        Ok(self.record(handle.authenticate_password(user, password).await?))
     }
 
     /// Public-key authentication from an in-memory OpenSSH private key. (The
@@ -359,7 +391,7 @@ impl Connection {
         // ignored for ed25519/ecdsa.
         let hash = handle.best_supported_rsa_hash().await?.flatten();
         let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
-        Ok(outcome(handle.authenticate_publickey(user, key).await?))
+        Ok(self.record(handle.authenticate_publickey(user, key).await?))
     }
 
     /// OpenSSH certificate authentication: present `<cert> + <private key>`.
@@ -406,7 +438,7 @@ impl Connection {
             });
         }
         let mut handle = self.handle.lock().await;
-        Ok(outcome(
+        Ok(self.record(
             handle
                 .authenticate_openssh_cert(user, std::sync::Arc::new(key), cert)
                 .await?,
@@ -442,10 +474,15 @@ impl Connection {
         let mut sent = 0usize;
         for _ in 0..10 {
             match reply {
-                Kir::Success => return Ok(AuthOutcome::Success),
+                Kir::Success => {
+                    self.auth_methods.lock().unwrap().clear();
+                    return Ok(AuthOutcome::Success);
+                }
                 Kir::Failure {
-                    partial_success, ..
+                    partial_success,
+                    remaining_methods,
                 } => {
+                    *self.auth_methods.lock().unwrap() = method_names(&remaining_methods);
                     return Ok(if partial_success {
                         AuthOutcome::PartialSuccess
                     } else {
@@ -494,10 +531,15 @@ impl Connection {
             .await?;
         for _ in 0..KEYBOARD_INTERACTIVE_MAX_ROUNDS {
             match reply {
-                Kir::Success => return Ok(AuthOutcome::Success),
+                Kir::Success => {
+                    self.auth_methods.lock().unwrap().clear();
+                    return Ok(AuthOutcome::Success);
+                }
                 Kir::Failure {
-                    partial_success, ..
+                    partial_success,
+                    remaining_methods,
                 } => {
+                    *self.auth_methods.lock().unwrap() = method_names(&remaining_methods);
                     return Ok(if partial_success {
                         AuthOutcome::PartialSuccess
                     } else {
@@ -713,6 +755,7 @@ impl Connection {
             forwards,
             parents,
             peer_ip: None,
+            auth_methods: Mutex::new(Vec::new()),
         }))
     }
 }
@@ -1137,6 +1180,7 @@ async fn connect_core_with_timeout(
         forwards,
         parents: Vec::new(),
         peer_ip,
+        auth_methods: Mutex::new(Vec::new()),
     })
 }
 

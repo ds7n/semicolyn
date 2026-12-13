@@ -371,3 +371,30 @@ async fn interactive_keyboard_auth_with_too_few_answers_does_not_drop_the_connec
         .expect("a short answer list is padded, not a transport error");
     assert_eq!(outcome, AuthOutcome::Failure);
 }
+
+#[tokio::test]
+async fn remaining_methods_are_empty_before_auth_listed_after_failure_and_cleared_on_success() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let conn = kbd_connect(addr).await;
+    assert!(conn.remaining_auth_methods().is_empty());
+    let outcome = conn
+        .authenticate_password("tester".into(), "wrong".into())
+        .await
+        .expect("auth call");
+    assert_eq!(outcome, AuthOutcome::Failure);
+    let methods = conn.remaining_auth_methods();
+    assert!(methods.contains(&"password".to_string()), "{methods:?}");
+    assert!(
+        methods.contains(&"keyboard-interactive".to_string()),
+        "{methods:?}"
+    );
+    let outcome = conn
+        .authenticate_password("tester".into(), "testpass".into())
+        .await
+        .expect("auth call");
+    assert_eq!(outcome, AuthOutcome::Success);
+    assert!(conn.remaining_auth_methods().is_empty());
+}
