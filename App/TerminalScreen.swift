@@ -176,6 +176,11 @@ struct TerminalScreen: UIViewRepresentable {
             })
         terminal.addGestureRecognizer(recognizer)
         coordinator.executor = executor
+        // VoiceOver: the gesture-only actions as named custom actions (Kit decides which
+        // exist now); a double-tap only restores the keyboard.
+        terminal.accessibilityActionsProvider = { [weak executor] in executor?.accessibilityActions() ?? [] }
+        terminal.onAccessibilityAction = { [weak executor] action in executor?.performAccessibility(action) ?? false }
+        terminal.onAccessibilityActivate = { [weak executor] in executor?.perform([.restoreKeyboard]) }
         coordinator.touchRecognizer = recognizer
         MainActor.assumeIsolated {
             DebugLog.shared.log(.seed, "scroll:init isScrollEnabled=\(terminal.isScrollEnabled) nativePan=\(terminal.panGestureRecognizer.isEnabled) contentSize=\(terminal.contentSize) offset=\(terminal.contentOffset)")

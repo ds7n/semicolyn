@@ -137,6 +137,40 @@ final class PaneTerminalView: TerminalView {
         selectNone()
     }
 
+    // MARK: VoiceOver
+    //
+    // Every action beyond reading the text is a touch gesture for a sighted user. For
+    // VoiceOver they are custom actions (Kit `terminalAccessibilityActions` decides which
+    // exist in the current state), and a double-tap only brings the keyboard back instead of
+    // also running the tap's cursor or pane side effects. Sighted gestures are unchanged.
+
+    /// The actions on offer right now (set by the mount; asked each time VoiceOver looks).
+    var accessibilityActionsProvider: (() -> [TerminalAccessibilityAction])?
+    /// Runs one action; false when it could not run (set by the mount).
+    var onAccessibilityAction: ((TerminalAccessibilityAction) -> Bool)?
+    /// A VoiceOver double-tap (set by the mount: restores the keyboard).
+    var onAccessibilityActivate: (() -> Void)?
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let provider = accessibilityActionsProvider else { return super.accessibilityCustomActions }
+            return provider().map { action in
+                UIAccessibilityCustomAction(name: action.title) { [weak self] _ in
+                    guard let self, let run = self.onAccessibilityAction, run(action) else { return false }
+                    UIAccessibility.post(notification: .announcement, argument: action.announcement)
+                    return true
+                }
+            }
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onAccessibilityActivate else { return super.accessibilityActivate() }
+        onAccessibilityActivate()
+        return true
+    }
+
     // Single gesture engine (spec 2026-10-04): every touch goes through OUR
     // `TerminalTouchRecognizer` (plus the stock pinch). Every other tap, long-press and pan
     // recognizer, SwiftTerm's own (including the selection / mouse pans it re-creates each

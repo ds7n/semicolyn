@@ -121,6 +121,53 @@ final class GestureIntentExecutor: NSObject {
         !view.canScroll || view.scrollPosition >= 1
     }
 
+    // MARK: VoiceOver actions
+
+    /// The VoiceOver custom actions available now (Kit rules, same state as the edit menu).
+    /// `hasStrings` only detects text, so asking never triggers iOS's paste prompt.
+    func accessibilityActions() -> [TerminalAccessibilityAction] {
+        guard let view = terminal else { return [] }
+        return terminalAccessibilityActions(
+            hasSelection: view.hasActiveSelection,
+            clipboardHasText: UIPasteboard.general.hasStrings,
+            tmuxOnScreen: onScreenTmux() != nil,
+            localScrollback: hooks.mode() == .localScroll)
+    }
+
+    /// Runs one VoiceOver action through the same paths as the gesture or menu it stands in
+    /// for. False when it had nothing to act on (tmux went away between listing and running).
+    func performAccessibility(_ action: TerminalAccessibilityAction) -> Bool {
+        guard let view = terminal else { return false }
+        DebugLog.shared.log(.gesture, "gesture:accessibility action=\(action)")
+        switch action {
+        case .copy:
+            view.copy(nil)
+            selection = nil
+        case .selectAll:
+            selectAll(in: view)
+        case .paste:
+            view.paste(nil)
+            selection = nil
+        case .nextWindow, .previousWindow:
+            guard let tmux = onScreenTmux() else { return false }
+            tmux.onSwitchWindow(delta: action == .nextWindow ? 1 : -1)
+            view.selectNone()   // a different window is drawn
+            selection = nil
+        case .zoomPane:
+            guard let tmux = onScreenTmux() else { return false }
+            tmux.onZoomPane()
+            view.selectNone()
+            selection = nil
+        case .scrollUp, .scrollDown:
+            // Half a screen per step; older content = positive lines (finger moving down).
+            let half = max(1, view.gridSize.rows / 2)
+            logNextScrollRoute = true
+            scroll(action == .scrollUp ? half : -half,
+                   at: GestureCell(col: 0, row: view.topVisibleRow), in: view)
+        }
+        return true
+    }
+
     // MARK: tap
 
     /// tmux on screen: click / pane cycle. Raw `localScroll`: place the cursor, only at the
