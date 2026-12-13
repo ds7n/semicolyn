@@ -55,6 +55,8 @@ struct HostListView: View {
     /// A save failure raised while the sheet is closing, shown once it is gone (an alert
     /// raised during a sheet's dismissal is dropped).
     @State private var pendingQuickConnectError: String?
+    /// Whether the Tips & Gestures sheet (from the empty state) is up.
+    @State private var showingTips = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -118,6 +120,9 @@ struct HostListView: View {
             // rewrites the hosts that used it.
             .sheet(isPresented: $showingSettings, onDismiss: { vm.reload() }) {
                 SettingsView(keybarSettings: AppStores.shared.keybarSettings)
+            }
+            .sheet(isPresented: $showingTips) {
+                NavigationStack { TipsView() }
             }
             // Connect to user@host…: find-or-create the host, then connect.
             // The session cover opens once the sheet is gone (two presentations at once
@@ -235,24 +240,38 @@ struct HostListView: View {
     // MARK: - Empty state
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        ContentUnavailableView {
+            Label("No Hosts Yet", systemImage: "server.rack")
+        } description: {
+            Text("You'll need the server's address, your username, and a password or SSH key. You can create a key in the next step.")
+        } actions: {
             Button {
                 InputClickFeedback.play()
                 editorMode = .creating
             } label: {
-                Text("Add your first host")
+                Text("Add Host")
                     .font(.headline)
-                    .foregroundStyle(Color(theme.accent.primary))
+                    .frame(minWidth: 200, minHeight: 28)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderedProminent)
 
-            Text("You'll need the server's address, your username, and a password or SSH key. You can create a key in the next step.")
-                .font(.subheadline)
-                .foregroundStyle(Color(theme.text.secondary))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+            Button {
+                InputClickFeedback.play()
+                showingQuickConnect = true
+            } label: {
+                Text("Connect to user@host…")
+                    .frame(minWidth: 200, minHeight: 28)
+            }
+            .buttonStyle(.bordered)
+
+            HStack(spacing: 16) {
+                Button("Settings") { InputClickFeedback.play(); showingSettings = true }
+                Text("·").foregroundStyle(Color(theme.text.secondary)).accessibilityHidden(true)
+                Button("Tips & Gestures") { InputClickFeedback.play(); showingTips = true }
+            }
+            .font(.footnote)
+            .padding(.top, 8)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var unreadableState: some View {

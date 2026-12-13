@@ -2,6 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
 
+/// The Hosts list order: by name the way Finder sorts it (case-insensitive, numbers by
+/// value, so "web 2" comes before "web 10"). Hosts with the same name keep a stable
+/// order (by address, then id), so the list never reshuffles between loads.
+public func sortedHosts(_ hosts: [Host]) -> [Host] {
+    hosts.sorted { a, b in
+        let byLabel = a.label.localizedStandardCompare(b.label)
+        if byLabel != .orderedSame { return byLabel == .orderedAscending }
+        let byAddress = a.hostName.localizedStandardCompare(b.hostName)
+        if byAddress != .orderedSame { return byAddress == .orderedAscending }
+        return a.id.uuidString < b.id.uuidString
+    }
+}
+
 /// The Hosts list search: hosts whose name, address or own user contains `query`
 /// (case-insensitive, surrounding spaces ignored), in their original order. A blank
 /// query returns every host.

@@ -31,6 +31,9 @@ struct SessionView: View {
     @State private var algorithmEditorHost: IdentifiableHost?
     @State private var algorithmEditorHostID: UUID?
     @State private var algorithmEditorBefore: SemicolynKit.Host?
+    /// The editor opens at its older-algorithms section (from that failure) or plain
+    /// (from "Edit Host").
+    @State private var algorithmEditorExpands = true
     @StateObject private var hardwareKeyboard = HardwareKeyboardMonitor()
     /// Observed so a font-face/size change in the Terminal settings picker
     /// invalidates `body` and re-applies live to the active terminal (via
@@ -318,7 +321,7 @@ struct SessionView: View {
             algorithmEditorHostID = nil
             algorithmEditorBefore = nil
         }) { wrapper in
-            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: true)
+            HostEditorView(editing: wrapper.host, expandOlderAlgorithms: algorithmEditorExpands)
         }
         // Keyboard-interactive sign-in (one-time codes, PAM prompts). Closing it by
         // swipe cancels the attempt.
@@ -517,6 +520,17 @@ struct SessionView: View {
     /// Opens this host's editor at its older-algorithms section (the failure screen's
     /// "Allow outdated algorithms" step, where the warning for Tier 3 is).
     private func openAlgorithmEditor() {
+        algorithmEditorExpands = true
+        openStoredHostEditor()
+    }
+
+    /// Opens this host's editor from the failure screen's "Edit Host".
+    private func openHostEditor() {
+        algorithmEditorExpands = false
+        openStoredHostEditor()
+    }
+
+    private func openStoredHostEditor() {
         guard let stored = vm.algorithmRetryHostFromStore() else { return }
         algorithmEditorHostID = stored.id
         algorithmEditorBefore = stored
@@ -587,7 +601,8 @@ struct SessionView: View {
                             ConnectFailureView(failure: failure, centered: false,
                                                onConnectWithSSH: { vm.connectWithSSHThisTime() },
                                                onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
-                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() },
+                                               onEditHost: { openHostEditor() })
                         } else {
                             Text(message)
                                 .font(.caption)
@@ -678,7 +693,8 @@ struct SessionView: View {
                             ConnectFailureView(failure: failure,
                                                onConnectWithSSH: { vm.connectWithSSHThisTime() },
                                                onAllowOlderAlgorithms: { vm.allowOlderAlgorithmsAndRetry() },
-                                               onOpenAlgorithmSettings: { openAlgorithmEditor() })
+                                               onOpenAlgorithmSettings: { openAlgorithmEditor() },
+                                               onEditHost: { openHostEditor() })
                         } else {
                             Text(message)
                                 .multilineTextAlignment(.center)
