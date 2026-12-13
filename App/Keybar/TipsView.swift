@@ -46,7 +46,7 @@ struct TipsView: View {
 }
 
 /// The hardware-keyboard shortcut list (`KeyboardCommandCatalog`), shared by Tips &
-/// Gestures and Settings > Keyboard. The window and pane shortcuts need tmux, so they get
+/// Gestures and Settings > Keyboard & Shortcuts. The window and pane shortcuts need tmux, so they get
 /// their own section, shown only while tmux is on screen (or with no session, as a preview).
 struct KeyboardShortcutsSection: View {
     /// tmux is on screen; nil when there is no session.

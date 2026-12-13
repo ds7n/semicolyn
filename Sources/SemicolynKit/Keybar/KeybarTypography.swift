@@ -3,7 +3,7 @@
 
 /// The keybar's geometry: how tall a key is, how far its touch area reaches past the
 /// drawn key, and the resulting bar height. One definition for the standard bar and the
-/// opt-in "Larger keys" bar (Settings > Keyboard).
+/// opt-in "Larger keys" bar (Settings > Keyboard & Shortcuts).
 ///
 /// The drawn gap between neighbouring keys stays `keyGap`, but each key's touch area
 /// reaches half a gap into it on both sides, and up/down to the bar's edge, so a thumb

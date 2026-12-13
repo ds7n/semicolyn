@@ -59,7 +59,7 @@ public struct KeyboardChord: Equatable, Hashable, Sendable {
     }
 
     /// The chord as Mac modifier glyphs in Apple's order (⌃⌥⇧⌘) plus the key, e.g.
-    /// "⇧⌘P", as listed in Tips and Settings > Keyboard.
+    /// "⇧⌘P", as listed in Tips and Settings > Keyboard & Shortcuts.
     public var glyphs: String {
         var out = ""
         if control { out += "⌃" }

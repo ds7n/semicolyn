@@ -29,7 +29,7 @@ struct ThemeSection: View {
     var body: some View {
         Group {
             Section {
-                Picker("Appearance", selection: modeBinding) {
+                Picker("Light & Dark Mode", selection: modeBinding) {
                     ForEach(AppearanceMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }

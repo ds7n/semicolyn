@@ -148,7 +148,7 @@ struct TerminalFontPickerView: View {
         }
     }
 
-    private enum CopyFailure {
+    private enum CopyFailure: Error {
         case noFolder, alreadyImported, copyFailed(String)
 
         func message(for name: String) -> String {

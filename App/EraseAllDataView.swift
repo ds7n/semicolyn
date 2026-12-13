@@ -13,7 +13,8 @@ struct EraseAllDataView: View {
     @State private var alsoFromOtherDevices = false
     @State private var confirming = false
     @State private var result: EraseResult?
-    @Environment(\.dismissSettings) private var dismissSettings
+    /// Closes the whole Settings sheet once an erase is acknowledged.
+    let onErased: () -> Void
     /// For `openSessions`: erasing is only offered with no session open.
     @ObservedObject private var stores = AppStores.shared
 
@@ -72,7 +73,7 @@ struct EraseAllDataView: View {
                 // Close Settings: the screens behind this one still hold pre-erase state
                 // (and would write it back on the next change).
                 return Alert(title: Text("All data erased"),
-                             dismissButton: .default(Text("OK")) { dismissSettings() })
+                             dismissButton: .default(Text("OK")) { onErased() })
             case let .incomplete(steps):
                 return Alert(title: Text("Some data couldn't be erased"),
                              message: Text("Not removed: \(steps.map(Self.describe).joined(separator: ", ")). Try again, or delete and reinstall the app."),

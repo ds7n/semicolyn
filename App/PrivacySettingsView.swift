@@ -17,6 +17,8 @@ import SemicolynKit
 /// from the host list (no session) or mid-session; there is no stale-write-back
 /// window. The bundled seed suggestions (shipped app content, no secret) remain.
 struct PrivacySettingsView: View {
+    /// Closes the whole Settings sheet (after Erase All Data).
+    var onCloseSettings: () -> Void = {}
     /// Edits the Defaults record live, like Connection Defaults.
     @StateObject private var defaultsVM = DefaultsEditorViewModel()
     @State private var confirming = false
@@ -107,6 +109,20 @@ struct PrivacySettingsView: View {
                 Text("Keyboard")
             } footer: {
                 Text("A third-party keyboard can see everything you type, including passwords. A change takes effect after the app restarts.")
+            }
+
+            Section {
+                NavigationLink {
+                    EraseAllDataView(onErased: onCloseSettings)
+                } label: {
+                    Label("Erase All Data", systemImage: "trash")
+                        .foregroundStyle(stores.openSessions == 0 ? Color.red : Color.secondary)
+                }
+                .disabled(stores.openSessions > 0)
+            } footer: {
+                Text(stores.openSessions == 0
+                     ? "Removes everything Semicolyn stores on this device."
+                     : "Close your open sessions first.")
             }
 
             Section {

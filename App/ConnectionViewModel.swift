@@ -2621,7 +2621,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         Task { await predictor.setLearningPause(pause) }
     }
 
-    /// "Show suggestions" (Settings > Keyboard). Off hides the strip and, through the
+    /// "Show suggestions" (Settings > Keyboard & Shortcuts). Off hides the strip and, through the
     /// `.suggestionsOff` learning pause, stops all learning.
     private var suggestionsShown: Bool {
         AppStores.shared.keybarSettings.settings.showSuggestions
