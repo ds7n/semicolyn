@@ -72,6 +72,59 @@ public enum PredictorStripLayout {
     }
 }
 
+/// The narrowest a filled suggestion slot may get (pt): the iOS minimum touch target.
+public let suggestionSlotFloorWidth: Double = 44
+
+/// The width of each of `count` suggestion slots in `available` pt.
+///
+/// `ideal` holds each filled slot's natural width (its word plus padding), in slot order;
+/// slots past `ideal.count` are empty. Rule:
+/// 1. When every word fits an equal share, the slots stay equal (a stable strip).
+/// 2. Otherwise a long word borrows from shorter neighbours: each filled slot needs its
+///    natural width (never under `suggestionSlotFloorWidth`), an empty slot needs nothing,
+///    and the space left over is shared equally.
+/// 3. When the needs together exceed `available`, the widest slots are capped at one common
+///    width (the narrow ones keep their need) so the total is exactly `available`; only the
+///    capped words truncate.
+///
+/// Garbage input is defensive: a non-finite or negative ideal counts as 0; `count` below
+/// `ideal.count` is raised to it; a non-positive or non-finite `available` gives all zeros.
+/// The widths always sum to `available` when it is positive. Pure.
+public func suggestionSlotWidths(ideal: [Double], count: Int, available: Double) -> [Double] {
+    let n = max(count, ideal.count)
+    guard n > 0 else { return [] }
+    guard available.isFinite, available > 0 else { return Array(repeating: 0, count: n) }
+    let share = available / Double(n)
+    let natural = ideal.map { $0.isFinite && $0 > 0 ? $0 : 0 }
+    if natural.allSatisfy({ $0 <= share }) {
+        return Array(repeating: share, count: n)
+    }
+    let floor = min(suggestionSlotFloorWidth, share)
+    let need = (0..<n).map { i in i < natural.count ? max(natural[i], floor) : 0 }
+    let total = need.reduce(0, +)
+    if total <= available {
+        let extra = (available - total) / Double(n)
+        return need.map { $0 + extra }
+    }
+    // The cap is never below the equal share (a smaller cap could not fill `available`),
+    // so a capped slot is never narrower than it would be in an equal strip.
+    let cap = _commonCap(need: need, available: available)
+    return need.map { min($0, cap) }
+}
+
+/// The width `c` with `sum(min(need, c)) == available`, for `sum(need) > available`
+/// (water-filling: the narrowest needs are met in full, the rest share what is left).
+private func _commonCap(need: [Double], available: Double) -> Double {
+    let sorted = need.sorted()
+    var remaining = available
+    for (i, value) in sorted.enumerated() {
+        let slotsLeft = Double(sorted.count - i)
+        if value * slotsLeft >= remaining { return remaining / slotsLeft }
+        remaining -= value
+    }
+    return sorted.last ?? 0
+}
+
 /// The slot index a tap should accept, or nil when the touched slot no longer holds the
 /// word that was pressed (the strip refreshed between touch-down and release). Pure.
 public func acceptedSuggestionIndex(pressed: String, index: Int, current: [String]) -> Int? {

@@ -3,8 +3,13 @@
 import UIKit
 import SemicolynKit
 
-/// Renders a pulsed inset-glow overlay for the visual bell. Place as a
+/// Renders the visual bell: a thin line flush with the terminal's edges. Place as a
 /// full-frame subview over the terminal/pane view; it is transparent when idle.
+///
+/// Terminal text runs to the edges, so the line stays in the outermost `lineWidth`
+/// points (a glyph almost never reaches into its cell's outer edge) and has no glow
+/// spreading inward: the bell never covers the text on the edge rows and columns
+/// (device 2026-12-14: an inset 3 pt band with a 6 pt glow washed over the top line).
 ///
 /// Drive pattern:
 /// 1. Call `configure(color:)` once at setup (or when the theme changes).
@@ -12,35 +17,29 @@ import SemicolynKit
 ///    `start(machine:)`, this arms/restarts the `CADisplayLink`.
 /// 3. The display link self-terminates when `intensity` reaches 0.
 ///
-/// The glow is drawn on a `CALayer` sublayer inset `borderInset` points from
-/// each edge. The sublayer uses `borderWidth` + rounded corners + a matching
-/// shadow to produce a soft "inner glow" that is visually distinct from the
-/// 1.5pt hairline focus border on the parent `TerminalView`. `alpha` is applied
-/// on the outer view so the glow fades each frame without re-layout.
+/// The line is a `CALayer` border on a sublayer that fills the view. `alpha` is
+/// applied on the outer view, scaled to `peakOpacity`, so the line fades each frame
+/// without re-layout.
 ///
 /// UIKit/CALayer assumptions:
 /// - `CADisplayLink(target:selector:)` + `.add(to: .main, forMode: .common)`,
 ///   standard UIKit (iOS 3.1+).
-/// - `CALayer` sublayer with `borderColor`, `borderWidth`, `cornerRadius`,
-///   `shadowColor`, `shadowRadius`, `shadowOpacity`, `shadowOffset`, standard
-///   `CALayer` properties available since iOS 2.0.
+/// - `CALayer` sublayer with `borderColor` and `borderWidth`, standard `CALayer`
+///   properties available since iOS 2.0.
 /// - This file cannot be compiled on Linux; macOS CI validates it.
 final class BellHaloView: UIView {
     // MARK: - Configuration
 
-    /// Inset from the view edge where the glow sublayer is placed (points).
-    private static let borderInset: CGFloat = 2
-    /// Width of the glow border drawn on the sublayer.
-    private static let borderWidth: CGFloat = 3
-    /// Corner radius of the glow sublayer, rounds the inner ring slightly.
-    private static let cornerRadius: CGFloat = 4
-    /// Blur radius for the shadow that gives the glow its soft look.
-    private static let glowRadius: CGFloat = 6
+    /// Width of the edge line (points), drawn inside the view's bounds.
+    private static let lineWidth: CGFloat = 2
+    /// The line's opacity at full intensity: below 1 so a burst of bells reads as a
+    /// flash, not a strobe.
+    private static let peakOpacity: CGFloat = 0.7
 
     private var machine: BellStateMachine = BellStateMachine()
     private var displayLink: CADisplayLink?
 
-    /// Sublayer that carries the border glow, inset from the view edges.
+    /// Sublayer that carries the edge line, filling the view.
     private let glowLayer = CALayer()
 
     // MARK: - Init
@@ -60,15 +59,9 @@ final class BellHaloView: UIView {
         backgroundColor = .clear
         alpha = 0
 
-        glowLayer.borderWidth = Self.borderWidth
+        glowLayer.borderWidth = Self.lineWidth
         glowLayer.borderColor = UIColor.clear.cgColor
-        glowLayer.cornerRadius = Self.cornerRadius
         glowLayer.backgroundColor = UIColor.clear.cgColor
-        // Shadow gives the border a soft outward glow rather than a hairline edge.
-        glowLayer.shadowOpacity = 0.85
-        glowLayer.shadowRadius = Self.glowRadius
-        glowLayer.shadowOffset = .zero
-        glowLayer.shadowColor = UIColor.clear.cgColor
 
         layer.addSublayer(glowLayer)
     }
@@ -77,18 +70,16 @@ final class BellHaloView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset = Self.borderInset
-        glowLayer.frame = bounds.insetBy(dx: inset, dy: inset)
+        glowLayer.frame = bounds
     }
 
     // MARK: - API
 
-    /// Set the halo glow color from the active theme.
+    /// Set the edge line's color from the active theme.
     ///
     /// - Parameter color: Resolved `UIColor` from `theme.bell.edge`.
     func configure(color: UIColor) {
         glowLayer.borderColor = color.cgColor
-        glowLayer.shadowColor = color.cgColor
     }
 
     /// Register a new bell ring and arm (or re-arm) the display link.
@@ -102,14 +93,14 @@ final class BellHaloView: UIView {
             displayLink = link
         }
         // Snap to peak immediately so the first frame is visible.
-        alpha = 1
+        alpha = Self.peakOpacity
     }
 
     // MARK: - Display link
 
     @objc private func tick() {
         let i = machine.intensity(at: Date())
-        alpha = CGFloat(i)
+        alpha = CGFloat(i) * Self.peakOpacity
         if i == 0 {
             displayLink?.invalidate()
             displayLink = nil

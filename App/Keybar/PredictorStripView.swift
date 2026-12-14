@@ -3,8 +3,10 @@
 import SemicolynKit
 import SwiftUI
 
-/// The predictive-input row: a **constant-height** strip of equal-width, full-height
-/// suggestion slots above the keybar (predictor spec §"Suggestion surface"). The row is
+/// The predictive-input row: a **constant-height** strip of full-height suggestion slots
+/// above the keybar (predictor spec §"Suggestion surface"). Slots are equal while every
+/// word fits; a long word borrows width from shorter ones (Kit `suggestionSlotWidths`),
+/// and only a word that still cannot fit is truncated. The row is
 /// ALWAYS present at a fixed height, empty when there are no suggestions, otherwise 3 or
 /// 4 slots by width (Kit `suggestionSlotCount`; no scrolling). This is what "never reflows
 /// the keybar" requires: the earlier design collapsed the row to zero when empty, so a
@@ -27,7 +29,7 @@ struct PredictorStripView: View {
     /// Read for "Show suggestions" (off removes the row).
     @ObservedObject var keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
-    /// Shared with the keybar's keys, so a suggestion is the same size as a key label.
+    /// Shared with the keybar: follows Larger keys and the system text size with the keys.
     @Environment(\.keybarTypography) private var typography
 
     @State private var showForgetToast = false
@@ -71,6 +73,11 @@ struct PredictorStripView: View {
         let available = PredictorStripLayout.slotWidth(stripWidth: Double(width), eraserShown: hasSuggestions)
         let count = suggestionSlotCount(width: available)
         let words = predictorVM.suggestions.map(\.text)
+        // A 1 pt divider sits between two filled slots; the slots share what is left.
+        let dividers = max(0, min(words.count, count) - 1)
+        let widths = suggestionSlotWidths(ideal: words.prefix(count).map(naturalWidth),
+                                          count: count,
+                                          available: available - Double(dividers))
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(0..<count, id: \.self) { index in
@@ -82,7 +89,8 @@ struct PredictorStripView: View {
                             .frame(width: 1)
                             .padding(.vertical, 6)
                     }
-                    slot(index: index, word: words.indices.contains(index) ? words[index] : nil)
+                    slot(index: index, word: words.indices.contains(index) ? words[index] : nil,
+                         width: CGFloat(widths.indices.contains(index) ? widths[index] : 0))
                 }
             }
             .padding(.leading, CGFloat(PredictorStripLayout.leadingPadding))
@@ -114,8 +122,19 @@ struct PredictorStripView: View {
 
     /// One equal-width, full-height slot. An empty slot is blank and not a button. The tap
     /// accepts only if the slot still holds the word captured at touch-down (Kit `acceptedSuggestionIndex`).
+    /// A word's natural slot width: its text in the suggestion font plus the slot's
+    /// horizontal padding (6 pt each side).
+    private func naturalWidth(_ word: String) -> Double {
+        let font = UIFont.systemFont(ofSize: CGFloat(typography.suggestionSize))
+        let text = (word as NSString).size(withAttributes: [.font: font]).width
+        return Double(text.rounded(.up)) + 2 * Self.slotHorizontalPadding
+    }
+
+    /// Horizontal padding inside a suggestion slot (pt).
+    private static let slotHorizontalPadding = 6.0
+
     @ViewBuilder
-    private func slot(index: Int, word: String?) -> some View {
+    private func slot(index: Int, word: String?, width: CGFloat) -> some View {
         if let word {
             Button {
                 let current = predictorVM.suggestions.map(\.text)
@@ -127,19 +146,21 @@ struct PredictorStripView: View {
                 vm.acceptSuggestion(index: accepted)
             } label: {
                 Text(word)
-                    .font(.system(size: typography.suggestionSize, design: .monospaced))
+                    // The normal app font, like the iOS keyboard's suggestion bar.
+                    .font(.system(size: typography.suggestionSize))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(Color(theme.predictor.suggestionText))
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, CGFloat(Self.slotHorizontalPadding))
+                    .frame(width: width)
+                    .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
             .buttonStyle(SuggestionSlotButtonStyle(
                 pressedBackground: Color(theme.predictor.suggestionBg),
                 onPressStart: { pressedWord = word }))
         } else {
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Color.clear.frame(width: width).frame(maxHeight: .infinity)
         }
     }
 }

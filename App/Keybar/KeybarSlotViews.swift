@@ -13,6 +13,9 @@ struct SlotChrome<Label: View>: View {
     let bg: Color
     var up: String? = nil
     var down: String? = nil
+    /// The key has a long press: draws the corner ≡ (top-left, clear of the swipe hints,
+    /// which always sit on the right).
+    var longPress: Bool = false
     @Environment(\.theme) private var theme
     @Environment(\.keybarTypography) private var typography
     @Environment(\.keybarMetrics) private var metrics
@@ -41,6 +44,9 @@ struct SlotChrome<Label: View>: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .topLeading) {
+            if longPress { LongPressMarker().padding(.leading, 3).padding(.top, 1) }
+        }
         // The touch area reaches half the gap into the neighbours and up and down to the bar's
         // edge (Kit `KeybarMetrics`): the drawn key and gap are unchanged, but a thumb between
         // two keys always lands on one. The bar itself carries no gap or vertical padding.
@@ -59,12 +65,15 @@ struct SlotChrome<Label: View>: View {
     }
 }
 
-/// The corner ≡ that marks a key with a long-press menu (Esc, and Tab / Pad under tmux).
+/// The corner ≡ that marks a key with a long press (Esc, gesture keys with a long-press
+/// binding, and Tab / Pad under tmux). Drawn by `SlotChrome` (its `longPress`), never by a
+/// key itself, so every key puts it in the same place at the same size.
 /// Hidden from VoiceOver: the long press is a named action there.
 struct LongPressMarker: View {
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
     var body: some View {
-        Text("≡").font(.system(size: 11, weight: .semibold))
+        Text("≡").font(.system(size: typography.longPressMarkSize, weight: .semibold))
             .foregroundStyle(Color(theme.text.secondary))
             .accessibilityHidden(true)
     }
@@ -138,14 +147,10 @@ struct TabSlotView: View {
         let secondaries = resolveSecondaries(for: .tab,
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
-        SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc.
-            ZStack(alignment: .topTrailing) {
-                Text("⇥").foregroundStyle(Color(theme.text.primary))
-                if tabLongPressAction(inTmux: inTmux) == .paneMenu {
-                    LongPressMarker().offset(x: 7, y: -4)
-                }
-            }
+        // The corner ≡ marks the long-press pane menu (tmux only), as on Esc.
+        SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down,
+                   longPress: tabLongPressAction(inTmux: inTmux) == .paneMenu) {
+            Text("⇥").foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: "Tab", hint: tabAccessibilityHint(tmuxOnScreen: inTmux))
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
@@ -638,11 +643,9 @@ struct EscPillView: View {
     @Environment(\.theme) private var theme
     @Environment(\.keybarTypography) private var typography
     var body: some View {
-        SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            ZStack(alignment: .topTrailing) {
-                Text("Esc").font(.system(size: typography.smallLabelSize)).foregroundStyle(Color(theme.text.primary))
-                LongPressMarker().offset(x: 6, y: -4)
-            }
+        SlotChrome(bg: Color(theme.keybar.slotBg), longPress: true) {
+            // Lowercase like Apple's keyboards: no capital rising into the corner ≡.
+            Text("esc").font(.system(size: typography.keyCaptionSize)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: escKeyAccessibilityLabel, hint: escKeyAccessibilityHint)
         .accessibilityAction(named: Text(escKeySettingsActionName)) { onOpenSettings() }
@@ -682,7 +685,7 @@ struct PinnedMacroSlotView: View {
     @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Text(macro.name).font(.system(size: typography.smallLabelSize)).lineLimit(1)
+            Text(macro.name).font(.system(size: typography.keyCaptionSize)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: macro.name, keyboardKey: false)
@@ -754,8 +757,8 @@ struct CustomSlotView: View {
     }
 
     private var key: some View {
-        SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Text(label).font(.system(size: typography.keyLabelSize, design: .monospaced)).lineLimit(1)
+        SlotChrome(bg: Color(theme.keybar.slotBg), longPress: slot.longPress != nil) {
+            Text(label).font(.system(size: typography.keyCaptionSize)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
         // A bound swipe shows the initial of what it runs (the arrow when it has no name),
@@ -765,9 +768,6 @@ struct CustomSlotView: View {
         }
         .overlay(alignment: .bottom) {
             if slot.swipeDown != nil { hintGlyph(gestureKeyHint(label: flickLabel(.swipeDown), fallback: "˅")) }
-        }
-        .overlay(alignment: .topTrailing) {
-            if slot.longPress != nil { hintGlyph("≡").offset(x: -2, y: 2) }
         }
     }
 
@@ -809,20 +809,17 @@ struct PadView: View {
     /// The session runs plain tmux (published by the VM): shows the long-press marker.
     let inTmux: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
 
     @State private var heldSince: Date?                 // set on the first crossing; nil = not held
     @State private var lastTranslation: CGSize = .zero  // latest dx/dy, updated every onChanged
     @State private var repeatTimer: Timer?
 
     var body: some View {
-        SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            // The dim corner ≡ marks the long-press pane menu (tmux only), as on Esc and Tab.
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
-                if inTmux {
-                    LongPressMarker().offset(x: 7, y: -4)
-                }
-            }
+        // The corner ≡ marks the long-press pane menu (tmux only), as on Esc and Tab.
+        SlotChrome(bg: Color(theme.keybar.slotBg), longPress: inTmux) {
+            Image(systemName: "dpad").font(.system(size: typography.keyCaptionSize))
+                .foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: padAccessibilityLabel, hint: padAccessibilityHint)
         .accessibilityActions {
