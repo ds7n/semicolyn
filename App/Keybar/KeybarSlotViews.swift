@@ -644,7 +644,7 @@ struct EscPillView: View {
     @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg), longPress: true) {
-            Text("Esc").font(.system(size: typography.wordLabelSize)).foregroundStyle(Color(theme.text.primary))
+            Text("Esc").font(.system(size: typography.keyCaptionSize)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: escKeyAccessibilityLabel, hint: escKeyAccessibilityHint)
         .accessibilityAction(named: Text(escKeySettingsActionName)) { onOpenSettings() }
@@ -684,7 +684,7 @@ struct PinnedMacroSlotView: View {
     @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg)) {
-            Text(macro.name).font(.system(size: typography.wordLabelSize)).lineLimit(1)
+            Text(macro.name).font(.system(size: typography.keyCaptionSize)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: macro.name, keyboardKey: false)
@@ -757,7 +757,7 @@ struct CustomSlotView: View {
 
     private var key: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg), longPress: slot.longPress != nil) {
-            Text(label).font(.system(size: typography.wordLabelSize)).lineLimit(1)
+            Text(label).font(.system(size: typography.keyCaptionSize)).lineLimit(1)
                 .foregroundStyle(Color(theme.text.primary))
         }
         // A bound swipe shows the initial of what it runs (the arrow when it has no name),
@@ -808,6 +808,7 @@ struct PadView: View {
     /// The session runs plain tmux (published by the VM): shows the long-press marker.
     let inTmux: Bool
     @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
 
     @State private var heldSince: Date?                 // set on the first crossing; nil = not held
     @State private var lastTranslation: CGSize = .zero  // latest dx/dy, updated every onChanged
@@ -816,7 +817,8 @@ struct PadView: View {
     var body: some View {
         // The corner ≡ marks the long-press pane menu (tmux only), as on Esc and Tab.
         SlotChrome(bg: Color(theme.keybar.slotBg), longPress: inTmux) {
-            Image(systemName: "dpad").foregroundStyle(Color(theme.text.primary))
+            Image(systemName: "dpad").font(.system(size: typography.keyCaptionSize))
+                .foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: padAccessibilityLabel, hint: padAccessibilityHint)
         .accessibilityActions {

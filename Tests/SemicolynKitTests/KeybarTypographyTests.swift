@@ -30,22 +30,24 @@ final class KeybarTypographyTests: XCTestCase {
     func testStandardSizesAtDefaultTextSize() {
         let t = KeybarTypography(largerKeys: false)
         XCTAssertEqual(t.keyLabelSize, 17, accuracy: 1e-9)
-        XCTAssertEqual(t.wordLabelSize, 16, accuracy: 1e-9)
-        XCTAssertEqual(t.suggestionSize, 16, accuracy: 1e-9)
+        XCTAssertEqual(t.keyCaptionSize, 14, accuracy: 1e-9)
+        XCTAssertEqual(t.suggestionSize, 15, accuracy: 1e-9)
         XCTAssertEqual(t.longPressMarkSize, 11, accuracy: 1e-9)
         XCTAssertEqual(t.hintSize, 9, accuracy: 1e-9)
         XCTAssertEqual(t.edgeGlyphSize, 8, accuracy: 1e-9)
     }
 
-    /// Suggestions are word text, the same size as Esc and macro names, and one step
-    /// (16/17) below a symbol key in every configuration.
-    func testSuggestionsAreWordTextBelowSymbolKeys() {
+    /// The three roles keep their ratios in every configuration: a caption is 14/17 and a
+    /// suggestion 15/17 of a symbol key, so a caption is always the smallest text.
+    func testCaptionAndSuggestionKeepTheirRatiosToSymbolKeys() {
         for larger in [false, true] {
             for scale in [0.5, 0.85, 1, 1.15, 1.3, 2.4] {
                 let t = KeybarTypography(largerKeys: larger, contentScale: scale)
-                XCTAssertEqual(t.suggestionSize, t.wordLabelSize, "larger=\(larger) scale=\(scale)")
-                XCTAssertEqual(t.wordLabelSize, t.keyLabelSize * 16 / 17, accuracy: 1e-9,
+                XCTAssertEqual(t.keyCaptionSize, t.keyLabelSize * 14 / 17, accuracy: 1e-9,
                                "larger=\(larger) scale=\(scale)")
+                XCTAssertEqual(t.suggestionSize, t.keyLabelSize * 15 / 17, accuracy: 1e-9,
+                               "larger=\(larger) scale=\(scale)")
+                XCTAssertLessThan(t.keyCaptionSize, t.suggestionSize, "larger=\(larger) scale=\(scale)")
             }
         }
     }
@@ -54,8 +56,10 @@ final class KeybarTypographyTests: XCTestCase {
         let std = KeybarTypography(largerKeys: false)
         let big = KeybarTypography(largerKeys: true)
         XCTAssertEqual(big.keyLabelSize, 19, accuracy: 1e-9)
-        XCTAssertEqual(big.wordLabelSize, 19.0 * 16 / 17, accuracy: 1e-9)
-        XCTAssertGreaterThan(big.wordLabelSize, std.wordLabelSize)
+        XCTAssertEqual(big.keyCaptionSize, 19.0 * 14 / 17, accuracy: 1e-9)
+        XCTAssertEqual(big.suggestionSize, 19.0 * 15 / 17, accuracy: 1e-9)
+        XCTAssertGreaterThan(big.keyCaptionSize, std.keyCaptionSize)
+        XCTAssertGreaterThan(big.suggestionSize, std.suggestionSize)
         XCTAssertGreaterThan(big.longPressMarkSize, std.longPressMarkSize)
         XCTAssertGreaterThan(big.hintSize, std.hintSize)
         XCTAssertGreaterThan(big.edgeGlyphSize, std.edgeGlyphSize)
@@ -66,7 +70,8 @@ final class KeybarTypographyTests: XCTestCase {
         XCTAssertEqual(t.contentScale, 1.2, accuracy: 1e-9)
         XCTAssertEqual(t.keyLabelSize, 20.4, accuracy: 1e-9)
         XCTAssertEqual(t.hintSize, 10.8, accuracy: 1e-9)
-        XCTAssertEqual(t.wordLabelSize, 19.2, accuracy: 1e-9)
+        XCTAssertEqual(t.keyCaptionSize, 16.8, accuracy: 1e-9)
+        XCTAssertEqual(t.suggestionSize, 18, accuracy: 1e-9)
     }
 
     func testScaleIsCappedAtTheMaximum() {

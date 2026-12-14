@@ -29,7 +29,7 @@ struct PredictorStripView: View {
     /// Read for "Show suggestions" (off removes the row).
     @ObservedObject var keybarSettings: KeybarSettingsStore
     @Environment(\.theme) private var theme
-    /// Shared with the keybar: a suggestion is word text, the same size as Esc and macro names.
+    /// Shared with the keybar: follows Larger keys and the system text size with the keys.
     @Environment(\.keybarTypography) private var typography
 
     @State private var showForgetToast = false
