@@ -72,7 +72,7 @@ public struct KeybarTypography: Equatable, Sendable {
         self.contentScale = min(max(contentScale, Self.minContentScale), Self.maxContentScale)
     }
 
-    /// A key caption on the standard bar (pt): small enough that "Esc" leaves the corner
+    /// A key caption on the standard bar (pt): small enough that "esc" leaves the corner
     /// long-press mark clear on a narrow key. The one constant to tune key captions.
     public static let standardCaptionSize: Double = 14
     /// A suggestion on the standard bar (pt): two steps below the iOS body size, so the

@@ -52,7 +52,7 @@ struct FnSlotView: View {
     var body: some View {
         SlotChrome(bg: bg) {
             HStack(spacing: 1) {
-                Text("Fn").font(.system(size: typography.keyCaptionSize))
+                Text("fn").font(.system(size: typography.keyCaptionSize))   // lowercase like Apple's keyboards
                 if mode == .locked {
                     Image(systemName: "lock.fill").font(.system(size: typography.edgeGlyphSize, weight: .semibold))
                 }

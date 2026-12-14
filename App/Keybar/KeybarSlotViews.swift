@@ -644,7 +644,8 @@ struct EscPillView: View {
     @Environment(\.keybarTypography) private var typography
     var body: some View {
         SlotChrome(bg: Color(theme.keybar.slotBg), longPress: true) {
-            Text("Esc").font(.system(size: typography.keyCaptionSize)).foregroundStyle(Color(theme.text.primary))
+            // Lowercase like Apple's keyboards: no capital rising into the corner ≡.
+            Text("esc").font(.system(size: typography.keyCaptionSize)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: escKeyAccessibilityLabel, hint: escKeyAccessibilityHint)
         .accessibilityAction(named: Text(escKeySettingsActionName)) { onOpenSettings() }
