@@ -15,7 +15,7 @@ struct FkeySlotView: View {
                                              overrides: keybarSettings.settings.fixedKeySecondaries)
         let g = hintGlyphs(for: secondaries)
         SlotChrome(bg: Color(theme.keybar.slotBg), up: g.up, down: g.down) {
-            Text("F\(n)").font(.system(size: typography.smallLabelSize)).foregroundStyle(Color(theme.text.primary))
+            Text("F\(n)").font(.system(size: typography.wordLabelSize)).foregroundStyle(Color(theme.text.primary))
         }
         .keyAccessibility(label: "F\(n)")
         .swipeSecondaryActions(secondaries) { v in vm.keybar.emitSecondary(v) }
@@ -52,7 +52,7 @@ struct FnSlotView: View {
     var body: some View {
         SlotChrome(bg: bg) {
             HStack(spacing: 1) {
-                Text("Fn").font(.system(size: typography.smallLabelSize))
+                Text("Fn").font(.system(size: typography.wordLabelSize))
                 if mode == .locked {
                     Image(systemName: "lock.fill").font(.system(size: typography.edgeGlyphSize, weight: .semibold))
                 }

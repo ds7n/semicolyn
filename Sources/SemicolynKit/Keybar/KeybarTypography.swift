@@ -36,8 +36,12 @@ public struct KeybarMetrics: Equatable, Sendable {
     public var hitOutsetY: Double { Self.barVerticalPadding }
 }
 
-/// The font sizes the keybar and the suggestion strip share, so a key's label and a
-/// suggestion are the same size and both follow "Larger keys" and the system text size.
+/// The font sizes the keybar and the suggestion strip share, by role, so every key and
+/// suggestion follows "Larger keys" and the system text size together.
+///
+/// Two text roles: a symbol key's glyph (monospaced, `keyLabelSize`) and word text
+/// (suggestions, Esc, Fn, F-keys, macro and gesture-key names: the proportional system
+/// font at `wordLabelSize`). A symbol needs the larger size to stand as tall as a word.
 public struct KeybarTypography: Equatable, Sendable {
     /// Key label size on the standard bar (pt), the iOS body size.
     public static let standardKeySize: Double = 17
@@ -66,14 +70,21 @@ public struct KeybarTypography: Equatable, Sendable {
         self.contentScale = min(max(contentScale, Self.minContentScale), Self.maxContentScale)
     }
 
-    /// A key's main label (symbols, gesture-key names).
+    /// Word text on the standard bar (pt): one step below the iOS body size, so the bar
+    /// reads quieter than the terminal. The one constant to tune word text.
+    public static let standardWordSize: Double = 16
+
+    /// A symbol key's glyph (monospaced).
     public var keyLabelSize: Double { keyBase * contentScale }
 
-    /// A suggestion in the strip: the same size as a key label.
-    public var suggestionSize: Double { keyLabelSize }
+    /// Word text: suggestions, Esc, Fn, F-keys, macro and gesture-key names (proportional).
+    public var wordLabelSize: Double { (keyBase * Self.standardWordSize / Self.standardKeySize) * contentScale }
 
-    /// The shorter labels (Esc, Fn, F-keys, macro names): about 70% of a key label.
-    public var smallLabelSize: Double { (keyBase * 12 / 17) * contentScale }
+    /// A suggestion in the strip: word text.
+    public var suggestionSize: Double { wordLabelSize }
+
+    /// The corner ≡ that marks a key with a long press.
+    public var longPressMarkSize: Double { (keyBase * 11 / 17) * contentScale }
 
     /// The swipe hints (the small glyphs beside a key showing what a swipe sends).
     public var hintSize: Double { (keyBase * 9 / 17) * contentScale }
