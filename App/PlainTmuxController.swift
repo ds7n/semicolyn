@@ -33,8 +33,8 @@ final class PlainTmuxController {
     /// INVARIANT: the command prints `plainTmuxLaunchSentinel`; the Mosh cold-reattach
     /// liveness watchdog (`ConnectionViewModel.reattachMosh`) treats its arrival as proof
     /// the re-homed server EXECUTED the relaunch. Keep them in sync.
-    static func launchCommand(sessionName: String) -> String {
-        plainTmuxLaunchCommand(sessionName: sessionName)
+    static func launchCommand(sessionName: String, restoreWindow: String?) -> String {
+        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow)
     }
 
     // MARK: - Gesture entry points

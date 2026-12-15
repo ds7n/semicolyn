@@ -630,6 +630,17 @@ The rows above are kept as written (this log is locked). This entry overrides th
 | Pinch | A pill shows the size and grid (`14 pt · 80×24`) while pinching and for a moment after. |
 | Alt / Shift | Flicking Ctrl up or down arms Alt or Shift for one key; the key shows an outline and a ⌥ / ⇧ badge, and flicking the same way again disarms it. |
 
+### Grouped app session for plain tmux (2026-12-15)
+
+| Topic | Decision |
+|---|---|
+| Attach | The app never attaches to the named session itself. It creates a session of its own grouped with it (`new -t`), named `<session>-mobile-<shell PID>` (also on iPad), and attaches to that. The two share every window, but each has its own current window, so switching windows in the app never moves a desktop attached to the same session, and a window opened on either side shows on both. Always on, no setting. |
+| Lifetime | The app's session has `destroy-unattached on`: it goes away when the app detaches or the connection drops, so no extra sessions pile up in `tmux ls`. The windows live on in the named session. |
+| Last window | The app returns to the window it last showed for that host and session. The tmux title the app sets on its own session starts with `#{window_id}`; the app remembers the id per host and session, and the next launch selects it (`selectw -t :@id`, last in the attach chain, so a window closed since just leaves the session's current window). |
+| Titles | `set-titles` and its format go on the app's session only, so a desktop's terminal title is untouched. |
+| Sizing | tmux's own `window-size` is left alone (default: the most recently used client sizes a window). A window shown in the app and on a desktop at once fits the one used last; grouping makes that rare. A "never resize from the phone" option (`ignore-size`) is a later opt-in if needed. |
+| Launch length | The typed launch stays under the 1024-byte MAX_CANON line: the bindings use tmux's standard short command aliases (`splitw`, `next`, `prev`, ...), so the longest session name with the longest window id is 1018 bytes. |
+
 ---
 
 ## Deferred / for future conversation

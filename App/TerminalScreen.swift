@@ -628,10 +628,14 @@ struct TerminalScreen: UIViewRepresentable {
             // Learning pause (privacy P-M6): under plain tmux the title is our
             // `tmuxTitlesFormat`; the VM decides whether it counts. Every title updates
             // the pause, even one too malformed to display.
+            // It also carries the tmux window on screen, remembered so the next launch
+            // returns to it.
             let pause = learningPause(forTitle: title)
+            let windowID = tmuxWindowID(fromTitle: title)
             let vm = self.vm
             MainActor.assumeIsolated {
                 vm?.noteTitleLearningPause(pause)
+                vm?.noteTmuxWindow(windowID)
             }
             if let t = sanitizeTerminalTitle(title) { onTitle?(displayTitle(fromTmuxTitle: t)) }
         }

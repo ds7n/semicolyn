@@ -128,4 +128,35 @@ final class LearningPauseTests: XCTestCase {
         XCTAssertEqual(LearningPause.altScreen.logKind, "altScreen")
         XCTAssertNil(LearningPause.altScreen.command)
     }
+    // MARK: window id prefix (grouped app session)
+
+    func testWindowIDIsReadFromTheTitlePrefix() {
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@14 vim"), "@14")
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@0 less (full screen)"), "@0")
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@123456789 zsh"), "@123456789")   // max id
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@7 "), "@7")                     // empty command
+    }
+
+    func testTitleWithoutAValidPrefixHasNoWindowID() {
+        XCTAssertNil(tmuxWindowID(fromTitle: "vim"))
+        XCTAssertNil(tmuxWindowID(fromTitle: "@14"))                 // no space
+        XCTAssertNil(tmuxWindowID(fromTitle: "@x vim"))
+        XCTAssertNil(tmuxWindowID(fromTitle: "@1234567890 vim"))     // max + 1 digits
+        XCTAssertNil(tmuxWindowID(fromTitle: "user@host: ~/src"))
+        XCTAssertNil(tmuxWindowID(fromTitle: ""))
+    }
+
+    /// The prefix does not change what pauses: full screen and REPLs still read through.
+    func testPauseIgnoresTheWindowIDPrefix() {
+        XCTAssertEqual(learningPause(forTitle: "@3 vi (full screen)"), .fullScreen(command: "vi"))
+        XCTAssertEqual(learningPause(forTitle: "@3 python3"), .repl(command: "python3"))
+        XCTAssertNil(learningPause(forTitle: "@3 bash"))
+        XCTAssertNil(learningPause(forTitle: "@3 "))
+    }
+
+    func testDisplayTitleDropsTheWindowIDPrefix() {
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@3 vi (full screen)"), "vi")
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@3 zsh"), "zsh")
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@x zsh"), "@x zsh")   // not our prefix
+    }
 }

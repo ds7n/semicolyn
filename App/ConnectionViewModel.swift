@@ -1384,7 +1384,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     DebugLog.shared.log(.tmux, "resume:reattachMosh state-resume: skip relaunch (bindings persist on server)")
                 } else {
                     self.moshPlainTmuxLaunchSent = true
-                    let launch = PlainTmuxController.launchCommand(sessionName: name)
+                    let launch = PlainTmuxController.launchCommand(sessionName: name,
+                                                                   restoreWindow: self.tmuxRestoreWindow())
                     DebugLog.shared.log(.tmux, "resume:reattachMosh plainTmux in-band launch \(launch.prefix(60))")
                     self.plainTmuxProbeArmed = true
                     self.plainTmuxProbeBuffer = ""
@@ -2123,7 +2124,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             DebugLog.shared.log(.lifecycle, "mosh: useTmux=ON session=\(tmuxSessionNameForConnection) (unconditional launch)")
             if isValidTmuxSessionName(tmuxSessionNameForConnection) {
                 directLaunchCommand = plainTmuxDirectLaunchCommand(sessionName: tmuxSessionNameForConnection,
-                                                                   nonce: moshDirectLaunchNonce)
+                                                                   nonce: moshDirectLaunchNonce,
+                                                                   restoreWindow: tmuxRestoreWindow())
                 DebugLog.shared.log(.tmux, "mosh: direct launch session=\(tmuxSessionNameForConnection)")
             } else {
                 DebugLog.shared.log(.tmux, "mosh: invalid tmux session name → plain shell")
@@ -2399,7 +2401,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func startMoshPlainTmuxLaunch(sess: MoshSession, typeInBandLaunch: Bool) {
         let name = tmuxSessionNameForConnection
         if typeInBandLaunch {
-            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name).prefix(60))")
+            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name, restoreWindow: tmuxRestoreWindow()).prefix(60))")
         } else {
             DebugLog.shared.log(.tmux, "mosh: plainTmux direct launch running as the session command, nothing typed")
         }
@@ -2436,7 +2438,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // Cover the login shell / typed launch until tmux paints (launch time = now).
         beginConnectOverlay(directLaunch: !typeInBandLaunch)
         guard typeInBandLaunch else { return }
-        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name) + "\n").utf8))
+        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name,
+                                                                restoreWindow: tmuxRestoreWindow()) + "\n").utf8))
     }
 
     /// Whether a Mosh session is currently driving the terminal. The view uses
@@ -2465,7 +2468,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             try await openRawShell(conn: conn)
             return
         }
-        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection)
+        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection,
+                                                         restoreWindow: tmuxRestoreWindow())
         DebugLog.shared.log(.tmux, "attachPlainTmux: openExec startCmd=\(startCmd.prefix(60))")
         let attempt = sessionGeneration.value
         let sess = try await conn.openExec(command: startCmd, term: "xterm-256color",
@@ -2601,6 +2605,29 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             }
         }
         evaluateConnectReveal()
+    }
+
+    // MARK: - Last tmux window
+
+    /// The window the app last showed for this host and tmux session, for the launch to
+    /// return to (the app's grouped session, and its current window, end with the
+    /// connection). Nil before the host is known or when nothing is remembered.
+    private func tmuxRestoreWindow() -> String? {
+        guard let hostID = lastSavedHost?.id else { return nil }
+        let memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
+        let window = memory.window(hostID: hostID, sessionName: tmuxSessionNameForConnection)
+        DebugLog.shared.log(.tmux, "tmux:restoreWindow session=\(tmuxSessionNameForConnection) window=\(window ?? "none")")
+        return window
+    }
+
+    /// A terminal title arrived carrying `windowID` (`tmuxWindowID(fromTitle:)`). Under
+    /// plain tmux it is the window on screen: remembered for this host and session
+    /// (written only when it changed). Ignored without tmux, where titles are not ours.
+    func noteTmuxWindow(_ windowID: String?) {
+        guard plainTmux != nil, let windowID, let hostID = lastSavedHost?.id else { return }
+        var memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
+        guard memory.remember(windowID, hostID: hostID, sessionName: tmuxSessionNameForConnection) else { return }
+        UserDefaults.standard.set(memory.entries, forKey: TmuxWindowMemory.defaultsKey)
     }
 
     // MARK: - Learning pause (privacy P-M6)
