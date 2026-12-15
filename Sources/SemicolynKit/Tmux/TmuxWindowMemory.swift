@@ -40,6 +40,17 @@ public struct TmuxWindowMemory: Equatable, Sendable {
         return true
     }
 
+    /// Drops every window remembered for `hostID` (the host was deleted). Returns
+    /// whether anything was dropped.
+    @discardableResult
+    public mutating func forget(hostID: UUID) -> Bool {
+        let prefix = hostID.uuidString + "/"
+        let kept = entries.filter { !$0.key.hasPrefix(prefix) }
+        guard kept.count != entries.count else { return false }
+        entries = kept
+        return true
+    }
+
     private static func key(hostID: UUID, sessionName: String) -> String {
         hostID.uuidString + "/" + sessionName
     }

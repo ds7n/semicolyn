@@ -33,8 +33,10 @@ final class PlainTmuxController {
     /// INVARIANT: the command prints `plainTmuxLaunchSentinel`; the Mosh cold-reattach
     /// liveness watchdog (`ConnectionViewModel.reattachMosh`) treats its arrival as proof
     /// the re-homed server EXECUTED the relaunch. Keep them in sync.
-    static func launchCommand(sessionName: String, restoreWindow: String?) -> String {
-        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow)
+    /// `typed`: the launch is typed into a Mosh shell (1024-byte line cap); false when
+    /// SSH runs it as the exec command.
+    static func launchCommand(sessionName: String, restoreWindow: String?, typed: Bool) -> String {
+        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow, typed: typed)
     }
 
     // MARK: - Gesture entry points

@@ -370,27 +370,67 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "0")
     }
 
+    /// A new grouped session opens on its LOWEST window; the launch moves the app to the
+    /// base session's current window instead, so the phone opens where the desktop is.
+    func testAppOpensOnTheBaseSessionsCurrentWindow() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; neww \; selectw -t :1"#)
+        try launchInner()
+        try assertAttachedThroughAppSession()
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "1")
+    }
+
     /// A remembered window that has since closed still attaches, with titles on (the
-    /// failing `selectw` is last in the chain), on the session's current window.
+    /// failing `selectw` is last in the chain), on the base session's current window.
     func testRestoreWindowThatIsGoneStillAttachesWithTitles() throws {
         try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; selectw -t :1"#)
-        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@999"))
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@999", typed: false))
         let app = try appSession()
-        XCTAssertEqual(try inner("#{window_index}"), "1")
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
         XCTAssertEqual(try sh("tmux show -t " + app + " -v set-titles"), "on")
         XCTAssertEqual(try sh("tmux show -t " + app + " -v destroy-unattached"), "on")
     }
 
-    /// The title tmux builds from `tmuxTitlesFormat` round-trips: the app reads back the
-    /// id of the window it is on.
+    /// A remembered id that now belongs to ANOTHER session (ids are reused after a server
+    /// restart) never moves that session: the select is scoped to the app's session, so
+    /// it fails there and the app stays on the base's current window.
+    func testRestoreWindowOfAnotherSessionMovesNothing() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; selectw -t :1"#)
+        try sh(#"tmux new-session -d -s other \; neww \; selectw -t :0"#)
+        let foreign = try sh("tmux display -p -t other:1 '#{window_id}'")
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: foreign, typed: false))
+        try assertAttachedThroughAppSession()
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
+        XCTAssertNotEqual(try inner("#{window_id}"), foreign)
+        XCTAssertEqual(try sh("tmux display -p -t other '#{window_index}'"), "0")
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "1")
+    }
+
+    /// The title tmux actually SENDS to the terminal (the outer pane's title) is in
+    /// `tmuxTitlesFormat`: the app reads back the id of the window it is on and the
+    /// command, and the full-screen mark when the pane is on its alternate screen.
     func testTitleCarriesTheCurrentWindowID() throws {
-        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww"#)
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; set -as terminal-features "*:title""#)
         try launchInner()
         try send(.previousWindow)
         try waitUntil("app on window 0") { try self.inner("#{window_index}") == "0" }
-        let title = try inner(tmuxTitlesFormat)
-        XCTAssertEqual(tmuxWindowID(fromTitle: title), try inner("#{window_id}"))
-        XCTAssertEqual(displayTitle(fromTmuxTitle: title), try inner("#{pane_current_command}"))
+        let id = try inner("#{window_id}")
+        let command = try inner("#{pane_current_command}")
+        try waitUntil("title for window 0 sent") { try self.outerTitle() == id + " " + command }
+        let title = try outerTitle()
+        XCTAssertEqual(tmuxWindowID(fromTitle: title), id)
+        XCTAssertEqual(displayTitle(fromTmuxTitle: title), command)
+        XCTAssertNil(learningPause(forTitle: title))
+
+        try sh("tmux -L outer send-keys -t outer -l " + shellQuoted(#"printf '\033[?1049h'; cat -v"#))
+        try sh("tmux -L outer send-keys -t outer Enter")
+        try waitUntil("full-screen title sent") { try self.outerTitle().hasPrefix(id + "+") }
+        XCTAssertEqual(learningPause(forTitle: try outerTitle()), .fullScreen(command: "cat"))
+    }
+
+    /// The title the inner tmux last set on the outer terminal.
+    private func outerTitle() throws -> String {
+        try sh("tmux -L outer display -p -t outer '#{pane_title}'")
     }
 
     // MARK: - Direct launch (mosh-server session command)

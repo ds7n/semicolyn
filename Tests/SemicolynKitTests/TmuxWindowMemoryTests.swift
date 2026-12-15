@@ -61,4 +61,16 @@ final class TmuxWindowMemoryTests: XCTestCase {
         XCTAssertEqual(mixed.entries, [key: "@4"])
         XCTAssertNil(mixed.window(hostID: hostB, sessionName: "main"))
     }
+
+    /// Deleting a host drops only its windows, for every session.
+    func testForgetDropsOnlyThatHost() {
+        var memory = TmuxWindowMemory(stored: nil)
+        memory.remember("@3", hostID: hostA, sessionName: "main")
+        memory.remember("@4", hostID: hostA, sessionName: "work")
+        memory.remember("@9", hostID: hostB, sessionName: "main")
+        XCTAssertTrue(memory.forget(hostID: hostA))
+        XCTAssertEqual(memory.entries, [hostB.uuidString + "/main": "@9"])
+        XCTAssertFalse(memory.forget(hostID: hostA))   // nothing left to drop
+        XCTAssertEqual(memory.window(hostID: hostB, sessionName: "main"), "@9")
+    }
 }

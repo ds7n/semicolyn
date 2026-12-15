@@ -39,28 +39,48 @@ public enum LearningPause: Equatable, Sendable {
     }
 }
 
-/// Appended to the tmux title while the active pane is on its alternate screen.
+/// Appended to the tmux title while the active pane is on its alternate screen, in the
+/// format earlier app versions set (`learningPause(forTitle:)` still reads it).
 public let tmuxFullScreenTitleSuffix = " (full screen)"
 
 /// The `set-titles-string` the plain-tmux launch sets on the app's own (grouped)
-/// session: the window id and a space (`tmuxWindowID(fromTitle:)`, so the app can return
-/// to that window next time), then the active pane's command, plus
-/// `tmuxFullScreenTitleSuffix` while that pane is on its alternate screen. Only the
-/// app's session has it, so a desktop's title is untouched.
-public let tmuxTitlesFormat = "#{window_id} #{pane_current_command}#{?alternate_on, (full screen),}"
+/// session: the window id (so the app can return to that window next time), then `+`
+/// while the active pane is on its alternate screen or a space otherwise, then the active
+/// pane's command: `@14 zsh`, `@14+vim`. Kept short: it is typed in the launch line. Only
+/// the app's session has it, so a desktop's title is untouched.
+public let tmuxTitlesFormat = "#{window_id}#{?alternate_on,+, }#{pane_current_command}"
 
-/// The window id a title in `tmuxTitlesFormat` starts with, or nil when it does not
-/// start with a valid id and a space (a title our format did not produce).
-public func tmuxWindowID(fromTitle title: String) -> String? {
-    guard let space = title.firstIndex(of: " ") else { return nil }
-    let id = String(title[..<space])
-    return isValidTmuxWindowID(id) ? id : nil
+/// A terminal title in `tmuxTitlesFormat`, split into its parts.
+public struct TmuxTitle: Equatable, Sendable {
+    /// The window on screen (`@14`).
+    public let windowID: String
+    /// The active pane is on its alternate screen (vim, less, htop, ...).
+    public let fullScreen: Bool
+    /// The active pane's command; may be empty.
+    public let command: String
+
+    public init(windowID: String, fullScreen: Bool, command: String) {
+        self.windowID = windowID
+        self.fullScreen = fullScreen
+        self.command = command
+    }
+
+    /// Nil unless `title` starts with a valid window id followed by a space or `+`: a
+    /// title our format did not produce (a program's own, or a session the app did not
+    /// set up).
+    public init?(_ title: String) {
+        guard let separator = title.firstIndex(where: { $0 == " " || $0 == "+" }) else { return nil }
+        let id = String(title[..<separator])
+        guard isValidTmuxWindowID(id) else { return nil }
+        windowID = id
+        fullScreen = title[separator] == "+"
+        command = String(title[title.index(after: separator)...])
+    }
 }
 
-/// The title without its leading window id and space; unchanged when it has none.
-private func strippingTmuxWindowID(_ title: String) -> String {
-    guard let id = tmuxWindowID(fromTitle: title) else { return title }
-    return String(title.dropFirst(id.count + 1))
+/// The window id of a title in `tmuxTitlesFormat`, or nil for any other title.
+public func tmuxWindowID(fromTitle title: String) -> String? {
+    TmuxTitle(title)?.windowID
 }
 
 /// REPLs whose input is not learned, as normalized by `normalizedReplName` (so the set
@@ -71,13 +91,16 @@ public let replCommands: Set<String> = [
     "mongosh", "mongo", "sqlplus", "cqlsh", "clickhouse-client",
 ]
 
-/// The learning pause a tmux title (OSC 0/2, in our `tmuxTitlesFormat`) asks for:
-/// `.fullScreen` when it ends in `tmuxFullScreenTitleSuffix` (exact match), `.repl` when
-/// the whole title is a command in `replCommands` after normalization, otherwise nil.
-/// A leading window id is ignored. A title our format cannot produce (e.g. a program
-/// set its own) pauses nothing.
-public func learningPause(forTitle fullTitle: String) -> LearningPause? {
-    let title = strippingTmuxWindowID(fullTitle)
+/// The learning pause a tmux title (OSC 0/2) asks for. In `tmuxTitlesFormat`:
+/// `.fullScreen` when it is marked full screen, `.repl` when its command is in
+/// `replCommands` after normalization, otherwise nil. A title in the earlier format
+/// (`tmuxFullScreenTitleSuffix`, no window id) reads the same way. A title neither
+/// format produces (e.g. a program set its own) pauses nothing.
+public func learningPause(forTitle title: String) -> LearningPause? {
+    if let parsed = TmuxTitle(title) {
+        if parsed.fullScreen { return .fullScreen(command: parsed.command) }
+        return replCommands.contains(normalizedReplName(parsed.command)) ? .repl(command: parsed.command) : nil
+    }
     if title.hasSuffix(tmuxFullScreenTitleSuffix) {
         return .fullScreen(command: String(title.dropLast(tmuxFullScreenTitleSuffix.count)))
     }
@@ -85,12 +108,37 @@ public func learningPause(forTitle fullTitle: String) -> LearningPause? {
     return .repl(command: title)
 }
 
-/// The tmux title as shown in the app: the leading window id and
-/// `tmuxFullScreenTitleSuffix` stripped.
-public func displayTitle(fromTmuxTitle fullTitle: String) -> String {
-    let title = strippingTmuxWindowID(fullTitle)
+/// The tmux title as shown in the app: the command alone (window id and full-screen
+/// mark dropped), or for any other title, `tmuxFullScreenTitleSuffix` stripped.
+public func displayTitle(fromTmuxTitle title: String) -> String {
+    if let parsed = TmuxTitle(title) { return parsed.command }
     guard title.hasSuffix(tmuxFullScreenTitleSuffix) else { return title }
     return String(title.dropLast(tmuxFullScreenTitleSuffix.count))
+}
+
+/// Whether the latest tmux title still describes what is on screen, so it may decide
+/// the learning pause (privacy P-M6). Only the app's own tmux session sets titles: a
+/// client that ends up on another session (the user detached and ran `tmux a`) sends
+/// none, and the last title must not keep learning on there. Trusted after a title in
+/// `tmuxTitlesFormat`; untrusted after any other title, and once the terminal leaves the
+/// alternate screen (tmux detached or exited). The caller treats an untrusted title as
+/// no tmux (`resolvedLearningPause(tmuxAttached:)`), so the alternate screen tmux keeps
+/// on pauses learning. A `switch-client` inside tmux sends no signal and stays trusted.
+public struct TmuxTitleTrust: Equatable, Sendable {
+    /// Whether the latest title may decide the pause. False until the first title.
+    public private(set) var trusted = false
+
+    public init() {}
+
+    /// A terminal title arrived.
+    public mutating func noteTitle(_ title: String) {
+        trusted = TmuxTitle(title) != nil
+    }
+
+    /// The terminal entered (`true`) or left (`false`) its alternate screen.
+    public mutating func noteAlternateScreen(_ on: Bool) {
+        if !on { trusted = false }
+    }
 }
 
 /// The pause in effect for a session. With suggestions off, learning is always paused
