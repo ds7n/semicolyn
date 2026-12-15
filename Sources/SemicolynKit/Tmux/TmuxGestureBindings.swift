@@ -102,15 +102,17 @@ public let maxTypedTmuxLaunchBytes = 1023
 /// SSH runs it as the exec command (`typed: false`); Mosh's fallback paths TYPE it into
 /// an interactive shell (`typed: true`), whose line is capped at 1024 bytes (MAX_CANON).
 /// Every tmux client spawn delays the first paint, so it starts at most FIVE:
-/// `display` (reads `$S`'s current window, and fails when `$S` is absent), `new -d`
-/// (only then), one `show -s user-keys` that reads every slot, one call carrying all the
-/// `bind` commands (chained with `\;`), and the final `exec tmux new` that attaches. It:
+/// `new -d` (creates `$S`; fails harmlessly, silenced, when it exists), `display` (reads
+/// `$S`'s current window), one `show -s user-keys` that reads every slot, one call
+/// carrying all the `bind` commands (chained with `\;`), and the final `exec tmux new`
+/// that attaches. It:
 /// 1. prints `plainTmuxLaunchSentinel`;
 /// 2. if tmux is not on `PATH`, `exec tmux` so the shell prints ONE `tmux: not found`
 ///    line (what `TmuxLaunchProbe` classifies as missing) and exits;
-/// 3. reads `$S`'s current window into `W`, or creates `$S` detached when it does not
-///    exist, so bindings go onto an already-running server too (e.g. one started from a
-///    laptop);
+/// 3. creates `$S` detached unless it exists, then reads its current window into `W`
+///    (`display` cannot tell whether `$S` exists: with its target missing it falls back
+///    to another session and still succeeds), so bindings go onto an already-running
+///    server too (e.g. one started from a laptop);
 /// 4. for each action, tries the preferred slot `user-keys[900+i]`, then the fallback
 ///    `user-keys[800+i]`, and claims the first one that is empty or already ours (value
 ///    ends in `[<9900+i>~`): it registers the sequence there and binds `User<slot>` to
@@ -220,8 +222,8 @@ public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
     return #"sh -c 'S=\#(sessionName);printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0]));\#(loginShell)'"#
 }
 
-/// The launch body shared by both launch variants: name the app's session `M`, read
-/// `$S`'s current window into `W` (or create `$S` if absent), then claim a slot and bind
+/// The launch body shared by both launch variants: name the app's session `M`, create
+/// `$S` if absent and read its current window into `W`, then claim a slot and bind
 /// each action in ONE ignored-failure tmux call (steps 3 to 5 of
 /// `plainTmuxLaunchCommand`, up to but excluding the attach). Expects `S` set and tmux
 /// on `PATH`; contains no single quote.
@@ -237,5 +239,5 @@ private func plainTmuxBindingsScript() -> String {
             return word.contains(" ") || word.contains("#") ? "\"\(word)\"" : word
         }
         .joined(separator: " ")
-    return #"M=$S\#(tmuxMobileSessionInfix)$$;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)" 2>/dev/null)||tmux new -d -s $S;E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
+    return #"M=$S\#(tmuxMobileSessionInfix)$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
 }

@@ -28,55 +28,55 @@ final class TmuxGestureBindingsTests: XCTestCase {
     }
 
     func testLaunchCommandExactForDefaultSession() {
-        let expected = ##"sh -c 'S=semicolyn;printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||exec tmux;M=$S-mobile-$$;W=$(tmux display -p -t =$S: "#{window_id}" 2>/dev/null)||tmux new -d -s $S;E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;exec tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; selectw -t "=$M:$W"'"##
+        let expected = ##"sh -c 'S=semicolyn;printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||exec tmux;M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;exec tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; selectw -t "=$M:$W"'"##
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "semicolyn"), expected)
     }
 
     /// The command is TYPED into an interactive shell on Mosh; macOS canonical-mode
-    /// lines cap at 1024 bytes (MAX_CANON). Length is 998 + name, so the built-in name
-    /// gives 1007 and a 1-char name gives 999; a restore window adds 21 + its id.
+    /// lines cap at 1024 bytes (MAX_CANON). Length is 997 + name, so the built-in name
+    /// gives 1006 and a 1-char name gives 998; a restore window adds 21 + its id.
     func testLaunchCommandLengthIsFixedOverheadPlusName() {
         let builtIn = plainTmuxLaunchCommand(sessionName: "semicolyn")
-        XCTAssertEqual(builtIn.count, 1007)
-        XCTAssertEqual(builtIn.utf8.count, 1007)
-        XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a").count, 999)
-        XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a", restoreWindow: "@7").count, 999 + 21 + 2)
+        XCTAssertEqual(builtIn.count, 1006)
+        XCTAssertEqual(builtIn.utf8.count, 1006)
+        XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a").count, 998)
+        XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a", restoreWindow: "@7").count, 998 + 21 + 2)
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@14", typed: false).count,
-                       1007 + 21 + 3)
+                       1006 + 21 + 3)
     }
 
     /// Typed launches that would pass `maxTypedTmuxLaunchBytes` step down, each time to
-    /// the longest form that fits: both selects (1022 = the budget minus 1: fits), the
+    /// the longest form that fits: both selects (1021 = the budget minus 2: fits), the
     /// restore alone, `$S`'s current window alone, then no select at all.
     func testTypedLaunchStepsDownToFitTheLine() {
         let both = plainTmuxLaunchCommand(sessionName: "a", restoreWindow: "@7")
-        XCTAssertEqual(both.utf8.count, 1022)
+        XCTAssertEqual(both.utf8.count, 1021)
         XCTAssertTrue(both.hasSuffix(#" \; selectw -t "=$M:$W" \; selectw -t "=$M:@7"'"#), both)
 
-        // "semicolyn" + "@14": both would be 1031, so the restore alone (1008).
+        // "semicolyn" + "@14": both would be 1030, so the restore alone (1007).
         let restoreOnly = plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@14")
-        XCTAssertEqual(restoreOnly.utf8.count, 1008)
+        XCTAssertEqual(restoreOnly.utf8.count, 1007)
         XCTAssertTrue(restoreOnly.hasSuffix(#"#{pane_current_command}" \; selectw -t "=$M:@14"'"#), restoreOnly)
         XCTAssertFalse(restoreOnly.contains(#""=$M:$W""#))
 
-        // 25 characters is the longest name that keeps the current-window select (1023);
-        // 26 drops it (1001 with no select).
-        let name25 = String(repeating: "n", count: 25)
-        let keeps = plainTmuxLaunchCommand(sessionName: name25)
+        // 26 characters is the longest name that keeps the current-window select (1023);
+        // 27 drops it (1001 with no select).
+        let name26 = String(repeating: "n", count: 26)
+        let keeps = plainTmuxLaunchCommand(sessionName: name26)
         XCTAssertEqual(keeps.utf8.count, maxTypedTmuxLaunchBytes)
         XCTAssertTrue(keeps.hasSuffix(#" \; selectw -t "=$M:$W"'"#))
-        let drops = plainTmuxLaunchCommand(sessionName: name25 + "n")
+        let drops = plainTmuxLaunchCommand(sessionName: name26 + "n")
         XCTAssertEqual(drops.utf8.count, 1001)
         XCTAssertFalse(drops.contains("selectw"))
         XCTAssertTrue(drops.hasSuffix(#"#{pane_current_command}"'"#))
 
         // Not typed: never stepped down.
-        let untyped = plainTmuxLaunchCommand(sessionName: name25 + "n", restoreWindow: "@14", typed: false)
+        let untyped = plainTmuxLaunchCommand(sessionName: name26 + "n", restoreWindow: "@14", typed: false)
         XCTAssertTrue(untyped.hasSuffix(#" \; selectw -t "=$M:$W" \; selectw -t "=$M:@14"'"#))
     }
 
     /// The MAX_CANON budget: the longest valid name with the longest valid window id
-    /// steps down to the form with no select (1004 of 1023), which still fits. A longer
+    /// steps down to the form with no select (1003 of 1023), which still fits. A longer
     /// launch script that breaks this must lower `maxTmuxSessionNameLength`.
     func testLongestNameAndWindowIDFitTheMaxCanonBudget() {
         let longest = String(repeating: "n", count: maxTmuxSessionNameLength)
@@ -86,7 +86,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertTrue(isValidTmuxSessionName(longest))
         XCTAssertTrue(isValidTmuxWindowID(longestID))
         let worst = plainTmuxLaunchCommand(sessionName: longest, restoreWindow: longestID)
-        XCTAssertEqual(worst.utf8.count, 1004)
+        XCTAssertEqual(worst.utf8.count, 1003)
         XCTAssertLessThanOrEqual(worst.utf8.count, maxTypedTmuxLaunchBytes)
         XCTAssertFalse(worst.contains("selectw"))
         XCTAssertFalse(isValidTmuxSessionName(longest + "n"))
@@ -114,7 +114,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     /// session opens on its lowest window), scoped to `$M` so `$S` never moves.
     func testLaunchAttachesThroughAGroupedSessionOfItsOwn() {
         let cmd = plainTmuxLaunchCommand(sessionName: "work-1")
-        XCTAssertTrue(cmd.contains(##";M=$S-mobile-$$;W=$(tmux display -p -t =$S: "#{window_id}" 2>/dev/null)||tmux new -d -s $S;"##))
+        XCTAssertTrue(cmd.contains(##";M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");"##))
         XCTAssertTrue(cmd.contains(#";exec tmux new -t =$S -s $M \; set destroy-unattached on \; "#))
         XCTAssertTrue(cmd.hasSuffix(#" \; selectw -t "=$M:$W"'"#))
         XCTAssertFalse(cmd.contains("attach-session"))
@@ -166,7 +166,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     func testLaunchCommandSpawnsAtMostFiveTmuxClients() {
         let cmd = plainTmuxLaunchCommand(sessionName: "semicolyn")
         XCTAssertEqual(tmuxInvocations(in: cmd),
-                       ["tmux display", "tmux new", "tmux show", #"tmux "$@""#,
+                       ["tmux new", "tmux display", "tmux show", #"tmux "$@""#,
                         "exec tmux new"])
         XCTAssertFalse(cmd.contains("show -sv"))
         XCTAssertFalse(cmd.contains("tmux set"))
@@ -234,17 +234,17 @@ final class TmuxGestureBindingsTests: XCTestCase {
 
     private let nonce = "Xy7Qk2Ma"
 
-    private let directExpected = ##"sh -c 'S=semicolyn;printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-$$;W=$(tmux display -p -t =$S: "#{window_id}" 2>/dev/null)||tmux new -d -s $S;E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; selectw -t "=$M:$W";exec "${SHELL:-sh}" -l'"##
+    private let directExpected = ##"sh -c 'S=semicolyn;printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; selectw -t "=$M:$W";exec "${SHELL:-sh}" -l'"##
 
     func testDirectLaunchCommandExactForDefaultSession() {
         XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce), directExpected)
     }
 
     /// Not typed (it rides the SSH exec as mosh-server's command), but pinned so any
-    /// change to the script is deliberate: 1068 + name length + nonce length.
+    /// change to the script is deliberate: 1067 + name length + nonce length.
     func testDirectLaunchCommandLengthIsFixedOverheadPlusName() {
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1085)
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1077)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1084)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1076)
     }
 
     func testDirectLaunchCommandEmbedsSessionName() {
@@ -283,7 +283,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     /// Same batched spawn budget as the in-band launch: the attach is a plain call.
     func testDirectLaunchCommandSpawnsAtMostFiveTmuxClients() {
         XCTAssertEqual(tmuxInvocations(in: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce)),
-                       ["tmux display", "tmux new", "tmux show", #"tmux "$@""#,
+                       ["tmux new", "tmux display", "tmux show", #"tmux "$@""#,
                         "tmux new"])
     }
 
@@ -296,7 +296,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
             let direct = try sharedBody(plainTmuxDirectLaunchCommand(sessionName: name, nonce: nonce,
                                                                      restoreWindow: window))
             XCTAssertEqual(direct, inBand)
-            XCTAssertTrue(inBand.hasPrefix("M=$S-mobile-$$;W=$(tmux display"), inBand)
+            XCTAssertTrue(inBand.hasPrefix("M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display"), inBand)
             let tail = #" \; selectw -t "=$M:$W""# + (window.map { #" \; selectw -t "=$M:\#($0)""# } ?? "")
             XCTAssertTrue(inBand.hasSuffix(tail), inBand)
         }
@@ -338,7 +338,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         let other = plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Q")
         XCTAssertTrue(other.contains(#"printf "SEMICOLYN_%s_%s\n" NOTMUX Q;"#))
         XCTAssertEqual(other.filter { $0 == "'" }.count, 2)
-        XCTAssertEqual(other.utf8.count, 1078)   // 1068 + 9 + 1
+        XCTAssertEqual(other.utf8.count, 1077)   // 1067 + 9 + 1
     }
 
     /// The text from `M=` through the attach chain (excluding the variant's own
