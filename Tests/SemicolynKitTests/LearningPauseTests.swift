@@ -189,9 +189,8 @@ final class LearningPauseTests: XCTestCase {
         XCTAssertTrue(trust.trusted)
     }
 
-    /// The user detached and ran `tmux a` on another session: the outer terminal leaves
-    /// the alternate screen at the detach, so the last title stops counting even though
-    /// no new title arrives.
+    /// tmux detached or exited (SSH): the outer terminal leaves the alternate screen, so
+    /// the last title stops counting even though no new title arrives.
     func testLeavingTheAlternateScreenRevokesTrust() {
         var trust = TmuxTitleTrust()
         trust.noteTitle("@1 zsh")

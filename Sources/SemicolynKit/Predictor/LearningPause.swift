@@ -118,12 +118,14 @@ public func displayTitle(fromTmuxTitle title: String) -> String {
 
 /// Whether the latest tmux title still describes what is on screen, so it may decide
 /// the learning pause (privacy P-M6). Only the app's own tmux session sets titles: a
-/// client that ends up on another session (the user detached and ran `tmux a`) sends
-/// none, and the last title must not keep learning on there. Trusted after a title in
-/// `tmuxTitlesFormat`; untrusted after any other title, and once the terminal leaves the
-/// alternate screen (tmux detached or exited). The caller treats an untrusted title as
-/// no tmux (`resolvedLearningPause(tmuxAttached:)`), so the alternate screen tmux keeps
-/// on pauses learning. A `switch-client` inside tmux sends no signal and stays trusted.
+/// client that ends up on another session sends none, and the last title must not keep
+/// learning on there. Trusted after a title in `tmuxTitlesFormat`; untrusted after any
+/// other title, and once the terminal leaves the alternate screen (tmux exited or
+/// detached over SSH). The caller treats an untrusted title as no tmux
+/// (`resolvedLearningPause(tmuxAttached:)`), so an alternate screen pauses learning.
+/// Not detected: over Mosh the client itself holds the alternate screen, so a detach
+/// followed by `tmux a` on another session keeps the last title trusted (unless the
+/// login shell sets a title of its own), and so does a `switch-client` inside tmux.
 public struct TmuxTitleTrust: Equatable, Sendable {
     /// Whether the latest title may decide the pause. False until the first title.
     public private(set) var trusted = false
