@@ -123,9 +123,9 @@ public func displayTitle(fromTmuxTitle title: String) -> String {
 /// other title, and once the terminal leaves the alternate screen (tmux exited or
 /// detached over SSH). The caller treats an untrusted title as no tmux
 /// (`resolvedLearningPause(tmuxAttached:)`), so an alternate screen pauses learning.
-/// Not detected: over Mosh the client itself holds the alternate screen, so a detach
-/// followed by `tmux a` on another session keeps the last title trusted (unless the
-/// login shell sets a title of its own), and so does a `switch-client` inside tmux.
+/// Over Mosh the client itself holds the alternate screen, so the launch's
+/// `plainTmuxEndedMarker` (`noteTmuxEnded()`) carries the end of tmux there. Not
+/// detected: a `switch-client` inside tmux to a session that sets no titles.
 public struct TmuxTitleTrust: Equatable, Sendable {
     /// Whether the latest title may decide the pause. False until the first title.
     public private(set) var trusted = false
@@ -135,6 +135,11 @@ public struct TmuxTitleTrust: Equatable, Sendable {
     /// A terminal title arrived.
     public mutating func noteTitle(_ title: String) {
         trusted = TmuxTitle(title) != nil
+    }
+
+    /// The app's tmux client ended (`plainTmuxEndedMarker` seen).
+    public mutating func noteTmuxEnded() {
+        trusted = false
     }
 
     /// The terminal entered (`true`) or left (`false`) its alternate screen.

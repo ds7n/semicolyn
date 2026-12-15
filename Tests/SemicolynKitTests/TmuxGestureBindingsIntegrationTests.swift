@@ -492,6 +492,8 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux -L outer display-message -p -t outer '#{pane_current_command}'"), "cat")
         XCTAssertEqual(try sh("tmux has-session -t =semicolyn 2>&1 && echo alive"), "alive")
         XCTAssertEqual(try sh("tmux has-session -t =" + app + " 2>/dev/null && echo alive"), "")
+        // The end marker reached the terminal, before the login shell.
+        XCTAssertTrue(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
     }
 
     /// Killing the app's session (its client exits) also lands in the login shell.
@@ -510,14 +512,30 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux -L outer display-message -p -t outer '#{pane_current_command}'"), "cat")
     }
 
-    /// The in-band variant `exec`s attach, so detaching ends the pane's process: the
-    /// contrast that makes the direct variant's non-exec attach necessary.
+    /// The in-band variant ends with the launch: detaching ends the pane's process (in the
+    /// app it returns to the shell the launch was typed into), the contrast that makes the
+    /// direct variant's login-shell fallback necessary.
     func testInBandDetachEndsTheLaunchProcess() throws {
         try launchInner()
         try sh("tmux detach-client -s " + appSession())
         try waitUntil("outer pane exited with the in-band launch") {
             try self.sh("tmux -L outer has-session -t outer 2>/dev/null && echo up") == ""
         }
+    }
+
+    /// Under Mosh the client holds the alternate screen, so the end of tmux is visible to
+    /// the app only through `plainTmuxEndedMarker`: printed once the app's client is gone,
+    /// and never while it is attached (the launch text itself does not contain it).
+    func testInBandPrintsTheEndMarkerOnlyAfterDetach() throws {
+        try launchInner()
+        try sh("tmux -L outer set -t outer remain-on-exit on")
+        try assertAttachedThroughAppSession()
+        XCTAssertFalse(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
+        try sh("tmux detach-client -s " + appSession())
+        try waitUntil("in-band launch finished") {
+            try self.sh("tmux -L outer display -p -t outer '#{pane_dead}'") == "1"
+        }
+        XCTAssertTrue(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
     }
 
     // MARK: - Helpers

@@ -204,6 +204,21 @@ final class LearningPauseTests: XCTestCase {
         XCTAssertTrue(trust.trusted)
     }
 
+    /// Under Mosh the alternate screen never drops, so the end marker is what revokes
+    /// trust after tmux ends; a later title in our format (a relaunch) restores it.
+    func testTmuxEndRevokesTrust() {
+        var trust = TmuxTitleTrust()
+        trust.noteTitle("@1 zsh")
+        trust.noteAlternateScreen(true)
+        trust.noteTmuxEnded()
+        XCTAssertFalse(trust.trusted)
+        XCTAssertEqual(resolvedLearningPause(tmuxAttached: trust.trusted, titlePause: learningPause(forTitle: "@1 zsh"),
+                                             alternateScreen: true, suggestionsShown: true),
+                       .altScreen)
+        trust.noteTitle("@2 zsh")
+        XCTAssertTrue(trust.trusted)
+    }
+
     /// A title our format did not produce (a program's own, or another session's)
     /// revokes trust: it cannot speak for what runs on screen.
     func testForeignTitleRevokesTrust() {

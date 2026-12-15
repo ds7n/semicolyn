@@ -44,13 +44,46 @@ public extension TmuxAction {
 
 /// Printed by the launch script before attaching. It proves the remote shell actually
 /// EXECUTED the launch (the Mosh cold-reattach liveness signal). The script prints it via
-/// `printf "SEMICOLYN_%s\r" LAUNCH`, so the shell's echo of the typed command never
+/// `F="SEMICOLYN_%s\r";printf $F LAUNCH`, so the shell's echo of the typed command never
 /// contains this exact string.
 public let plainTmuxLaunchSentinel = "SEMICOLYN_LAUNCH"
 
 /// Whether accumulated launch output contains the executed launch sentinel.
 public func containsPlainTmuxLaunchSentinel(_ output: String) -> Bool {
     output.contains(plainTmuxLaunchSentinel)
+}
+
+/// Printed by both launches when the app's tmux client ends (detached, or the session
+/// closed), via `printf $F END`, so the script text never contains it. Under Mosh the
+/// client holds the alternate screen, so this is the only sign that the tmux title the
+/// app trusts for the learning pause no longer speaks for the screen
+/// (`TmuxTitleTrust.noteTmuxEnded()`). Not secret: printing it merely pauses learning
+/// until the next title in `tmuxTitlesFormat`.
+public let plainTmuxEndedMarker = "SEMICOLYN_END"
+
+/// Finds `plainTmuxEndedMarker` in a stream of output chunks, including across a chunk
+/// boundary, keeping only the few bytes a split marker needs.
+public struct TmuxEndedMarkerScanner: Sendable {
+    private var tail: [UInt8] = []
+    private static let marker = Array(plainTmuxEndedMarker.utf8)
+
+    public init() {}
+
+    /// Whether the marker ends inside `chunk` (or starts in an earlier one).
+    public mutating func scan<C: Collection>(_ chunk: C) -> Bool where C.Element == UInt8 {
+        let window = tail + chunk
+        let marker = Self.marker
+        var found = false
+        if window.count >= marker.count {
+            for start in 0...(window.count - marker.count)
+            where window[start] == marker[0] && window[start..<(start + marker.count)].elementsEqual(marker) {
+                found = true
+                break
+            }
+        }
+        tail = found ? [] : Array(window.suffix(marker.count - 1))
+        return found
+    }
 }
 
 /// Printed by the DIRECT launch (`plainTmuxDirectLaunchCommand`) when `tmux` is not on
@@ -104,7 +137,7 @@ public let maxTypedTmuxLaunchBytes = 1023
 /// Every tmux client spawn delays the first paint, so it starts at most FIVE:
 /// `new -d` (creates `$S`; fails harmlessly, silenced, when it exists), `display` (reads
 /// `$S`'s current window), one `show -s user-keys` that reads every slot, one call
-/// carrying all the `bind` commands (chained with `\;`), and the final `exec tmux new`
+/// carrying all the `bind` commands (chained with `\;`), and the final `tmux new`
 /// that attaches. It:
 /// 1. prints `plainTmuxLaunchSentinel`;
 /// 2. if tmux is not on `PATH`, `exec tmux` so the shell prints ONE `tmux: not found`
@@ -128,9 +161,11 @@ public let maxTypedTmuxLaunchBytes = 1023
 ///    prints it bare (tmux 3.4) or wrapped in double quotes (`[<9900+i>~"` suffix). If the `show` fails, no bindings are attempted;
 /// 5. runs the collected `set`/`bind` commands in ONE tmux call, ignoring its failure,
 ///    so a failed bind costs gestures, never the session;
-/// 6. ALWAYS `exec`s `plainTmuxAttach`: attaches through a session of its own grouped
+/// 6. ALWAYS runs `plainTmuxAttach`: attaches through a session of its own grouped
 ///    with `$S` (same windows, its own current window), so switching windows on the
-///    phone never moves a desktop attached to `$S`. See `plainTmuxAttach`.
+///    phone never moves a desktop attached to `$S`. See `plainTmuxAttach`;
+/// 7. once that tmux client ends, prints `plainTmuxEndedMarker` and exits, back to the
+///    shell it was typed into.
 ///
 /// Steps 3 to 5 are `plainTmuxBindingsScript` and step 6 is `plainTmuxAttach`, both
 /// shared verbatim with `plainTmuxDirectLaunchCommand`.
@@ -151,7 +186,7 @@ public func plainTmuxLaunchCommand(sessionName: String, restoreWindow: String? =
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxLaunchCommand: session name must pass isValidTmuxSessionName")
     func build(_ targets: [String]) -> String {
-        #"sh -c 'S=\#(sessionName);printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());exec \#(plainTmuxAttach(selecting: targets))'"#
+        #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: targets));printf $F END'"#
     }
     let candidates = plainTmuxAttachTargets(restoreWindow: restoreWindow)
     guard typed else { return build(candidates[0]) }
@@ -200,9 +235,9 @@ private func plainTmuxAttach(selecting targets: [String]) -> String {
 /// - tmux not on `PATH` (a non-interactive `PATH` can lack the user's rc additions):
 ///   prints `plainTmuxNoTmuxMarker(nonce:)` and `exec`s the login shell (`"${SHELL:-sh}" -l`), so
 ///   the user gets their normal shell and the app can retry the in-band launch there;
-/// - attach is NOT `exec`'d and is followed by the login shell, so detaching or exiting
-///   tmux leaves the user at their shell (as the typed launch does) instead of ending the
-///   Mosh session.
+/// - after the attach (and `plainTmuxEndedMarker`, as in the typed launch) it `exec`s the
+///   login shell, so detaching or exiting tmux leaves the user at their shell (as the
+///   typed launch does) instead of ending the Mosh session.
 ///
 /// Contains no single quote of its own, so it survives the login shell's parse of the
 /// joined mosh-server command exactly as the typed launch does.
@@ -219,7 +254,7 @@ public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
     precondition(isValidMoshLaunchNonce(nonce),
                  "plainTmuxDirectLaunchCommand: nonce must pass isValidMoshLaunchNonce")
     let loginShell = #"exec "${SHELL:-sh}" -l"#
-    return #"sh -c 'S=\#(sessionName);printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0]));\#(loginShell)'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0]));printf $F END;\#(loginShell)'"#
 }
 
 /// The launch body shared by both launch variants: name the app's session `M`, create
@@ -239,5 +274,5 @@ private func plainTmuxBindingsScript() -> String {
             return word.contains(" ") || word.contains("#") ? "\"\(word)\"" : word
         }
         .joined(separator: " ")
-    return #"M=$S\#(tmuxMobileSessionInfix)$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
+    return #"M=$S\#(tmuxMobileSessionInfix)$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
 }

@@ -289,6 +289,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Whether that title still speaks for the screen (`TmuxTitleTrust`): only then does
     /// it decide the pause. Reset at teardown.
     private var titleTrust = TmuxTitleTrust()
+    /// Watches all output for `plainTmuxEndedMarker` (the launch prints it once the app's
+    /// tmux client ends), which revokes `titleTrust`. Reset at teardown.
+    private var tmuxEndScanner = TmuxEndedMarkerScanner()
     /// The learning pause last sent to the current `predictor` (a new predictor starts
     /// unpaused, so this is reset whenever the predictor is replaced or dropped).
     private var appliedLearningPause: LearningPause?
@@ -1052,6 +1055,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         predictor = nil
         titleLearningPause = nil
         titleTrust = TmuxTitleTrust()
+        tmuxEndScanner = TmuxEndedMarkerScanner()
         appliedLearningPause = nil
         harvestBuffer.reset()
         harvestGeneration += 1
@@ -2650,6 +2654,16 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         updateLearningPause()
     }
 
+    /// The launch's tmux client ended (`plainTmuxEndedMarker` in the output). Under Mosh
+    /// the alternate screen stays on after tmux, so this is what stops the last tmux
+    /// title from deciding the pause: learning then pauses on the alternate screen until
+    /// a title in `tmuxTitlesFormat` arrives again (privacy P-M6).
+    private func noteTmuxEnded() {
+        titleTrust.noteTmuxEnded()
+        DebugLog.shared.log(.tmux, "tmux:ended marker seen, title trust revoked")
+        updateLearningPause()
+    }
+
     /// The mounted terminal entered or left its alternate screen (checked after each
     /// output feed). Counts without tmux, or when the tmux title is no longer trusted:
     /// leaving it means tmux detached or exited (see `TmuxTitleTrust`).
@@ -2986,6 +3000,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 self.linkTracker.heardFromServer(now: heardAt)
             }
             self.passwordDetector.noteOutput(bytes)
+            if self.tmuxEndScanner.scan(bytes) { self.noteTmuxEnded() }
             guard self.predictor != nil else { return }
             self.harvestBuffer.append(bytes)
             self.drainHarvestBuffer()
