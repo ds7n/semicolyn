@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 True Positive LLC
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Rust dependency advisories (RustSec), on a schedule as well as on change.
+#
+# A new advisory can land against Cargo.lock with no code change here. The daily run
+# reports it within a day (GitHub emails the user who last edited the cron) instead of
+# it turning red later on an unrelated PR. It also runs when the Rust dependencies or
+# the deny policy change. Ignores and their reasons live in deny.toml.
+name: Dependency Audit
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # daily 06:00 UTC
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/audit.yml"
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --version 0.20.2 --locked
+      - run: cargo deny check advisories
