@@ -135,17 +135,22 @@ pub(crate) fn is_aead_cipher(name: &str) -> bool {
 }
 
 /// The Tier-3 algorithm names a key exchange actually put in use, in first-seen order
-/// without repeats. MAC names count only when the cipher is not AEAD.
+/// without repeats. Each direction negotiates its own cipher and MAC (client to server,
+/// server to client); a direction's MAC counts only when that direction's cipher is
+/// not AEAD.
 pub(crate) fn negotiated_tier3(
     kex: &str,
     key: &str,
-    cipher: &str,
+    client_cipher: &str,
+    server_cipher: &str,
     client_mac: &str,
     server_mac: &str,
 ) -> Vec<String> {
-    let mut names = vec![kex, key, cipher];
-    if !is_aead_cipher(cipher) {
+    let mut names = vec![kex, key, client_cipher, server_cipher];
+    if !is_aead_cipher(client_cipher) {
         names.push(client_mac);
+    }
+    if !is_aead_cipher(server_cipher) {
         names.push(server_mac);
     }
     let mut out: Vec<String> = Vec::new();
@@ -437,6 +442,7 @@ mod tests {
             "curve25519-sha256",
             "ssh-ed25519",
             "chacha20-poly1305@openssh.com",
+            "chacha20-poly1305@openssh.com",
             "hmac-sha1",
             "hmac-sha1",
         );
@@ -445,10 +451,45 @@ mod tests {
             "curve25519-sha256",
             "ssh-ed25519",
             "aes256-gcm@openssh.com",
+            "aes256-gcm@openssh.com",
             "hmac-sha1",
             "hmac-sha1",
         );
         assert!(gcm.is_empty(), "got {gcm:?}");
+    }
+
+    /// Each direction has its own cipher: a SHA-1 MAC is in use in exactly the
+    /// direction whose cipher is not AEAD, whichever direction that is.
+    #[test]
+    fn mac_counts_per_direction() {
+        let server_side = negotiated_tier3(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "chacha20-poly1305@openssh.com",
+            "aes256-ctr",
+            "hmac-sha2-256",
+            "hmac-sha1",
+        );
+        assert_eq!(server_side, names(&["hmac-sha1"]));
+        let client_side = negotiated_tier3(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "aes256-ctr",
+            "aes256-gcm@openssh.com",
+            "hmac-sha1",
+            "hmac-sha2-256",
+        );
+        assert_eq!(client_side, names(&["hmac-sha1"]));
+        // The AEAD direction's SHA-1 MAC is unused, so nothing is in use.
+        let none = negotiated_tier3(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "aes256-ctr",
+            "aes256-gcm@openssh.com",
+            "hmac-sha2-256",
+            "hmac-sha1",
+        );
+        assert!(none.is_empty(), "got {none:?}");
     }
 
     #[test]
@@ -456,6 +497,7 @@ mod tests {
         let got = negotiated_tier3(
             "diffie-hellman-group14-sha1",
             "ssh-rsa",
+            "aes256-ctr",
             "aes256-ctr",
             "hmac-sha1",
             "hmac-sha1",

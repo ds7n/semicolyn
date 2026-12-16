@@ -53,6 +53,40 @@ async fn cert_auth_succeeds_with_valid_cert() {
     assert_eq!(outcome, AuthOutcome::Success);
 }
 
+/// An RSA certificate signs with SHA-2 (`rsa-sha2-512-cert-v01`). The fixture's
+/// OpenSSH refuses the SHA-1 `ssh-rsa-cert-v01` by default, which russh 0.65 always
+/// sent for an RSA cert; with the SHA-2 choice the server accepts it.
+#[tokio::test]
+async fn rsa_cert_auth_succeeds_with_sha2() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let (Some(key), Some(cert)) = (read_testkey("id_rsa"), read_testkey("rsa-valid-cert.pub"))
+    else {
+        return;
+    };
+    let conn = connect_core(
+        addr,
+        false,
+        false,
+        KeepaliveConfig::default(),
+        Arc::new(TrustAll),
+    )
+    .await
+    .expect("connect");
+    let outcome = conn
+        .authenticate_openssh_cert("tester".into(), key, cert)
+        .await
+        .expect("auth call");
+    assert_eq!(outcome, AuthOutcome::Success);
+    assert!(
+        conn.tier3_in_use().is_empty(),
+        "an RSA cert must not fall back to SHA-1: {:?}",
+        conn.tier3_in_use()
+    );
+}
+
 #[tokio::test]
 async fn cert_auth_rejects_expired_cert() {
     let Some(addr) = sshd_addr() else {

@@ -593,7 +593,7 @@ mod tests {
     fn pkcs1_pem(key: &PrivateKey) -> String {
         use pkcs1::EncodeRsaPrivateKey;
         let pair = key.key_data().rsa().expect("rsa");
-        let sk = rsa::RsaPrivateKey::try_from(pair).expect("rsa key");
+        let sk = rsa::PrivateKey::try_from(pair).expect("rsa key");
         sk.to_pkcs1_pem(pkcs1::der::pem::LineEnding::LF)
             .expect("pkcs1 pem")
             .to_string()
@@ -1026,7 +1026,7 @@ mod tests {
     fn legacy_encrypted_rsa_pem(key: &PrivateKey, pass: &str) -> String {
         use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
         use pkcs1::EncodeRsaPrivateKey;
-        let sk = rsa::RsaPrivateKey::try_from(key.key_data().rsa().unwrap()).unwrap();
+        let sk = rsa::PrivateKey::try_from(key.key_data().rsa().unwrap()).unwrap();
         let mut buf = sk.to_pkcs1_der().unwrap().as_bytes().to_vec();
         let len = buf.len();
         buf.resize(len + 16, 0);
