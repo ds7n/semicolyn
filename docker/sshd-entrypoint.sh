@@ -28,6 +28,13 @@ chmod 644 /testkeys/ca.pub
 cp /testkeys/id_ed25519.pub /testkeys/valid.pub
 cp /testkeys/id_ed25519.pub /testkeys/expired.pub
 cp /testkeys/id_ed25519.pub /testkeys/notyet.pub
+# An RSA user key with its own valid cert: an RSA cert must sign with SHA-2
+# (rsa-sha2-*-cert-v01), since this OpenSSH refuses the SHA-1 ssh-rsa-cert-v01.
+if [ ! -f /testkeys/id_rsa ]; then
+  ssh-keygen -t rsa -b 3072 -N '' -C 'semicolyn-test-rsa' -f /testkeys/id_rsa
+fi
+chmod 644 /testkeys/id_rsa /testkeys/id_rsa.pub
+cp /testkeys/id_rsa.pub /testkeys/rsa-valid.pub
 # Must be 600 for ssh-keygen -s to accept it (even on reboot when a prior boot
 # left it 644). Set immediately before signing, then relax after so the
 # non-root dev container can read it on the mounted volume.
@@ -35,8 +42,10 @@ chmod 600 /testkeys/ca
 ssh-keygen -s /testkeys/ca -I semicolyn-valid   -n tester -V -5m:+52w   /testkeys/valid.pub
 ssh-keygen -s /testkeys/ca -I semicolyn-expired -n tester -V 20000101000000:20000102000000 /testkeys/expired.pub
 ssh-keygen -s /testkeys/ca -I semicolyn-notyet  -n tester -V +52w:+104w /testkeys/notyet.pub
+ssh-keygen -s /testkeys/ca -I semicolyn-rsa-valid -n tester -V -5m:+52w /testkeys/rsa-valid.pub
 chmod 644 /testkeys/ca
-chmod 644 /testkeys/valid-cert.pub /testkeys/expired-cert.pub /testkeys/notyet-cert.pub
+chmod 644 /testkeys/valid-cert.pub /testkeys/expired-cert.pub /testkeys/notyet-cert.pub \
+  /testkeys/rsa-valid-cert.pub
 # Trust the CA for user authentication (idempotent across reboots).
 grep -q '^TrustedUserCAKeys' /etc/ssh/sshd_config \
   || echo 'TrustedUserCAKeys /testkeys/ca.pub' >> /etc/ssh/sshd_config
