@@ -41,8 +41,36 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertEqual(builtIn.utf8.count, 1008)
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a").count, 1000)
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "a", restoreWindow: "@7").count, 1000 + 21 + 2)
+        // Untyped: the same attach plus the 69-byte status-bar name.
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@14", typed: false).count,
-                       1008 + 21 + 3)
+                       1008 + 21 + 3 + 69)
+    }
+
+    /// The app session's status bar names the session the user chose, not the app's own
+    /// session: an untyped launch sets this session's `status-left` with `#{session_name}`
+    /// and `#S` replaced by `$S`, before the window selects (which may fail).
+    func testUntypedLaunchShowsTheBaseSessionName() {
+        let status = ##" \; set -F status-left "#{s/[#]([{]session_name.|S)/$S/:status-left}""##
+        let ssh = plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@14", typed: false)
+        let direct = plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma")
+        for cmd in [ssh, direct] {
+            let set = try! XCTUnwrap(cmd.range(of: status), cmd)
+            let select = try! XCTUnwrap(cmd.range(of: "selectw"), cmd)
+            XCTAssertLessThan(set.upperBound, select.lowerBound)
+            XCTAssertEqual(cmd.components(separatedBy: "status-left").count, 3)   // one set, one read
+            XCTAssertFalse(cmd.contains("set -g"))   // never the global option
+        }
+    }
+
+    /// The typed launch never carries it: 69 bytes past even the shortest name's line.
+    func testTypedLaunchLeavesTheStatusBarAlone() {
+        for (name, window) in [("a", nil), ("a", "@7"), ("semicolyn", "@14"), (String(repeating: "n", count: 29), "@1")] {
+            let cmd = plainTmuxLaunchCommand(sessionName: name, restoreWindow: window)
+            XCTAssertFalse(cmd.contains("status-left"), cmd)
+            XCTAssertLessThanOrEqual(cmd.utf8.count, maxTypedTmuxLaunchBytes)
+        }
+        let shortest = plainTmuxLaunchCommand(sessionName: "a", typed: false)
+        XCTAssertGreaterThan(shortest.utf8.count, maxTypedTmuxLaunchBytes)
     }
 
     /// Typed launches that would pass `maxTypedTmuxLaunchBytes` step down, each time to
@@ -128,7 +156,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     /// whichever session last used the window).
     func testRestoreWindowIsSelectedLastInTheAppSession() {
         let cmd = plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@14", typed: false)
-        XCTAssertTrue(cmd.hasSuffix(#"#{pane_current_command}" \; selectw -t "=$M:$W" \; selectw -t "=$M:@14";printf $F END'"#), cmd)
+        XCTAssertTrue(cmd.hasSuffix(##"#{pane_current_command}" \; set -F status-left "#{s/[#]([{]session_name.|S)/$S/:status-left}" \; selectw -t "=$M:$W" \; selectw -t "=$M:@14";printf $F END'"##), cmd)
         XCTAssertEqual(cmd.components(separatedBy: "selectw").count, 3)
         XCTAssertFalse(cmd.contains("selectw -t :"))
     }
@@ -239,7 +267,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
 
     private let nonce = "Xy7Qk2Ma"
 
-    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; selectw -t "=$M:$W";printf $F END;exec "${SHELL:-sh}" -l'"##
+    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; set -F status-left "#{s/[#]([{]session_name.|S)/$S/:status-left}" \; selectw -t "=$M:$W";printf $F END;exec "${SHELL:-sh}" -l'"##
 
     func testDirectLaunchCommandExactForDefaultSession() {
         XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce), directExpected)
@@ -248,8 +276,8 @@ final class TmuxGestureBindingsTests: XCTestCase {
     /// Not typed (it rides the SSH exec as mosh-server's command), but pinned so any
     /// change to the script is deliberate: 1074 + name length + nonce length.
     func testDirectLaunchCommandLengthIsFixedOverheadPlusName() {
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1091)
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1083)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1160)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1152)
     }
 
     func testDirectLaunchCommandEmbedsSessionName() {
@@ -343,7 +371,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         let other = plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Q")
         XCTAssertTrue(other.contains(#"printf "SEMICOLYN_%s_%s\n" NOTMUX Q;"#))
         XCTAssertEqual(other.filter { $0 == "'" }.count, 2)
-        XCTAssertEqual(other.utf8.count, 1084)   // 1074 + 9 + 1
+        XCTAssertEqual(other.utf8.count, 1153)   // 1143 + 9 + 1
     }
 
     // MARK: - End marker scanner

@@ -180,21 +180,25 @@ public let maxTypedTmuxLaunchBytes = 1023
 ///     `maxTypedTmuxLaunchBytes`. When the full attach does not fit, the launch keeps
 ///     the restore and drops the current-window step (a window closed since then opens
 ///     on the lowest window); failing that, keeps only the current-window step; failing
-///     that (the longest names), selects nothing and opens on the lowest window.
+///     that (the longest names), selects nothing and opens on the lowest window. It
+///     never sets the status-bar name, so tmux's status bar shows the app session's own
+///     name (`<session>-mobile-<pid>`); an untyped launch shows the session's name.
 public func plainTmuxLaunchCommand(sessionName: String, restoreWindow: String? = nil,
                                    typed: Bool = true) -> String {
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxLaunchCommand: session name must pass isValidTmuxSessionName")
-    func build(_ targets: [String]) -> String {
-        #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: targets));printf $F END'"#
+    func build(_ targets: [String], _ baseName: Bool) -> String {
+        #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: targets, showsBaseName: baseName));printf $F END'"#
     }
-    let candidates = plainTmuxAttachTargets(restoreWindow: restoreWindow)
-    guard typed else { return build(candidates[0]) }
-    for targets in candidates {
-        let command = build(targets)
+    let targetSets = plainTmuxAttachTargets(restoreWindow: restoreWindow)
+    guard typed else { return build(targetSets[0], true) }
+    // The status-bar name costs 69 bytes and never fits the typed line (even a
+    // one-letter session name leaves 23 spare), so the typed launch goes without it.
+    for targets in targetSets {
+        let command = build(targets, false)
         if command.utf8.count <= maxTypedTmuxLaunchBytes { return command }
     }
-    return build(candidates[candidates.count - 1])
+    return build(targetSets[targetSets.count - 1], false)
 }
 
 /// The windows the attach selects, best first: `$W` (`$S`'s current window) then the
@@ -214,6 +218,11 @@ private func plainTmuxAttachTargets(restoreWindow: String?) -> [[String]] {
 ///   the windows live on in `$S`;
 /// - `set-titles` with `tmuxTitlesFormat`, on this session only (never `-g`): the app
 ///   reads it for the learning pause (privacy P-M6) and to remember the window;
+/// - when `showsBaseName`, the status bar names `$S`, not `$M`: `set -F` copies the
+///   effective `status-left` onto this session with its `#{session_name}` and `#S`
+///   replaced by `$S` (the group's name), so `[work]` shows instead of
+///   `[work-mobile-1234]`. Only this session's option changes; `$S`, the global
+///   value and a desktop's status bar are untouched;
 /// - `selectw -t "=$M:<window>"` for each of `targets`, in order and LAST (tmux stops a
 ///   `\;` chain at a failing command, and a window closed since fails). A new grouped
 ///   session opens on its LOWEST window, so `$W` returns it to `$S`'s current one; the
@@ -222,10 +231,18 @@ private func plainTmuxAttachTargets(restoreWindow: String?) -> [[String]] {
 /// The user's `window-size` is left alone. Contains no single quote. `$M` and `$S` are
 /// left unquoted where they stand alone (letters, digits, `-`, `_`; `IFS` is `@`); a
 /// target with a window id is quoted, since `IFS=@` would split it.
-private func plainTmuxAttach(selecting targets: [String]) -> String {
+private func plainTmuxAttach(selecting targets: [String], showsBaseName: Bool) -> String {
     let selects = targets.map { #" \; selectw -t "=$M:\#($0)""# }.joined()
-    return #"tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "\#(tmuxTitlesFormat)""# + selects
+    let status = showsBaseName ? #" \; set -F status-left "\#(tmuxBaseNameStatusLeft)""# : ""
+    return #"tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "\#(tmuxTitlesFormat)""# + status + selects
 }
+
+/// The `set -F status-left` value for the app's session: tmux's `s/regex/replacement/`
+/// modifier over the effective `status-left`, replacing `#{session_name}` and its `#S`
+/// shorthand with `$S` (expanded by the shell; the name is letters, digits, `-`, `_`).
+/// `[#]` and `[{]` match the characters literally: a bare `#` in a format starts a
+/// directive. Verified on tmux 3.4.
+private let tmuxBaseNameStatusLeft = "#{s/[#]([{]session_name.|S)/$S/:status-left}"
 
 /// The DIRECT launch: the same tmux launch, run by mosh-server as its session command
 /// (`mosh-server new ... -- <this>`) instead of being typed into the user's login shell,
@@ -254,7 +271,7 @@ public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
     precondition(isValidMoshLaunchNonce(nonce),
                  "plainTmuxDirectLaunchCommand: nonce must pass isValidMoshLaunchNonce")
     let loginShell = #"exec "${SHELL:-sh}" -l"#
-    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0]));printf $F END;\#(loginShell)'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0], showsBaseName: true));printf $F END;\#(loginShell)'"#
 }
 
 /// The launch body shared by both launch variants: name the app's session `M`, create

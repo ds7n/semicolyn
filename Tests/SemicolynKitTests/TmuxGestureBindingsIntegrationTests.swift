@@ -391,6 +391,28 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux show -t " + app + " -v destroy-unattached"), "on")
     }
 
+    /// The app session's status bar names the base session, for the default
+    /// `status-left` and for a user's own one using the `#S` shorthand; the base session
+    /// and the global option keep theirs.
+    func testAppStatusBarShowsTheBaseSessionName() throws {
+        for (userStatus, expected) in [(nil, "[semicolyn] "), ("<#S|#{session_name}> ", "<semicolyn|semicolyn> ")] {
+            try sh(#"tmux -f /dev/null new-session -d -s semicolyn"#)
+            if let userStatus { try sh("tmux set -g status-left " + shellQuoted(userStatus)) }
+            let global = try sh("tmux show -gv status-left")
+            try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", typed: false))
+            let app = try appSession()
+            XCTAssertTrue(app.hasPrefix("semicolyn-mobile-"), app)
+            try waitUntil("app status-left set") {
+                try self.sh("tmux display -p -t =" + app + ": '#{E:status-left}'") == expected.trimmingCharacters(in: .whitespaces)
+            }
+            // Set on the app session only: the base has no session value of its own,
+            // and the global value is the user's.
+            XCTAssertEqual(try sh("tmux show -v -t =semicolyn: status-left"), "")
+            XCTAssertEqual(try sh("tmux show -gv status-left"), global)
+            try sh("tmux -L outer kill-server; tmux kill-server; true")
+        }
+    }
+
     /// A remembered id that now belongs to ANOTHER session (ids are reused after a server
     /// restart) never moves that session: the select is scoped to the app's session, so
     /// it fails there and the app stays on the base's current window.
