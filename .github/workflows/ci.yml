@@ -6,7 +6,7 @@
 #   linux-swift : SemicolynKit + SeedKit pure-logic tests (swift-crypto)       , the fast loop
 #   linux-rust  : Rust SSH core, unit + integration vs containerized sshd  , the fast loop
 #   lint        : cargo fmt --check + clippy
-#   audit       : cargo deny check advisories (RustSec)
+#   (advisories : audit.yml, daily and on Rust dependency changes)
 #   macos       : the Apple-gated path Linux can't reach, builds SemicolynKit under CryptoKit,
 #                 Mosh.xcframework (vendored blinksh/mosh, M1), and the UniFFI XCFramework
 #                 (compiles the Rust core for all three iOS triples, validating aws-lc-rs on iOS
@@ -118,15 +118,6 @@ jobs:
         run: uv run scripts/render-app-icons.py --check
       - name: REUSE compliance (every file has copyright + licence info)
         uses: fsfe/reuse-action@v5
-
-  # ---- Rust dependency advisories (RustSec; ignores + reasons live in deny.toml) ----
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --version 0.20.2 --locked
-      - run: cargo deny check advisories
 
   # ---- Apple-gated build (the reason for macOS CI) ----
   macos:
