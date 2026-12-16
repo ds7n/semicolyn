@@ -41,9 +41,6 @@ deny = [{ name = "ring" }]
 # Security advisories (RustSec), checked in CI by `cargo deny check advisories`.
 [advisories]
 yanked = "deny"
-ignore = [
-    # rsa Marvin timing side channel: no fixed release exists. The client only signs
-    # with an imported RSA key (once per connection, never decrypts); semicolyn
-    # generates Ed25519 keys only. Revisit when rsa ships a constant-time release.
-    { id = "RUSTSEC-2023-0071", reason = "no fix upstream; sign-only use, Ed25519 is the default" },
-]
+# Empty: RUSTSEC-2023-0071 (rsa Marvin timing side channel) was fixed by rsa 0.10.0's
+# constant-time arithmetic, which russh 0.66 accepts.
+ignore = []

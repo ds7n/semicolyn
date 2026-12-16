@@ -438,7 +438,8 @@ impl client::Handler for ClientHandler {
         let new = crate::algorithms::negotiated_tier3(
             names.kex.as_ref(),
             names.key.as_str(),
-            names.cipher.as_ref(),
+            names.client_cipher.as_ref(),
+            names.server_cipher.as_ref(),
             names.client_mac.as_ref(),
             names.server_mac.as_ref(),
         );
@@ -550,6 +551,41 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// The signature hash for a key's publickey or certificate auth. For RSA keys,
+    /// the strongest server-supported SHA-2 hash; `None` (ignored) for ed25519/ecdsa.
+    /// Never SHA-1 unless the host allows Tier 3 and the user accepted it (see
+    /// `rsa_auth_hash`); a SHA-1 signature counts as Tier 3 in use.
+    async fn rsa_signature_hash(
+        &self,
+        handle: &mut russh::client::Handle<ClientHandler>,
+        key: &russh::keys::PrivateKey,
+    ) -> Result<Option<russh::keys::HashAlg>, ConnectError> {
+        if !matches!(key.algorithm(), russh::keys::ssh_key::Algorithm::Rsa { .. }) {
+            return Ok(None);
+        }
+        let best = handle.best_supported_rsa_hash().await?;
+        let choice = crate::algorithms::rsa_auth_hash(best, self.tier3_in_use.allow_deprecated);
+        if choice.sha1 {
+            let consented = {
+                let accepted = self.tier3_in_use.accepted.lock().unwrap();
+                accepted
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|n| n == "ssh-rsa")
+            };
+            if !consented {
+                return Err(ConnectError::Tier3NotAccepted {
+                    algorithm: "ssh-rsa".into(),
+                });
+            }
+            self.tier3_in_use.flag("ssh-rsa");
+        }
+        Ok(choice.hash)
+    }
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl Connection {
     /// Whether signing in with an RSA key would need the Tier-3 SHA-1 signature: the host
@@ -589,33 +625,7 @@ impl Connection {
                 }
             })?;
         let mut handle = self.handle.lock().await;
-        // For RSA keys, advertise the strongest server-supported SHA-2 hash;
-        // ignored for ed25519/ecdsa.
-        // Never SHA-1 unless the host allows Tier 3 and the user accepted it (see
-        // `rsa_auth_hash`); a SHA-1 signature counts as Tier 3 in use.
-        let hash = if matches!(key.algorithm(), russh::keys::ssh_key::Algorithm::Rsa { .. }) {
-            let best = handle.best_supported_rsa_hash().await?;
-            let choice = crate::algorithms::rsa_auth_hash(best, self.tier3_in_use.allow_deprecated);
-            if choice.sha1 {
-                let consented = {
-                    let accepted = self.tier3_in_use.accepted.lock().unwrap();
-                    accepted
-                        .as_deref()
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|n| n == "ssh-rsa")
-                };
-                if !consented {
-                    return Err(ConnectError::Tier3NotAccepted {
-                        algorithm: "ssh-rsa".into(),
-                    });
-                }
-                self.tier3_in_use.flag("ssh-rsa");
-            }
-            choice.hash
-        } else {
-            None
-        };
+        let hash = self.rsa_signature_hash(&mut handle, &key).await?;
         let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
         Ok(self.record(handle.authenticate_publickey(user, key).await?))
     }
@@ -664,11 +674,11 @@ impl Connection {
             });
         }
         let mut handle = self.handle.lock().await;
-        Ok(self.record(
-            handle
-                .authenticate_openssh_cert(user, std::sync::Arc::new(key), cert)
-                .await?,
-        ))
+        // russh 0.66 takes the hash explicitly: an RSA certificate now signs with SHA-2
+        // like a bare RSA key (0.65 always signed `ssh-rsa-cert-v01`, i.e. SHA-1).
+        let hash = self.rsa_signature_hash(&mut handle, &key).await?;
+        let key = russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash);
+        Ok(self.record(handle.authenticate_openssh_cert(user, key, cert).await?))
     }
 
     /// Keyboard-interactive authentication. `responses` answers each server
