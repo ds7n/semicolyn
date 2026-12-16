@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 True Positive LLC
+# SPDX-License-Identifier: GPL-3.0-only
+
+# Monthly GitHub Actions updates, grouped into one PR, so a retired action (an old
+# Node runtime, say) is replaced before it breaks CI. Each PR runs the macOS job.
+#
+# Not listed on purpose:
+#   - cargo / swift: no scheduled version PRs. New advisories are caught by the daily
+#     Dependency Audit workflow, and Dependabot security updates (a repo setting) open
+#     a PR only for a vulnerable dependency. Routine bumps are done in a batch.
+#   - gitsubmodule (extern/mosh): a patched, cross-compiled vendor tree; bumps are manual.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci(deps)"
