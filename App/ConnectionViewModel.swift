@@ -1070,31 +1070,30 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     // MARK: - Connection resume
 
-    /// Whether the active session is on the gesture-driven plain-tmux route, i.e.
-    /// whether a resume record should carry `tmuxSessionNameForConnection` at all.
-    /// A plain-tmux SSH session is captured
-    /// as a bare raw-SSH `.promptRaw` record either way (see `resumeDecision`,
-    /// which branches purely on `record.transport`, never on `tmuxSessionName`),
-    /// but `tmuxSessionNameForConnection` is exactly the name `attachPlainTmux`
-    /// launched with (set right before it runs), and
-    /// `resolveTmuxSessionName` is a DETERMINISTIC function of `host`/`defaults`
-    /// (no randomness, see `Resolution.swift`), so a later `resumeRawReconnect` →
-    /// `connect(savedHost:)` re-derives the SAME name and re-enters the SAME gate
-    /// (`attachSSHShell`) that launched it, the plain-tmux launch (attach-or-create) then reattaches
-    /// the still-running session either way. This flag exists purely so the
-    /// captured record's `tmuxSessionName` metadata is accurate for anything that
-    /// inspects it (diagnostics, the `resume:capture` log line's `tmux=` field), not
-    /// because the resume-READ path branches on it.
-    private var isTmuxSession: Bool { plainTmux != nil }
+    /// The tmux session name a resume record carries, or nil without tmux.
+    ///
+    /// A Mosh cold reattach READS it: with a name it relaunches tmux (or, on a
+    /// state-resume, reinstalls the gesture controller); without one the session comes
+    /// back as a plain shell, where a sideways swipe scrolls. So it counts the controller
+    /// as chosen while its install still waits for the rebuilt terminal view to mount
+    /// (`resumeTmuxSessionName`): a resume's first frame can arrive before that mount,
+    /// and judging by the installed controller alone dropped the name for every later
+    /// resume (device 2026-12-16). A raw SSH record resumes by prompting and a fresh
+    /// connect, which re-derives the same name, so there the name is informational.
+    private var resumeTmuxName: String? {
+        resumeTmuxSessionName(tmuxSessionNameForConnection,
+                              controllerInstalled: plainTmux != nil,
+                              installPending: plainTmuxSessionNamePendingInstall != nil)
+    }
 
     /// Persist a resumable record at a transport's connected edge. Raw SSH passes
     /// `secret: nil` (it reconnects fresh after a prompt); Mosh passes its reattach
     /// credential. The tmux session name rides for a plain-tmux session
-    /// (`isTmuxSession`). SECURITY: the secret goes straight to
+    /// (`resumeTmuxName`). SECURITY: the secret goes straight to
     /// the store; it is never logged here or in the coordinator.
     private func captureResume(host: Host, transport: Transport,
                                endpoint: (host: String, port: Int), secret: Data?) {
-        let tmuxName = isTmuxSession ? tmuxSessionNameForConnection : nil
+        let tmuxName = resumeTmuxName
         AppStores.shared.resume.captureConnected(
             sessionID: sessionID, host: host, transport: transport,
             endpoint: endpoint, secret: secret, tmuxSessionName: tmuxName)
@@ -2275,8 +2274,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 // Connected edge: persist the resume record. Reattach endpoint is the
                 // Mosh server (the IP this session used + UDP port, so a cold reattach
                 // skips DNS too); secret is the MOSH_KEY. Runs AFTER the
-                // plain-tmux install above so `isTmuxSession` (reads `plainTmux != nil`)
-                // is true for a plain-tmux Mosh session, and the tmux session name RIDES
+                // plain-tmux install above so `resumeTmuxName` (the installed or pending
+                // controller) carries the name for a plain-tmux Mosh session, and the tmux session name RIDES
                 // the record so a cold reattach lands back in the tmux session rather
                 // than a raw shell (device bug 2026-09-04: Mosh resume captured tmux=false).
                 self.captureResume(host: host, transport: .mosh,
