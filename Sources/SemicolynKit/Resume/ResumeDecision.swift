@@ -30,3 +30,22 @@ public func resumeDecision(record: ResumableSession?, isWarm: Bool, secretPresen
         return secretPresent ? .coldReattach(record) : .none
     }
 }
+
+/// The tmux session name a resume record carries, or nil for a session without tmux.
+///
+/// A session counts as tmux once the launch has chosen tmux: the gesture controller is
+/// installed, OR its install is still pending because the terminal view has not mounted
+/// yet. After a resume the view is rebuilt, and the record is captured at Mosh's first
+/// frame, which can come before the new view mounts. Judging by the installed controller
+/// alone then saved the record without the name, and the NEXT resume came back as a plain
+/// shell, where a sideways swipe scrolls instead of switching windows (device 2026-12-16).
+/// A launch that found tmux missing clears both, so it records nil.
+/// - Parameters:
+///   - name: the session name this connection launched tmux with.
+///   - controllerInstalled: the gesture controller exists.
+///   - installPending: the controller is waiting for the terminal view to mount.
+public func resumeTmuxSessionName(_ name: String, controllerInstalled: Bool,
+                                  installPending: Bool) -> String? {
+    guard controllerInstalled || installPending, isValidTmuxSessionName(name) else { return nil }
+    return name
+}
