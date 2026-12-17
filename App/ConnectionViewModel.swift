@@ -284,8 +284,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Whether `predictor:inactive` was already logged for this session.
     private var predictorMissingLogged = false
     /// The learning pause the latest tmux title asks for (privacy P-M6, see
-    /// `noteTitleLearningPause`). Reset at teardown; the next attach sends a fresh title.
+    /// `noteTerminalTitle`). Reset at teardown; the next attach sends a fresh title.
     private var titleLearningPause: LearningPause?
+    /// Whether that title still speaks for the screen (`TmuxTitleTrust`): only then does
+    /// it decide the pause. Reset at teardown.
+    private var titleTrust = TmuxTitleTrust()
+    /// Watches all output for `plainTmuxEndedMarker` (the launch prints it once the app's
+    /// tmux client ends), which revokes `titleTrust`. Reset at teardown.
+    private var tmuxEndScanner = TmuxEndedMarkerScanner()
     /// The learning pause last sent to the current `predictor` (a new predictor starts
     /// unpaused, so this is reset whenever the predictor is replaced or dropped).
     private var appliedLearningPause: LearningPause?
@@ -1048,6 +1054,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         output.onExit = nil
         predictor = nil
         titleLearningPause = nil
+        titleTrust = TmuxTitleTrust()
+        tmuxEndScanner = TmuxEndedMarkerScanner()
         appliedLearningPause = nil
         harvestBuffer.reset()
         harvestGeneration += 1
@@ -1383,7 +1391,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     DebugLog.shared.log(.tmux, "resume:reattachMosh state-resume: skip relaunch (bindings persist on server)")
                 } else {
                     self.moshPlainTmuxLaunchSent = true
-                    let launch = PlainTmuxController.launchCommand(sessionName: name)
+                    let launch = PlainTmuxController.launchCommand(sessionName: name,
+                                                                   restoreWindow: self.tmuxRestoreWindow(),
+                                                                   typed: true)
                     DebugLog.shared.log(.tmux, "resume:reattachMosh plainTmux in-band launch \(launch.prefix(60))")
                     self.plainTmuxProbeArmed = true
                     self.plainTmuxProbeBuffer = ""
@@ -2122,7 +2132,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             DebugLog.shared.log(.lifecycle, "mosh: useTmux=ON session=\(tmuxSessionNameForConnection) (unconditional launch)")
             if isValidTmuxSessionName(tmuxSessionNameForConnection) {
                 directLaunchCommand = plainTmuxDirectLaunchCommand(sessionName: tmuxSessionNameForConnection,
-                                                                   nonce: moshDirectLaunchNonce)
+                                                                   nonce: moshDirectLaunchNonce,
+                                                                   restoreWindow: tmuxRestoreWindow())
                 DebugLog.shared.log(.tmux, "mosh: direct launch session=\(tmuxSessionNameForConnection)")
             } else {
                 DebugLog.shared.log(.tmux, "mosh: invalid tmux session name → plain shell")
@@ -2398,7 +2409,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func startMoshPlainTmuxLaunch(sess: MoshSession, typeInBandLaunch: Bool) {
         let name = tmuxSessionNameForConnection
         if typeInBandLaunch {
-            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name).prefix(60))")
+            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name, restoreWindow: tmuxRestoreWindow(), typed: true).prefix(60))")
         } else {
             DebugLog.shared.log(.tmux, "mosh: plainTmux direct launch running as the session command, nothing typed")
         }
@@ -2435,7 +2446,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // Cover the login shell / typed launch until tmux paints (launch time = now).
         beginConnectOverlay(directLaunch: !typeInBandLaunch)
         guard typeInBandLaunch else { return }
-        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name) + "\n").utf8))
+        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name,
+                                                                restoreWindow: tmuxRestoreWindow(),
+                                                                typed: true) + "\n").utf8))
     }
 
     /// Whether a Mosh session is currently driving the terminal. The view uses
@@ -2464,7 +2477,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             try await openRawShell(conn: conn)
             return
         }
-        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection)
+        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection,
+                                                         restoreWindow: tmuxRestoreWindow(),
+                                                         typed: false)
         DebugLog.shared.log(.tmux, "attachPlainTmux: openExec startCmd=\(startCmd.prefix(60))")
         let attempt = sessionGeneration.value
         let sess = try await conn.openExec(command: startCmd, term: "xterm-256color",
@@ -2602,18 +2617,57 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         evaluateConnectReveal()
     }
 
+    // MARK: - Last tmux window
+
+    /// The window the app last showed for this host and tmux session, for the launch to
+    /// return to (the app's grouped session, and its current window, end with the
+    /// connection). Nil before the host is known or when nothing is remembered.
+    private func tmuxRestoreWindow() -> String? {
+        guard let hostID = lastSavedHost?.id else { return nil }
+        let memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
+        let window = memory.window(hostID: hostID, sessionName: tmuxSessionNameForConnection)
+        DebugLog.shared.log(.tmux, "tmux:restoreWindow session=\(tmuxSessionNameForConnection) window=\(window ?? "none")")
+        return window
+    }
+
+    /// A title carried `windowID`. Under plain tmux it is the window on screen:
+    /// remembered for this host and session (written only when it changed). Ignored
+    /// without tmux, where titles are not ours.
+    private func rememberTmuxWindow(_ windowID: String) {
+        guard plainTmux != nil, let hostID = lastSavedHost?.id else { return }
+        var memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
+        guard memory.remember(windowID, hostID: hostID, sessionName: tmuxSessionNameForConnection) else { return }
+        UserDefaults.standard.set(memory.entries, forKey: TmuxWindowMemory.defaultsKey)
+    }
+
     // MARK: - Learning pause (privacy P-M6)
 
-    /// A terminal title arrived; `pause` is what it asks for (`learningPause(forTitle:)`).
-    /// Only counts while plain tmux is attached (see `resolvedLearningPause`).
-    func noteTitleLearningPause(_ pause: LearningPause?) {
-        titleLearningPause = pause
+    /// A terminal title arrived. Under plain tmux, in `tmuxTitlesFormat`, it decides the
+    /// learning pause (`learningPause(forTitle:)`, only while `titleTrust` holds) and
+    /// names the window on screen, remembered for the next launch. Every title counts,
+    /// even one too malformed to display.
+    func noteTerminalTitle(_ title: String) {
+        titleLearningPause = learningPause(forTitle: title)
+        titleTrust.noteTitle(title)
+        if let windowID = tmuxWindowID(fromTitle: title) { rememberTmuxWindow(windowID) }
+        updateLearningPause()
+    }
+
+    /// The launch's tmux client ended (`plainTmuxEndedMarker` in the output). Under Mosh
+    /// the alternate screen stays on after tmux, so this is what stops the last tmux
+    /// title from deciding the pause: learning then pauses on the alternate screen until
+    /// a title in `tmuxTitlesFormat` arrives again (privacy P-M6).
+    private func noteTmuxEnded() {
+        titleTrust.noteTmuxEnded()
+        DebugLog.shared.log(.tmux, "tmux:ended marker seen, title trust revoked")
         updateLearningPause()
     }
 
     /// The mounted terminal entered or left its alternate screen (checked after each
-    /// output feed). Only counts without tmux (see `resolvedLearningPause`).
+    /// output feed). Counts without tmux, or when the tmux title is no longer trusted:
+    /// leaving it means tmux detached or exited (see `TmuxTitleTrust`).
     func noteTerminalAlternateScreenChanged() {
+        titleTrust.noteAlternateScreen(mountedTerminalView?.inputModes.isAlternateBuffer ?? false)
         refreshTmuxOnScreen()
         updateLearningPause()
     }
@@ -2622,7 +2676,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// alternate screen).
     private func currentLearningPause() -> LearningPause? {
         let alternate = mountedTerminalView?.inputModes.isAlternateBuffer ?? false
-        return resolvedLearningPause(tmuxAttached: plainTmux != nil,
+        return resolvedLearningPause(tmuxAttached: plainTmux != nil && titleTrust.trusted,
                                      titlePause: titleLearningPause,
                                      alternateScreen: alternate,
                                      suggestionsShown: suggestionsShown)
@@ -2945,6 +2999,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 self.linkTracker.heardFromServer(now: heardAt)
             }
             self.passwordDetector.noteOutput(bytes)
+            if self.tmuxEndScanner.scan(bytes) { self.noteTmuxEnded() }
             guard self.predictor != nil else { return }
             self.harvestBuffer.append(bytes)
             self.drainHarvestBuffer()

@@ -128,4 +128,114 @@ final class LearningPauseTests: XCTestCase {
         XCTAssertEqual(LearningPause.altScreen.logKind, "altScreen")
         XCTAssertNil(LearningPause.altScreen.command)
     }
+    // MARK: window id prefix (grouped app session)
+
+    func testWindowIDIsReadFromTheTitlePrefix() {
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@14 vim"), "@14")
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@0 less (full screen)"), "@0")
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@123456789 zsh"), "@123456789")   // max id
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@7 "), "@7")                     // empty command
+    }
+
+    func testTitleWithoutAValidPrefixHasNoWindowID() {
+        XCTAssertNil(tmuxWindowID(fromTitle: "vim"))
+        XCTAssertNil(tmuxWindowID(fromTitle: "@14"))                 // no separator
+        XCTAssertNil(tmuxWindowID(fromTitle: "@x vim"))
+        XCTAssertNil(tmuxWindowID(fromTitle: "@+vim"))               // no digits
+        XCTAssertNil(tmuxWindowID(fromTitle: "@1234567890 vim"))     // max + 1 digits
+        XCTAssertNil(tmuxWindowID(fromTitle: "user@host: ~/src"))
+        XCTAssertNil(tmuxWindowID(fromTitle: ""))
+        XCTAssertEqual(tmuxWindowID(fromTitle: "@123456789+vi"), "@123456789")   // max digits
+    }
+
+    /// The format's two shapes: a space for a normal pane, `+` for full screen.
+    func testTitleParsesBothSeparators() {
+        XCTAssertEqual(TmuxTitle("@14 zsh"), TmuxTitle(windowID: "@14", fullScreen: false, command: "zsh"))
+        XCTAssertEqual(TmuxTitle("@14+vim"), TmuxTitle(windowID: "@14", fullScreen: true, command: "vim"))
+        XCTAssertEqual(TmuxTitle("@0 "), TmuxTitle(windowID: "@0", fullScreen: false, command: ""))
+        // The command may itself hold either separator: only the first one splits.
+        XCTAssertEqual(TmuxTitle("@2 a+b c"), TmuxTitle(windowID: "@2", fullScreen: false, command: "a+b c"))
+        XCTAssertNil(TmuxTitle("vim (full screen)"))
+    }
+
+    /// The full-screen mark and REPL commands pause; anything else does not.
+    func testPauseReadsTheCompactFormat() {
+        XCTAssertEqual(learningPause(forTitle: "@3+vi"), .fullScreen(command: "vi"))
+        XCTAssertEqual(learningPause(forTitle: "@3+python3"), .fullScreen(command: "python3"))   // full screen wins
+        XCTAssertEqual(learningPause(forTitle: "@3 python3"), .repl(command: "python3"))
+        XCTAssertNil(learningPause(forTitle: "@3 bash"))
+        XCTAssertNil(learningPause(forTitle: "@3 "))
+        // The earlier format (no window id) still reads the same.
+        XCTAssertEqual(learningPause(forTitle: "vi (full screen)"), .fullScreen(command: "vi"))
+        // Not ours: the old suffix after a space-separated id is just a command.
+        XCTAssertNil(learningPause(forTitle: "@3 vi (full screen)"))
+    }
+
+    func testDisplayTitleShowsOnlyTheCommand() {
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@3+vi"), "vi")
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@3 zsh"), "zsh")
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "vi (full screen)"), "vi")
+        XCTAssertEqual(displayTitle(fromTmuxTitle: "@x zsh"), "@x zsh")   // not our prefix
+    }
+
+    // MARK: - Title trust (privacy P-M6)
+
+    func testTitleIsUntrustedUntilOneInOurFormatArrives() {
+        var trust = TmuxTitleTrust()
+        XCTAssertFalse(trust.trusted)
+        trust.noteAlternateScreen(true)
+        XCTAssertFalse(trust.trusted)
+        trust.noteTitle("@1 zsh")
+        XCTAssertTrue(trust.trusted)
+    }
+
+    /// tmux detached or exited (SSH): the outer terminal leaves the alternate screen, so
+    /// the last title stops counting even though no new title arrives.
+    func testLeavingTheAlternateScreenRevokesTrust() {
+        var trust = TmuxTitleTrust()
+        trust.noteTitle("@1 zsh")
+        trust.noteAlternateScreen(true)
+        XCTAssertTrue(trust.trusted)
+        trust.noteAlternateScreen(false)
+        XCTAssertFalse(trust.trusted)
+        trust.noteAlternateScreen(true)                 // re-entering is not enough
+        XCTAssertFalse(trust.trusted)
+        trust.noteTitle("@1 zsh")
+        XCTAssertTrue(trust.trusted)
+    }
+
+    /// Under Mosh the alternate screen never drops, so the end marker is what revokes
+    /// trust after tmux ends; a later title in our format (a relaunch) restores it.
+    func testTmuxEndRevokesTrust() {
+        var trust = TmuxTitleTrust()
+        trust.noteTitle("@1 zsh")
+        trust.noteAlternateScreen(true)
+        trust.noteTmuxEnded()
+        XCTAssertFalse(trust.trusted)
+        XCTAssertEqual(resolvedLearningPause(tmuxAttached: trust.trusted, titlePause: learningPause(forTitle: "@1 zsh"),
+                                             alternateScreen: true, suggestionsShown: true),
+                       .altScreen)
+        trust.noteTitle("@2 zsh")
+        XCTAssertTrue(trust.trusted)
+    }
+
+    /// A title our format did not produce (a program's own, or another session's)
+    /// revokes trust: it cannot speak for what runs on screen.
+    func testForeignTitleRevokesTrust() {
+        var trust = TmuxTitleTrust()
+        trust.noteTitle("@1+vim")
+        trust.noteTitle("user@host: ~/src")
+        XCTAssertFalse(trust.trusted)
+    }
+
+    /// With trust revoked, the caller passes `tmuxAttached: false`, so the alternate
+    /// screen tmux keeps on pauses learning instead of the stale title's nil.
+    func testUntrustedTitleFallsBackToTheAlternateScreen() {
+        var trust = TmuxTitleTrust()
+        trust.noteTitle("@1 zsh")
+        trust.noteAlternateScreen(false)
+        XCTAssertEqual(resolvedLearningPause(tmuxAttached: trust.trusted, titlePause: learningPause(forTitle: "@1 zsh"),
+                                             alternateScreen: true, suggestionsShown: true),
+                       .altScreen)
+    }
 }

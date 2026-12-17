@@ -7,7 +7,8 @@ public let builtInTmuxSessionName = "semicolyn"
 
 /// The longest valid session name, in characters (after trimming). Mosh types the
 /// plain-tmux launch into an interactive shell, whose line is capped at 1024 bytes
-/// (MAX_CANON); the launch is 994 bytes plus the name, so 29 is the most that fits.
+/// (MAX_CANON); the shortest form of the launch must fit with a name this long
+/// (`plainTmuxLaunchCommand(typed:)`).
 public let maxTmuxSessionNameLength = 29
 
 /// Trims surrounding whitespace; returns nil for an empty/whitespace-only string
@@ -30,7 +31,7 @@ public func isInvalidTmuxSessionNameOverride(_ raw: String?) -> Bool {
 /// digit, hyphen, or underscore. This rejects
 /// tmux's forbidden `.`/`:`, whitespace, control chars, and every shell
 /// metacharacter, so a validated name is always safe to interpolate into the
-/// plain-tmux launch command (`new-session -d -s <name>`, `attach-session -t =<name>`).
+/// plain-tmux launch command (`new -d -s <name>`, `new -t =<name>`).
 public func isValidTmuxSessionName(_ name: String) -> Bool {
     guard let n = normalizedTmuxSessionName(name),
           n.unicodeScalars.count <= maxTmuxSessionNameLength else { return false }

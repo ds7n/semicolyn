@@ -3,7 +3,9 @@
 
 /// A plain-tmux gesture action. Each is bound at launch to a private escape sequence
 /// (see `TmuxGestureBindings.swift`); `command` is what that binding runs (no `-t` =
-/// the active pane).
+/// the active pane). Commands use tmux's standard short aliases (`splitw` for
+/// `split-window`, `next` for `next-window`, ...): the launch that binds them is typed
+/// into a shell line capped at 1024 bytes.
 public enum TmuxAction: String, CaseIterable, Sendable {
     case splitHorizontal
     case splitVertical
@@ -26,14 +28,14 @@ public enum TmuxAction: String, CaseIterable, Sendable {
     /// The tmux command this action's private binding runs.
     public var command: String {
         switch self {
-        case .splitHorizontal: return "split-window -h"
-        case .splitVertical:   return "split-window -v"
-        case .closePane:       return "kill-pane"
-        case .newWindow:       return "new-window"
-        case .zoom:            return "resize-pane -Z"
-        case .nextWindow:      return "next-window"
-        case .previousWindow:  return "previous-window"
-        case .cyclePane:       return "select-pane -t +"
+        case .splitHorizontal: return "splitw -h"
+        case .splitVertical:   return "splitw -v"
+        case .closePane:       return "killp"
+        case .newWindow:       return "neww"
+        case .zoom:            return "resizep -Z"
+        case .nextWindow:      return "next"
+        case .previousWindow:  return "prev"
+        case .cyclePane:       return "selectp -t +"
         case .scrollUp, .scrollDown:
             return arguments.map { $0.contains(" ") || $0.contains("#") ? "\"\($0)\"" : $0 }
                 .joined(separator: " ")

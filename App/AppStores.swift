@@ -177,6 +177,10 @@ final class AppStores: ObservableObject {
     func deleteHost(id: UUID) throws {
         try deleteHostAndSecrets(id: id, hosts: hosts, secrets: secrets)
         resume.clear(hostID: id)
+        var windows = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
+        if windows.forget(hostID: id) {
+            UserDefaults.standard.set(windows.entries, forKey: TmuxWindowMemory.defaultsKey)
+        }
     }
 
     // MARK: - Erase All Data
