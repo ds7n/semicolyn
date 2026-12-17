@@ -39,13 +39,13 @@ final class KeyboardTmuxActionTests: XCTestCase {
     func testCommandDAndPipeSplitSideBySide() {
         XCTAssertEqual(action("d"), .splitHorizontal)
         XCTAssertEqual(action("|"), .splitHorizontal)
-        XCTAssertEqual(TmuxAction.splitHorizontal.command, "split-window -h")
+        XCTAssertEqual(TmuxAction.splitHorizontal.command, "splitw -h")
     }
 
     func testShiftCommandDAndMinusSplitBelow() {
         XCTAssertEqual(action("d", shift: true), .splitVertical)
         XCTAssertEqual(action("-"), .splitVertical)
-        XCTAssertEqual(TmuxAction.splitVertical.command, "split-window -v")
+        XCTAssertEqual(TmuxAction.splitVertical.command, "splitw -v")
     }
 
     /// The exact bytes each mapped shortcut writes (the action's private sequence).

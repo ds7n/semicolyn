@@ -108,15 +108,19 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try waitUntil("split in reused session") { try self.paneCount() == 2 }
     }
 
-    /// Learning pause (privacy P-M6): the launch turns titles on for ITS session only,
-    /// with the exact `tmuxTitlesFormat`. The global values and another session on the
-    /// same server (no session-local value, `show` prints nothing) stay untouched.
+    /// Learning pause (privacy P-M6): the launch turns titles on for the APP's session
+    /// only, with the exact `tmuxTitlesFormat`. The base session (what a desktop attaches
+    /// to), the global values and another session stay untouched (no session-local value,
+    /// `show` prints nothing).
     func testLaunchSetsSessionScopedTitleOptions() throws {
         try sh("tmux -f /dev/null new-session -d -s other")
         let globalFormat = try sh("tmux show -g -v set-titles-string")
         try launchInner()
-        XCTAssertEqual(try sh("tmux show -t semicolyn -v set-titles"), "on")
-        XCTAssertEqual(try sh("tmux show -t semicolyn -v set-titles-string"), tmuxTitlesFormat)
+        let app = try appSession()
+        XCTAssertEqual(try sh("tmux show -t " + app + " -v set-titles"), "on")
+        XCTAssertEqual(try sh("tmux show -t " + app + " -v set-titles-string"), tmuxTitlesFormat)
+        XCTAssertEqual(try sh("tmux show -t semicolyn -v set-titles"), "")
+        XCTAssertEqual(try sh("tmux show -t semicolyn -v set-titles-string"), "")
         XCTAssertEqual(try sh("tmux show -t other -v set-titles"), "")
         XCTAssertEqual(try sh("tmux show -t other -v set-titles-string"), "")
         XCTAssertEqual(try sh("tmux show -g -v set-titles"), "off")
@@ -136,7 +140,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try runCatInPane()
         try send(.splitHorizontal)
         try waitUntil("split via fallback slot") { try self.paneCount() == 2 }
-        XCTAssertFalse(try sh("tmux capture-pane -p -t semicolyn:0.0").contains("[9900~"))
+        XCTAssertFalse(try sh("tmux capture-pane -p -t " + appSession() + ":0.0").contains("[9900~"))
     }
 
     /// The documented residual: when BOTH the preferred and fallback slots hold user
@@ -149,7 +153,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try runCatInPane()
         try send(.splitHorizontal)
         try waitUntil("raw sequence echoed by cat -v") {
-            try self.sh("tmux capture-pane -p -t semicolyn:0.0").contains("^[[9900~")
+            try self.sh("tmux capture-pane -p -t " + self.appSession() + ":0.0").contains("^[[9900~")
         }
         XCTAssertEqual(try paneCount(), 1)
     }
@@ -173,7 +177,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try runCatInPane()
         try send(.splitHorizontal)
         try waitUntil("split via existing fallback slot") { try self.paneCount() == 2 }
-        XCTAssertFalse(try sh("tmux capture-pane -p -t semicolyn:0.0").contains("[9900~"))
+        XCTAssertFalse(try sh("tmux capture-pane -p -t " + appSession() + ":0.0").contains("[9900~"))
     }
 
     /// With no tmux on PATH the launch prints the sentinel, then the shell's ONE
@@ -205,7 +209,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shimDir + "/tmux")
 
         try launchInner(envAssignments: "PATH=" + shimDir + ":\"$PATH\" ")
-        XCTAssertEqual(try sh("tmux list-clients -F '#{session_name}'"), "semicolyn")
+        try assertAttachedThroughAppSession()
         XCTAssertEqual(try sh("tmux show -s user-keys"), "user-keys")   // chain really failed
         XCTAssertEqual(try sh("tmux list-keys -T root User900 2>&1"), "unknown key: User900")
     }
@@ -255,7 +259,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try send(.scrollDown)
         try waitUntil("copy mode exited at the bottom") { try self.inner("#{pane_in_mode}") == "0" }
         XCTAssertEqual(try sh("tmux show -gv mouse"), "off")
-        XCTAssertFalse(try sh("tmux capture-pane -p -t semicolyn").contains("[99"))
+        XCTAssertFalse(try sh("tmux capture-pane -p -t " + appSession()).contains("[99"))
     }
 
     /// A full-screen program (alternate screen) keeps the swipe to itself: no copy mode,
@@ -270,7 +274,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try send(.scrollUp, times: 3)
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertEqual(try inner("#{pane_in_mode}"), "0")
-        XCTAssertFalse(try sh("tmux capture-pane -p -t semicolyn").contains("[99"))
+        XCTAssertFalse(try sh("tmux capture-pane -p -t " + appSession()).contains("[99"))
     }
 
     /// Scroll-down at the live bottom (not in copy mode) does nothing: no copy mode, no
@@ -281,7 +285,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try send(.scrollDown, times: 3)
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertEqual(try inner("#{pane_in_mode}"), "0")
-        XCTAssertFalse(try sh("tmux capture-pane -p -t semicolyn").contains("[99"))
+        XCTAssertFalse(try sh("tmux capture-pane -p -t " + appSession()).contains("[99"))
     }
 
     /// Copy mode the user entered themselves (prefix `[`) keeps scrolling from where it
@@ -289,7 +293,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
     func testScrollUpInsideExistingCopyModeScrolls() throws {
         try launchInner()
         try fillHistory()
-        try sh("tmux copy-mode -t semicolyn")
+        try sh("tmux copy-mode -t " + appSession())
         try waitUntil("copy mode") { try self.inner("#{pane_in_mode}") == "1" }
         try send(.scrollUp, times: 2)
         try waitUntil("10 lines up") { try self.inner("#{scroll_position}") == "10" }
@@ -313,7 +317,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try launchInner()
         try sh("tmux -L outer kill-server")   // client gone; inner server + bindings stay
         try waitUntil("inner client detached") {
-            try self.sh("tmux list-clients -t semicolyn 2>/dev/null") == ""
+            try self.sh("tmux list-clients 2>/dev/null") == ""
         }
         try launchInner()
         let bound = try sh("tmux list-keys -T root").split(separator: "\n").filter { $0.contains(" User9") }
@@ -323,13 +327,141 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try waitUntil("split after relaunch") { try self.paneCount() == 2 }
     }
 
+    // MARK: - Grouped app session
+
+    /// The app attaches through its own session grouped with the base: switching windows
+    /// there leaves the base session's (a desktop's) current window alone, and a window
+    /// opened from the app shows in the base too.
+    func testAppWindowSwitchLeavesBaseSessionWindow() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; neww \; selectw -t :0"#)
+        try launchInner()
+        XCTAssertEqual(try inner("#{window_index}"), "0")
+        try send(.nextWindow)
+        try waitUntil("app moved to window 1") { try self.inner("#{window_index}") == "1" }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "0")
+        try send(.newWindow)
+        try waitUntil("window opened from the app") { try self.windowCount() == 4 }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{session_windows}'"), "4")
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "0")
+    }
+
+    /// The app's session is named `<base>-mobile-<pid>`, is grouped with the base, and is
+    /// destroyed when its client goes away; the base and its windows stay.
+    func testAppSessionIsGroupedAndDestroyedWhenTheClientGoes() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww"#)
+        try launchInner()
+        let app = try appSession()
+        XCTAssertEqual(try sh("tmux display -p -t " + app + " '#{session_group}'"), "semicolyn")
+        XCTAssertEqual(try sh("tmux show -t " + app + " -v destroy-unattached"), "on")
+        XCTAssertEqual(try sh("tmux show -t semicolyn -v destroy-unattached"), "")
+        try sh("tmux -L outer kill-server")   // the connection drops
+        try waitUntil("app session destroyed") {
+            try self.sh("tmux has-session -t =" + app + " 2>/dev/null && echo up") == ""
+        }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{session_windows}'"), "2")
+    }
+
+    /// `restoreWindow` lands the app on that window, in the app's session only.
+    func testRestoreWindowSelectsItInTheAppSessionOnly() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; neww \; selectw -t :0"#)
+        let target = try sh("tmux display -p -t semicolyn:2 '#{window_id}'")
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: target))
+        try waitUntil("app on the restored window") { try self.inner("#{window_id}") == target }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "0")
+    }
+
+    /// A new grouped session opens on its LOWEST window; the launch moves the app to the
+    /// base session's current window instead, so the phone opens where the desktop is.
+    func testAppOpensOnTheBaseSessionsCurrentWindow() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; neww \; selectw -t :1"#)
+        try launchInner()
+        try assertAttachedThroughAppSession()
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "1")
+    }
+
+    /// A remembered window that has since closed still attaches, with titles on (the
+    /// failing `selectw` is last in the chain), on the base session's current window.
+    func testRestoreWindowThatIsGoneStillAttachesWithTitles() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; selectw -t :1"#)
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: "@999", typed: false))
+        let app = try appSession()
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
+        XCTAssertEqual(try sh("tmux show -t " + app + " -v set-titles"), "on")
+        XCTAssertEqual(try sh("tmux show -t " + app + " -v destroy-unattached"), "on")
+    }
+
+    /// The app session's status bar names the base session, for the default
+    /// `status-left` and for a user's own one using the `#S` shorthand; the base session
+    /// and the global option keep theirs.
+    func testAppStatusBarShowsTheBaseSessionName() throws {
+        for (userStatus, expected) in [(nil, "[semicolyn] "), ("<#S|#{session_name}> ", "<semicolyn|semicolyn> ")] {
+            try sh(#"tmux -f /dev/null new-session -d -s semicolyn"#)
+            if let userStatus { try sh("tmux set -g status-left " + shellQuoted(userStatus)) }
+            let global = try sh("tmux show -gv status-left")
+            try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", typed: false))
+            let app = try appSession()
+            XCTAssertTrue(app.hasPrefix("semicolyn-mobile-"), app)
+            try waitUntil("app status-left set") {
+                try self.sh("tmux display -p -t =" + app + ": '#{E:status-left}'") == expected.trimmingCharacters(in: .whitespaces)
+            }
+            // Set on the app session only: the base has no session value of its own,
+            // and the global value is the user's.
+            XCTAssertEqual(try sh("tmux show -v -t =semicolyn: status-left"), "")
+            XCTAssertEqual(try sh("tmux show -gv status-left"), global)
+            try sh("tmux -L outer kill-server; tmux kill-server; true")
+        }
+    }
+
+    /// A remembered id that now belongs to ANOTHER session (ids are reused after a server
+    /// restart) never moves that session: the select is scoped to the app's session, so
+    /// it fails there and the app stays on the base's current window.
+    func testRestoreWindowOfAnotherSessionMovesNothing() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; selectw -t :1"#)
+        try sh(#"tmux new-session -d -s other \; neww \; selectw -t :0"#)
+        let foreign = try sh("tmux display -p -t other:1 '#{window_id}'")
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", restoreWindow: foreign, typed: false))
+        try assertAttachedThroughAppSession()
+        try waitUntil("app on the base's current window") { try self.inner("#{window_index}") == "1" }
+        XCTAssertNotEqual(try inner("#{window_id}"), foreign)
+        XCTAssertEqual(try sh("tmux display -p -t other '#{window_index}'"), "0")
+        XCTAssertEqual(try sh("tmux display -p -t semicolyn '#{window_index}'"), "1")
+    }
+
+    /// The title tmux actually SENDS to the terminal (the outer pane's title) is in
+    /// `tmuxTitlesFormat`: the app reads back the id of the window it is on and the
+    /// command, and the full-screen mark when the pane is on its alternate screen.
+    func testTitleCarriesTheCurrentWindowID() throws {
+        try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; set -as terminal-features "*:title""#)
+        try launchInner()
+        try send(.previousWindow)
+        try waitUntil("app on window 0") { try self.inner("#{window_index}") == "0" }
+        let id = try inner("#{window_id}")
+        let command = try inner("#{pane_current_command}")
+        try waitUntil("title for window 0 sent") { try self.outerTitle() == id + " " + command }
+        let title = try outerTitle()
+        XCTAssertEqual(tmuxWindowID(fromTitle: title), id)
+        XCTAssertEqual(displayTitle(fromTmuxTitle: title), command)
+        XCTAssertNil(learningPause(forTitle: title))
+
+        try sh("tmux -L outer send-keys -t outer -l " + shellQuoted(#"printf '\033[?1049h'; cat -v"#))
+        try sh("tmux -L outer send-keys -t outer Enter")
+        try waitUntil("full-screen title sent") { try self.outerTitle().hasPrefix(id + "+") }
+        XCTAssertEqual(learningPause(forTitle: try outerTitle()), .fullScreen(command: "cat"))
+    }
+
+    /// The title the inner tmux last set on the outer terminal.
+    private func outerTitle() throws -> String {
+        try sh("tmux -L outer display -p -t outer '#{pane_title}'")
+    }
+
     // MARK: - Direct launch (mosh-server session command)
 
     /// The direct variant (run as mosh-server's command, no interactive shell) attaches
     /// with the private bindings installed, and the gestures work.
     func testDirectLaunchAttachesWithBindings() throws {
         try launchInner(launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma"))
-        XCTAssertEqual(try sh("tmux list-clients -F '#{session_name}'"), "semicolyn")
+        try assertAttachedThroughAppSession()
         XCTAssertEqual(try sh("tmux show -sv 'user-keys[900]'"), #"\033[9900~"#)
         XCTAssertTrue(try sh("tmux list-keys -T root User907 2>&1").contains("select-pane -t +"))
         try send(.splitHorizontal)
@@ -363,8 +495,8 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertTrue(out.hasSuffix("PROFILE_RAN"), out)
     }
 
-    /// Detaching leaves the user at their login shell (the Mosh session would live on)
-    /// and the tmux session survives. The in-band variant `exec`s attach, so its pane
+    /// Detaching leaves the user at their login shell (the Mosh session would live on);
+    /// the app's session goes away (`destroy-unattached`) and the base session survives. The in-band variant `exec`s attach, so its pane
     /// would end; here the outer pane stays alive running the fallback shell.
     func testDirectDetachRunsLoginShellAndKeepsSession() throws {
         try sh("tmux -f /dev/null new-session -d -s semicolyn")   // pane shell != fake shell
@@ -373,16 +505,20 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try launchInner(envAssignments: "SHELL=" + fake + " ",
                         launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/fallback-ran"))
-        try sh("tmux detach-client -s semicolyn")
+        let app = try appSession()
+        try sh("tmux detach-client -s " + app)
         try waitUntil("fallback shell ran after detach") {
             FileManager.default.fileExists(atPath: self.dir + "/fallback-ran")
         }
         XCTAssertEqual(try sh("cat " + dir + "/fallback-ran"), "-l")
         XCTAssertEqual(try sh("tmux -L outer display-message -p -t outer '#{pane_current_command}'"), "cat")
         XCTAssertEqual(try sh("tmux has-session -t =semicolyn 2>&1 && echo alive"), "alive")
+        XCTAssertEqual(try sh("tmux has-session -t =" + app + " 2>/dev/null && echo alive"), "")
+        // The end marker reached the terminal, before the login shell.
+        XCTAssertTrue(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
     }
 
-    /// Killing the session (tmux exits) also lands in the login shell.
+    /// Killing the app's session (its client exits) also lands in the login shell.
     func testDirectSessionKilledRunsLoginShell() throws {
         try sh("tmux -f /dev/null new-session -d -s semicolyn")
         let fake = try writeFakeShell(name: "fakeshell",
@@ -390,7 +526,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try launchInner(envAssignments: "SHELL=" + fake + " ",
                         launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/fallback-ran"))
-        try sh("tmux kill-session -t =semicolyn")
+        try sh("tmux kill-session -t =" + appSession())
         try waitUntil("fallback shell ran after kill-session") {
             FileManager.default.fileExists(atPath: self.dir + "/fallback-ran")
         }
@@ -398,14 +534,30 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux -L outer display-message -p -t outer '#{pane_current_command}'"), "cat")
     }
 
-    /// The in-band variant `exec`s attach, so detaching ends the pane's process: the
-    /// contrast that makes the direct variant's non-exec attach necessary.
+    /// The in-band variant ends with the launch: detaching ends the pane's process (in the
+    /// app it returns to the shell the launch was typed into), the contrast that makes the
+    /// direct variant's login-shell fallback necessary.
     func testInBandDetachEndsTheLaunchProcess() throws {
         try launchInner()
-        try sh("tmux detach-client -s semicolyn")
+        try sh("tmux detach-client -s " + appSession())
         try waitUntil("outer pane exited with the in-band launch") {
             try self.sh("tmux -L outer has-session -t outer 2>/dev/null && echo up") == ""
         }
+    }
+
+    /// Under Mosh the client holds the alternate screen, so the end of tmux is visible to
+    /// the app only through `plainTmuxEndedMarker`: printed once the app's client is gone,
+    /// and never while it is attached (the launch text itself does not contain it).
+    func testInBandPrintsTheEndMarkerOnlyAfterDetach() throws {
+        try launchInner()
+        try sh("tmux -L outer set -t outer remain-on-exit on")
+        try assertAttachedThroughAppSession()
+        XCTAssertFalse(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
+        try sh("tmux detach-client -s " + appSession())
+        try waitUntil("in-band launch finished") {
+            try self.sh("tmux -L outer display -p -t outer '#{pane_dead}'") == "1"
+        }
+        XCTAssertTrue(try sh("tmux -L outer capture-pane -p -t outer").contains(plainTmuxEndedMarker))
     }
 
     // MARK: - Helpers
@@ -483,8 +635,24 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try sh("tmux -L outer -f /dev/null new-session -d -s outer -x 120 -y 40 "
                + shellQuoted("env -u TMUX " + envAssignments + launch))
         try waitUntil("inner client attached") {
-            try self.sh("tmux list-clients -t semicolyn 2>/dev/null") != ""
+            try self.sh("tmux list-clients 2>/dev/null") != ""
         }
+    }
+
+    /// The session the inner client (the app) is attached to: its own, grouped with
+    /// `semicolyn`.
+    private func appSession() throws -> String {
+        try sh("tmux list-clients -F '#{session_name}'")
+    }
+
+    /// The one client is on `semicolyn-mobile-<pid>`, in `semicolyn`'s group.
+    private func assertAttachedThroughAppSession(file: StaticString = #filePath, line: UInt = #line) throws {
+        let app = try appSession()
+        XCTAssertTrue(app.hasPrefix("semicolyn" + tmuxMobileSessionInfix), app, file: file, line: line)
+        XCTAssertTrue(app.dropFirst(("semicolyn" + tmuxMobileSessionInfix).count).allSatisfy(\.isNumber),
+                      app, file: file, line: line)
+        XCTAssertEqual(try sh("tmux display -p -t " + app + " '#{session_group}'"), "semicolyn",
+                       file: file, line: line)
     }
 
     /// Write an executable `/bin/sh` script `dir/<name>` with `body`, standing in for the
@@ -521,9 +689,9 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try waitUntil("history filled") { try self.inner("#{history_size}") != "0" }
     }
 
-    /// Expand a tmux format against the inner session's active pane.
+    /// Expand a tmux format against the app session's active pane.
     private func inner(_ format: String) throws -> String {
-        try sh("tmux display-message -p -t semicolyn " + shellQuoted(format))
+        try sh("tmux display-message -p -t " + appSession() + " " + shellQuoted(format))
     }
 
     private func paneCount() throws -> Int { Int(try inner("#{window_panes}")) ?? -1 }

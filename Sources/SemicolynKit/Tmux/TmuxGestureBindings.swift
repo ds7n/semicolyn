@@ -44,13 +44,46 @@ public extension TmuxAction {
 
 /// Printed by the launch script before attaching. It proves the remote shell actually
 /// EXECUTED the launch (the Mosh cold-reattach liveness signal). The script prints it via
-/// `printf "SEMICOLYN_%s\r" LAUNCH`, so the shell's echo of the typed command never
+/// `F="SEMICOLYN_%s\r";printf $F LAUNCH`, so the shell's echo of the typed command never
 /// contains this exact string.
 public let plainTmuxLaunchSentinel = "SEMICOLYN_LAUNCH"
 
 /// Whether accumulated launch output contains the executed launch sentinel.
 public func containsPlainTmuxLaunchSentinel(_ output: String) -> Bool {
     output.contains(plainTmuxLaunchSentinel)
+}
+
+/// Printed by both launches when the app's tmux client ends (detached, or the session
+/// closed), via `printf $F END`, so the script text never contains it. Under Mosh the
+/// client holds the alternate screen, so this is the only sign that the tmux title the
+/// app trusts for the learning pause no longer speaks for the screen
+/// (`TmuxTitleTrust.noteTmuxEnded()`). Not secret: printing it merely pauses learning
+/// until the next title in `tmuxTitlesFormat`.
+public let plainTmuxEndedMarker = "SEMICOLYN_END"
+
+/// Finds `plainTmuxEndedMarker` in a stream of output chunks, including across a chunk
+/// boundary, keeping only the few bytes a split marker needs.
+public struct TmuxEndedMarkerScanner: Sendable {
+    private var tail: [UInt8] = []
+    private static let marker = Array(plainTmuxEndedMarker.utf8)
+
+    public init() {}
+
+    /// Whether the marker ends inside `chunk` (or starts in an earlier one).
+    public mutating func scan<C: Collection>(_ chunk: C) -> Bool where C.Element == UInt8 {
+        let window = tail + chunk
+        let marker = Self.marker
+        var found = false
+        if window.count >= marker.count {
+            for start in 0...(window.count - marker.count)
+            where window[start] == marker[0] && window[start..<(start + marker.count)].elementsEqual(marker) {
+                found = true
+                break
+            }
+        }
+        tail = found ? [] : Array(window.suffix(marker.count - 1))
+        return found
+    }
 }
 
 /// Printed by the DIRECT launch (`plainTmuxDirectLaunchCommand`) when `tmux` is not on
@@ -78,20 +111,41 @@ public func containsPlainTmuxNoTmuxMarker(_ output: String, nonce: String) -> Bo
     return false
 }
 
+/// A tmux window id as `#{window_id}` prints it: `@` and 1 to 9 digits. The launch
+/// types it unquoted, so only a valid id is ever used.
+public func isValidTmuxWindowID(_ id: String) -> Bool {
+    let scalars = id.unicodeScalars
+    guard scalars.first == "@", (2...10).contains(scalars.count) else { return false }
+    return scalars.dropFirst().allSatisfy { $0 >= "0" && $0 <= "9" }
+}
+
+/// Between the base session's name and the launching shell's PID in the session the app
+/// attaches to (`main-mobile-4182`); `tmux ls` on the desktop shows it while attached.
+public let tmuxMobileSessionInfix = "-mobile-"
+
+/// The tmux format for a window's id (`@14`).
+private let tmuxWindowIDFormat = "#{window_id}"
+
+/// The longest a typed launch may be: one byte under the 1024-byte MAX_CANON line.
+public let maxTypedTmuxLaunchBytes = 1023
+
 /// The one-line command that launches plain tmux with the private gesture bindings.
 ///
-/// Wrapped in `sh -c '...'` so it behaves the same under any login shell (bash/zsh/fish),
-/// and kept on one short line (994 + name length, under the 1024-byte MAX_CANON for names
-/// up to `maxTmuxSessionNameLength`, 29 characters) because
-/// Mosh types it into an interactive shell. Every tmux client spawn delays the first
-/// paint, so it starts at most FIVE: `has-session`, `new-session` (only if absent), one
-/// `show -s user-keys` that reads every slot, one call carrying all the `set`/`bind`
-/// commands (chained with `\;`), and the final `exec tmux attach-session`. It:
+/// Wrapped in `sh -c '...'` so it behaves the same under any login shell (bash/zsh/fish).
+/// SSH runs it as the exec command (`typed: false`); Mosh's fallback paths TYPE it into
+/// an interactive shell (`typed: true`), whose line is capped at 1024 bytes (MAX_CANON).
+/// Every tmux client spawn delays the first paint, so it starts at most FIVE:
+/// `new -d` (creates `$S`; fails harmlessly, silenced, when it exists), `display` (reads
+/// `$S`'s current window), one `show -s user-keys` that reads every slot, one call
+/// carrying all the `bind` commands (chained with `\;`), and the final `tmux new`
+/// that attaches. It:
 /// 1. prints `plainTmuxLaunchSentinel`;
 /// 2. if tmux is not on `PATH`, `exec tmux` so the shell prints ONE `tmux: not found`
 ///    line (what `TmuxLaunchProbe` classifies as missing) and exits;
-/// 3. creates the session detached if it does not exist (`has-session || new-session -d`),
-///    so bindings go onto an already-running server too (e.g. one started from a laptop);
+/// 3. creates `$S` detached unless it exists, then reads its current window into `W`
+///    (`display` cannot tell whether `$S` exists: with its target missing it falls back
+///    to another session and still succeeds), so bindings go onto an already-running
+///    server too (e.g. one started from a laptop);
 /// 4. for each action, tries the preferred slot `user-keys[900+i]`, then the fallback
 ///    `user-keys[800+i]`, and claims the first one that is empty or already ours (value
 ///    ends in `[<9900+i>~`): it registers the sequence there and binds `User<slot>` to
@@ -105,24 +159,90 @@ public func containsPlainTmuxNoTmuxMarker(_ output: String, nonce: String) -> Bo
 ///    line could make a user-occupied slot look like ours. An explicitly empty slot
 ///    (shown as `''`) counts as empty, and our value counts as ours whether `show`
 ///    prints it bare (tmux 3.4) or wrapped in double quotes (`[<9900+i>~"` suffix). If the `show` fails, no bindings are attempted;
-/// 5. runs the collected `set`/`bind` commands in ONE tmux call (seeded with the
-///    session-scoped `set-titles on` and `set-titles-string` = `tmuxTitlesFormat`, which
-///    the app reads to pause predictor learning, privacy P-M6),
-///    ignoring its failure, then ALWAYS `exec`s a standalone `attach-session`. tmux stops
-///    a `\;` chain at the first failing command, so attach must never ride in that chain:
-///    a failed bind costs gestures, never the session.
+/// 5. runs the collected `set`/`bind` commands in ONE tmux call, ignoring its failure,
+///    so a failed bind costs gestures, never the session;
+/// 6. ALWAYS runs `plainTmuxAttach`: attaches through a session of its own grouped
+///    with `$S` (same windows, its own current window), so switching windows on the
+///    phone never moves a desktop attached to `$S`. See `plainTmuxAttach`;
+/// 7. once that tmux client ends, prints `plainTmuxEndedMarker` and exits, back to the
+///    shell it was typed into.
 ///
-/// Steps 3 to 5 (up to the attach) are `plainTmuxBindingsScript`, shared verbatim with
-/// `plainTmuxDirectLaunchCommand`.
+/// Steps 3 to 5 are `plainTmuxBindingsScript` and step 6 is `plainTmuxAttach`, both
+/// shared verbatim with `plainTmuxDirectLaunchCommand`.
 ///
-/// - Precondition: `sessionName` passed `isValidTmuxSessionName` (letters, digits, `-`,
-///   `_` only), so it is safe to interpolate unquoted. Enforced here; every caller also
-///   validates first.
-public func plainTmuxLaunchCommand(sessionName: String) -> String {
+/// - Parameters:
+///   - sessionName: passed `isValidTmuxSessionName` (letters, digits, `-`, `_` only), so
+///     it is safe to interpolate unquoted. Enforced here; every caller also validates.
+///   - restoreWindow: the window the app last showed for this host and session
+///     (`#{window_id}`), selected after attaching; nil or invalid opens on `$S`'s
+///     current window.
+///   - typed: the command is typed into a shell, so it must fit
+///     `maxTypedTmuxLaunchBytes`. When the full attach does not fit, the launch keeps
+///     the restore and drops the current-window step (a window closed since then opens
+///     on the lowest window); failing that, keeps only the current-window step; failing
+///     that (the longest names), selects nothing and opens on the lowest window. It
+///     never sets the status-bar name, so tmux's status bar shows the app session's own
+///     name (`<session>-mobile-<pid>`); an untyped launch shows the session's name.
+public func plainTmuxLaunchCommand(sessionName: String, restoreWindow: String? = nil,
+                                   typed: Bool = true) -> String {
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxLaunchCommand: session name must pass isValidTmuxSessionName")
-    return #"sh -c 'S=\#(sessionName);printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());exec tmux attach-session -t "=$S"'"#
+    func build(_ targets: [String], _ baseName: Bool) -> String {
+        #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: targets, showsBaseName: baseName));printf $F END'"#
+    }
+    let targetSets = plainTmuxAttachTargets(restoreWindow: restoreWindow)
+    guard typed else { return build(targetSets[0], true) }
+    // The status-bar name costs 69 bytes and never fits the typed line (even a
+    // one-letter session name leaves 23 spare), so the typed launch goes without it.
+    for targets in targetSets {
+        let command = build(targets, false)
+        if command.utf8.count <= maxTypedTmuxLaunchBytes { return command }
+    }
+    return build(targetSets[targetSets.count - 1], false)
 }
+
+/// The windows the attach selects, best first: `$W` (`$S`'s current window) then the
+/// valid `restoreWindow` (a closed one fails last, leaving `$W`); for a tight line, the
+/// restore alone, then `$W` alone, then none (the lowest window).
+private func plainTmuxAttachTargets(restoreWindow: String?) -> [[String]] {
+    guard let window = restoreWindow, isValidTmuxWindowID(window) else { return [["$W"], []] }
+    return [["$W", window], [window], ["$W"], []]
+}
+
+/// Attaches the app to `$S` through a session of its own, grouped with `$S`
+/// (`new -t`): the two share every window, but each has its own current window, so
+/// switching windows on the phone never moves a desktop attached to `$S`, and a window
+/// opened on either side shows on both. Named `$M` (`$S` + `tmuxMobileSessionInfix` +
+/// the shell's PID). Then, in the same chain (it runs in the new session):
+/// - `destroy-unattached on`: the session goes away when its client detaches or exits;
+///   the windows live on in `$S`;
+/// - `set-titles` with `tmuxTitlesFormat`, on this session only (never `-g`): the app
+///   reads it for the learning pause (privacy P-M6) and to remember the window;
+/// - when `showsBaseName`, the status bar names `$S`, not `$M`: `set -F` copies the
+///   effective `status-left` onto this session with its `#{session_name}` and `#S`
+///   replaced by `$S` (the group's name), so `[work]` shows instead of
+///   `[work-mobile-1234]`. Only this session's option changes; `$S`, the global
+///   value and a desktop's status bar are untouched;
+/// - `selectw -t "=$M:<window>"` for each of `targets`, in order and LAST (tmux stops a
+///   `\;` chain at a failing command, and a window closed since fails). A new grouped
+///   session opens on its LOWEST window, so `$W` returns it to `$S`'s current one; the
+///   restore then picks the window the app last showed. Both name `$M`, so only this
+///   session moves, never `$S` or another session holding the same window.
+/// The user's `window-size` is left alone. Contains no single quote. `$M` and `$S` are
+/// left unquoted where they stand alone (letters, digits, `-`, `_`; `IFS` is `@`); a
+/// target with a window id is quoted, since `IFS=@` would split it.
+private func plainTmuxAttach(selecting targets: [String], showsBaseName: Bool) -> String {
+    let selects = targets.map { #" \; selectw -t "=$M:\#($0)""# }.joined()
+    let status = showsBaseName ? #" \; set -F status-left "\#(tmuxBaseNameStatusLeft)""# : ""
+    return #"tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "\#(tmuxTitlesFormat)""# + status + selects
+}
+
+/// The `set -F status-left` value for the app's session: tmux's `s/regex/replacement/`
+/// modifier over the effective `status-left`, replacing `#{session_name}` and its `#S`
+/// shorthand with `$S` (expanded by the shell; the name is letters, digits, `-`, `_`).
+/// `[#]` and `[{]` match the characters literally: a bare `#` in a format starts a
+/// directive. Verified on tmux 3.4.
+private let tmuxBaseNameStatusLeft = "#{s/[#]([{]session_name.|S)/$S/:status-left}"
 
 /// The DIRECT launch: the same tmux launch, run by mosh-server as its session command
 /// (`mosh-server new ... -- <this>`) instead of being typed into the user's login shell,
@@ -132,30 +252,33 @@ public func plainTmuxLaunchCommand(sessionName: String) -> String {
 /// - tmux not on `PATH` (a non-interactive `PATH` can lack the user's rc additions):
 ///   prints `plainTmuxNoTmuxMarker(nonce:)` and `exec`s the login shell (`"${SHELL:-sh}" -l`), so
 ///   the user gets their normal shell and the app can retry the in-band launch there;
-/// - attach is NOT `exec`'d and is followed by the login shell, so detaching or exiting
-///   tmux leaves the user at their shell (as the typed launch does) instead of ending the
-///   Mosh session.
+/// - after the attach (and `plainTmuxEndedMarker`, as in the typed launch) it `exec`s the
+///   login shell, so detaching or exiting tmux leaves the user at their shell (as the
+///   typed launch does) instead of ending the Mosh session.
 ///
 /// Contains no single quote of its own, so it survives the login shell's parse of the
 /// joined mosh-server command exactly as the typed launch does.
 ///
 /// - Precondition: `sessionName` passed `isValidTmuxSessionName` (see
 ///   `plainTmuxLaunchCommand`) and `nonce` passed `isValidMoshLaunchNonce` (letters and
-///   digits only, 1...16), so both are safe to interpolate unquoted.
-public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String) -> String {
+///   digits only, 1...16), so both are safe to interpolate unquoted. An invalid
+///   `restoreWindow` is ignored. Not typed, so no line cap applies: it always selects
+///   `$S`'s current window, then the restore.
+public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
+                                         restoreWindow: String? = nil) -> String {
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxDirectLaunchCommand: session name must pass isValidTmuxSessionName")
     precondition(isValidMoshLaunchNonce(nonce),
                  "plainTmuxDirectLaunchCommand: nonce must pass isValidMoshLaunchNonce")
     let loginShell = #"exec "${SHELL:-sh}" -l"#
-    return #"sh -c 'S=\#(sessionName);printf "SEMICOLYN_%s\r" LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());tmux attach-session -t "=$S";\#(loginShell)'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0], showsBaseName: true));printf $F END;\#(loginShell)'"#
 }
 
-/// The launch body shared by both launch variants: create the session `$S` if absent,
-/// then claim a slot and bind each action in ONE ignored-failure tmux call (steps 3 to 5
-/// of `plainTmuxLaunchCommand`, up to but excluding the attach), always including the
-/// session-scoped title options (`set -t "$S"`, never `-g`). Expects `S` set and
-/// tmux on `PATH`; contains no single quote.
+/// The launch body shared by both launch variants: name the app's session `M`, create
+/// `$S` if absent and read its current window into `W`, then claim a slot and bind
+/// each action in ONE ignored-failure tmux call (steps 3 to 5 of
+/// `plainTmuxLaunchCommand`, up to but excluding the attach). Expects `S` set and tmux
+/// on `PATH`; contains no single quote.
 ///
 /// Each action's `arguments` ride the `for` list as ONE shell word joined with `@`
 /// (double-quoted when it has a space or `#`), and `IFS=@` splits `$c` back into those
@@ -168,5 +291,5 @@ private func plainTmuxBindingsScript() -> String {
             return word.contains(" ") || word.contains("#") ? "\"\(word)\"" : word
         }
         .joined(separator: " ")
-    return #"tmux has-session -t "=$S" 2>/dev/null||tmux new-session -d -s "$S";E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set -- set -t "$S" set-titles on \; set -t "$S" set-titles-string "\#(tmuxTitlesFormat)" \;;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys 2>/dev/null)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
+    return #"M=$S\#(tmuxMobileSessionInfix)$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
 }
