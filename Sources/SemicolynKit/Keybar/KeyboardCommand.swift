@@ -27,7 +27,7 @@ public enum KeyboardCommand: Equatable, Hashable, Sendable {
 
 extension KeyboardCommand {
     /// Whether the command only does something while tmux is on screen: the window and
-    /// pane commands send tmux's private bindings. Without tmux they would do nothing,
+    /// pane commands run as tmux commands. Without tmux they would do nothing,
     /// so they are neither registered nor listed.
     public var requiresTmux: Bool {
         switch self {

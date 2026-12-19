@@ -216,7 +216,7 @@ final class GestureIntentExecutor: NSObject {
 
     // MARK: tap
 
-    /// tmux on screen: click / pane cycle. Raw `localScroll`: place the cursor, only at the
+    /// tmux on screen: select the pane under the tap. Raw `localScroll`: place the cursor, only at the
     /// live bottom (the cursor is relative to the live screen while `viewportRow` is relative
     /// to the scrolled-back viewport, so scrolled back N lines the arrows would overshoot by
     /// N). Raw app with the mouse on: SGR click. Coordinates are clamped to the CURRENT grid
@@ -227,7 +227,7 @@ final class GestureIntentExecutor: NSObject {
         let col = min(max(0, cell.col), max(grid.cols - 1, 0))
         let viewportRow = min(max(0, cell.row - view.topVisibleRow), max(grid.rows - 1, 0))
         if let tmux = onScreenTmux() {
-            tmux.onTapPane(col: col + 1, row: viewportRow + 1, mouseModeOn: mouseOn)
+            tmux.onTapPane(col: col + 1, row: viewportRow + 1)
             return
         }
         if hooks.mode() == .localScroll {
@@ -245,7 +245,7 @@ final class GestureIntentExecutor: NSObject {
     /// Positive `lines` = finger moved down = older content. The normal screen
     /// (`localScroll`, including plain tmux detached back to the shell) scrolls SwiftTerm's
     /// scrollback. tmux on screen with its `mouse` option off (no mouse reporting) drives
-    /// tmux copy mode through the private scroll bindings (`usesTmuxScrollBinding`), since
+    /// tmux copy mode through control-channel scroll commands (`usesTmuxScrollBinding`), since
     /// tmux ignores wheel bytes then. Everything else (tmux mouse on, alt-screen apps, app
     /// mouse) sends wheel / arrow bytes.
     private func scroll(_ lines: Int, at cell: GestureCell, in view: TerminalView) {
