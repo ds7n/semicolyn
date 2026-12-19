@@ -897,6 +897,28 @@ impl Connection {
         Ok(Arc::new(ShellSession { cmd_tx }))
     }
 
+    /// Exec `command` on a session channel WITHOUT a PTY and pump its stdout to
+    /// `output`. For machine-read protocols such as `tmux -C` control mode, where
+    /// a PTY would echo input and rewrite line endings.
+    ///
+    /// stderr is discarded (never mixed into stdout, which would corrupt a
+    /// line protocol); the exit status still arrives via `on_closed`.
+    /// `ShellSession::resize` has no PTY to resize and is ignored by the server.
+    pub async fn open_exec_raw(
+        &self,
+        command: String,
+        output: Arc<dyn ShellOutput>,
+    ) -> Result<Arc<ShellSession>, ConnectError> {
+        let channel = {
+            let handle = self.handle.lock().await;
+            handle.channel_open_session().await?
+        };
+        channel.exec(true, command.into_bytes()).await?;
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
+        tokio::spawn(pump_with(channel, cmd_rx, output, StderrPolicy::Discard));
+        Ok(Arc::new(ShellSession { cmd_tx }))
+    }
+
     /// Open a jump-host hop: tunnel a `direct-tcpip` channel from this connection
     /// to `target_host:target_port` and run a fresh SSH handshake over it,
     /// returning the target as a new `Connection`. The caller authenticates the
@@ -1020,11 +1042,32 @@ const CLOSE_DRAIN: std::time::Duration = std::time::Duration::from_millis(200);
 /// reads and `ShellSession` commands; pushes output to `output` and fires
 /// `on_closed` exactly once on exit.
 async fn pump(
+    channel: russh::Channel<russh::client::Msg>,
+    cmd_rx: tokio::sync::mpsc::Receiver<ShellCommand>,
+    output: Arc<dyn ShellOutput>,
+) {
+    pump_with(channel, cmd_rx, output, StderrPolicy::Merge).await;
+}
+
+/// What the pump does with the channel's extended (stderr) data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StderrPolicy {
+    /// Deliver stderr through `on_output` with stdout (PTY sessions: the PTY
+    /// merges them anyway).
+    Merge,
+    /// Drop stderr (raw exec carrying a line protocol on stdout).
+    Discard,
+}
+
+/// `pump` with an explicit stderr policy.
+async fn pump_with(
     mut channel: russh::Channel<russh::client::Msg>,
     mut cmd_rx: tokio::sync::mpsc::Receiver<ShellCommand>,
     output: Arc<dyn ShellOutput>,
+    stderr: StderrPolicy,
 ) {
     use russh::ChannelMsg as M;
+    let deliver_ext = stderr == StderrPolicy::Merge;
     let mut exit = ShellExit::default();
     loop {
         tokio::select! {
@@ -1032,8 +1075,11 @@ async fn pump(
             // wins this select, dropping this future loses no buffered message,
             // the next `wait()` re-reads it.
             msg = channel.wait() => match msg {
-                Some(M::Data { data }) | Some(M::ExtendedData { data, .. }) => {
-                    output.on_output(data.to_vec());
+                Some(M::Data { data }) => output.on_output(data.to_vec()),
+                Some(M::ExtendedData { data, .. }) => {
+                    if deliver_ext {
+                        output.on_output(data.to_vec());
+                    }
                 }
                 Some(M::ExitStatus { exit_status }) => exit.exit_status = Some(exit_status),
                 Some(M::ExitSignal { signal_name, .. }) => {
@@ -1054,8 +1100,11 @@ async fn pump(
                             M::ExitSignal { signal_name, .. } => {
                                 exit.signal = Some(format!("{signal_name:?}"));
                             }
-                            M::Data { data } | M::ExtendedData { data, .. } => {
-                                output.on_output(data.to_vec());
+                            M::Data { data } => output.on_output(data.to_vec()),
+                            M::ExtendedData { data, .. } => {
+                                if deliver_ext {
+                                    output.on_output(data.to_vec());
+                                }
                             }
                             M::Eof | M::Close => break,
                             _ => {}
@@ -1089,8 +1138,11 @@ async fn pump(
                         tokio::time::timeout(CLOSE_DRAIN, channel.wait()).await
                     {
                         match msg {
-                            M::Data { data } | M::ExtendedData { data, .. } => {
-                                output.on_output(data.to_vec());
+                            M::Data { data } => output.on_output(data.to_vec()),
+                            M::ExtendedData { data, .. } => {
+                                if deliver_ext {
+                                    output.on_output(data.to_vec());
+                                }
                             }
                             M::ExitStatus { exit_status } => exit.exit_status = Some(exit_status),
                             M::ExitSignal { signal_name, .. } => {
