@@ -402,6 +402,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// SPIKE: `systemUptime` of the foreground edge that started a re-home, so
     /// `ctl:*` timings measure from it. Nil when the re-home is a cold launch.
     private var tmuxControlForegroundEdge: TimeInterval?
+    /// The app's own tmux session for this connection (`<base>-mobile-<nonce>`), saved
+    /// in the resume record so a connection that cannot be resumed can retire it.
+    private var resumeMobileSessionName: String?
+    /// An app session (and its mosh-server) left behind by a connection that could not
+    /// be resumed, retired over the next connection to the same host. Survives the
+    /// teardown that the replacement connect runs.
+    private var pendingStaleMobileCleanup: (hostID: UUID, mobile: String)?
     /// Non-nil while a Mosh session is driving the terminal. Retained so teardown
     /// can shut the UDP loop down.
     private var moshSession: MoshSession?
@@ -1034,6 +1041,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         moshDirectLaunchFallbackSent = false
         moshDirectLaunchOutput = ""
         moshDirectLaunchNonce = ""
+        resumeMobileSessionName = nil
         moshDirectLaunchFirstFrameAt = nil
         moshDirectLaunchAttached = false
         plainTmuxProbeArmed = false
@@ -1112,7 +1120,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let tmuxName = resumeTmuxName
         AppStores.shared.resume.captureConnected(
             sessionID: sessionID, host: host, transport: transport,
-            endpoint: endpoint, secret: secret, tmuxSessionName: tmuxName)
+            endpoint: endpoint, secret: secret, tmuxSessionName: tmuxName,
+            tmuxMobileSessionName: tmuxName == nil ? nil : resumeMobileSessionName)
     }
 
     /// Clear the resumable record for the current session. Called at every observable
@@ -1253,6 +1262,23 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let isStateResume = (blob?.isEmpty == false)
         DebugLog.shared.log(.connect,
             "resume:reattachMosh mode=\(isStateResume ? "state-resume" : "fresh-relaunch") blob=\(blob?.count ?? 0)B")
+        guard isStateResume else {
+            // No saved state (the app was killed before it could save it): a new
+            // mosh-client cannot rejoin the old server without it (the server keeps
+            // replying to the old client's address), so waiting for it only cost 4s
+            // (device 2026-12-19). Connect fresh now, and retire the abandoned app
+            // session and its mosh-server over the new connection.
+            if let mobile = record.tmuxMobileSessionName {
+                pendingStaleMobileCleanup = (hostID: host.id, mobile: mobile)
+            }
+            DebugLog.shared.log(.connect, "resume:reattachMosh no saved state → fresh connect now (staleCleanup=\(record.tmuxMobileSessionName != nil))")
+            state = .idle
+            freshConnect(host: host)
+            noteLostSessionIfConnecting()
+            return
+        }
+        // A state-resume rejoins the same server, so the same app session.
+        resumeMobileSessionName = record.tmuxMobileSessionName
         let sess = MoshSession(ip: ip, port: String(record.port), key: keyStr,
                                cols: 80, rows: 24, predictMode: "adaptive",
                                encodedState: isStateResume ? blob : nil)
@@ -2145,6 +2171,21 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
     }
 
+    /// Retires an app session (and its mosh-server) left behind by a connection that
+    /// could not be resumed. Best effort: logged, never surfaced.
+    private func retireStaleMobileSession(conn: Connection, mobile: String) {
+        guard let command = staleMobileSessionCleanupCommand(mobileSession: mobile) else {
+            DebugLog.shared.log(.tmux, "resume:staleCleanup skipped invalid name")
+            return
+        }
+        Task {
+            let out = await captureMoshBootstrap(conn: conn, command: command)
+            let result = out.split(whereSeparator: \.isNewline)
+                .first { $0.hasPrefix("SEMICOLYN_CLEANUP") } ?? "no result"
+            DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) \(result)")
+        }
+    }
+
     private func stopTmuxControl(reason: String) {
         tmuxControl?.stop(reason: reason)
         tmuxControl = nil
@@ -2209,6 +2250,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 directLaunchCommand = plainTmuxDirectLaunchCommand(sessionName: tmuxSessionNameForConnection,
                                                                    nonce: moshDirectLaunchNonce,
                                                                    restoreWindow: tmuxRestoreWindow())
+                resumeMobileSessionName = tmuxMobileSessionName(base: tmuxSessionNameForConnection,
+                                                                nonce: moshDirectLaunchNonce)
                 DebugLog.shared.log(.tmux, "mosh: direct launch session=\(tmuxSessionNameForConnection)")
             } else {
                 DebugLog.shared.log(.tmux, "mosh: invalid tmux session name → plain shell")
@@ -2356,6 +2399,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                    isValidTmuxSessionName(self.tmuxSessionNameForConnection) {
                     self.moshPlainTmuxLaunchSent = true
                     self.startMoshPlainTmuxLaunch(sess: sess, typeInBandLaunch: !self.moshDirectLaunch)
+                }
+                if let stale = self.pendingStaleMobileCleanup, stale.hostID == host.id {
+                    self.pendingStaleMobileCleanup = nil
+                    self.retireStaleMobileSession(conn: conn, mobile: stale.mobile)
                 }
                 if useTmux, TmuxControlChannel.isEnabled, self.moshDirectLaunch,
                    isValidTmuxSessionName(self.tmuxSessionNameForConnection) {

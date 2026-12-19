@@ -151,6 +151,27 @@ public func attachedMobileSession(in listing: [String], base: String) -> String?
     return matches.count == 1 ? matches[0] : nil
 }
 
+/// A one-shot SSH command that retires an app session left behind when its Mosh
+/// connection could not be resumed (the app was killed before it saved Mosh's state):
+/// it kills the mosh-server that owns each client of `mobileSession` (client, then
+/// its launch shell, then mosh-server; only a process named `mosh-server` is
+/// killed), then kills the session itself, since `destroy-unattached` was seen not
+/// to fire reliably (device 2026-12-19). Prints `SEMICOLYN_CLEANUP <pids|none>`.
+/// Nil for a name that is not an app session (`<base>-mobile-<nonce>`), so it can
+/// never target the user's own sessions. Wrapped in `sh -c` with no inner single
+/// quote, so the login shell's flavour does not matter.
+public func staleMobileSessionCleanupCommand(mobileSession: String) -> String? {
+    guard isValidTmuxSessionName(mobileSession),
+          let range = mobileSession.range(of: tmuxMobileSessionInfix),
+          range.lowerBound > mobileSession.startIndex,
+          isValidMoshLaunchNonce(String(mobileSession[range.upperBound...]))
+    else { return nil }
+    return "sh -c 'M=\(mobileSession);K=;for p in $(tmux list-clients -t \"=$M\" -F \"#{client_pid}\" 2>/dev/null);do "
+        + "s=$(ps -o ppid= -p \"$p\" 2>/dev/null);m=$(ps -o ppid= -p $s 2>/dev/null);"
+        + "[ \"$(ps -o comm= -p $m 2>/dev/null)\" = mosh-server ]&&kill $m&&K=\"$K $m\";done;"
+        + "tmux kill-session -t \"=$M\" 2>/dev/null;echo \"SEMICOLYN_CLEANUP ${K:-none}\"'"
+}
+
 /// The tmux format for a window's id (`@14`).
 private let tmuxWindowIDFormat = "#{window_id}"
 

@@ -123,13 +123,19 @@ public let resumeNoticeSeconds: TimeInterval = 15
 /// rather than letting a fresh shell pass for the old one.
 /// `tmuxSessionName` is the tmux session this connection actually attached, known only at
 /// the connected edge: the notice never claims a reattach before it happened.
+/// With tmux nothing was lost (tmux kept the work), so it is a neutral note; without
+/// it the old shell and what ran in it are gone, so it stays a warning.
 public func lostSessionNotice(tmuxSessionName: String?) -> SessionBanner {
-    let text = tmuxSessionName.map {
-        "Your previous session was no longer running, so this is a new connection, attached to tmux session \($0)."
-    } ?? "Your previous session was no longer running, so this is a new one. Anything that was running in it is gone."
+    guard let tmuxSessionName else {
+        return SessionBanner(
+            id: BannerSlot.resumeNotice, priority: BannerSlot.resumeNoticePriority, severity: .warning,
+            text: "Your previous session was no longer running, so this is a new one. Anything that was running in it is gone.",
+            autoDismissAfter: resumeNoticeSeconds)
+    }
+    let text = "Reconnected to tmux session \(tmuxSessionName)."
     return SessionBanner(
         id: BannerSlot.resumeNotice, priority: BannerSlot.resumeNoticePriority,
-        severity: .warning, text: text, autoDismissAfter: resumeNoticeSeconds)
+        severity: .neutral, text: text, autoDismissAfter: noticeSeconds(for: text))
 }
 
 /// How long a short notice stays up: long enough to read, from 4 seconds up to 12 for a
