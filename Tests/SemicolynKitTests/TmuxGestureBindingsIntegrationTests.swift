@@ -461,7 +461,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
     /// with the private bindings installed, and the gestures work.
     func testDirectLaunchAttachesWithBindings() throws {
         try launchInner(launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma"))
-        try assertAttachedThroughAppSession()
+        try assertAttachedThroughAppSession(id: "Xy7Qk2Ma")
         XCTAssertEqual(try sh("tmux show -sv 'user-keys[900]'"), #"\033[9900~"#)
         XCTAssertTrue(try sh("tmux list-keys -T root User907 2>&1").contains("select-pane -t +"))
         try send(.splitHorizontal)
@@ -645,12 +645,18 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try sh("tmux list-clients -F '#{session_name}'")
     }
 
-    /// The one client is on `semicolyn-mobile-<pid>`, in `semicolyn`'s group.
-    private func assertAttachedThroughAppSession(file: StaticString = #filePath, line: UInt = #line) throws {
+    /// The one client is on `semicolyn-mobile-<id>`, in `semicolyn`'s group: `id` is the
+    /// direct launch's nonce when given, else the typed launch's shell PID (digits).
+    private func assertAttachedThroughAppSession(id: String? = nil,
+                                                 file: StaticString = #filePath, line: UInt = #line) throws {
         let app = try appSession()
-        XCTAssertTrue(app.hasPrefix("semicolyn" + tmuxMobileSessionInfix), app, file: file, line: line)
-        XCTAssertTrue(app.dropFirst(("semicolyn" + tmuxMobileSessionInfix).count).allSatisfy(\.isNumber),
-                      app, file: file, line: line)
+        if let id {
+            XCTAssertEqual(app, tmuxMobileSessionName(base: "semicolyn", nonce: id), file: file, line: line)
+        } else {
+            XCTAssertTrue(app.hasPrefix("semicolyn" + tmuxMobileSessionInfix), app, file: file, line: line)
+            XCTAssertTrue(app.dropFirst(("semicolyn" + tmuxMobileSessionInfix).count).allSatisfy(\.isNumber),
+                          app, file: file, line: line)
+        }
         XCTAssertEqual(try sh("tmux display -p -t " + app + " '#{session_group}'"), "semicolyn",
                        file: file, line: line)
     }

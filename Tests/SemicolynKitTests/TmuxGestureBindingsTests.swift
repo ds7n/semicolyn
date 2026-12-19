@@ -267,7 +267,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
 
     private let nonce = "Xy7Qk2Ma"
 
-    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; set -F status-left "#{s/[#]([{]session_name.|S)/$S/:status-left}" \; selectw -t "=$M:$W";printf $F END;exec "${SHELL:-sh}" -l'"##
+    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};M=$S-mobile-Xy7Qk2Ma;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "#{window_id}");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in splitw@-h splitw@-v killp neww resizep@-Z next prev selectp@-t@+ "if@-F@#{?alternate_on,#{pane_in_mode},1}@copy-mode -e ; send -X -N 5 scroll-up" "if@-F@#{pane_in_mode}@send -X -N 5 scroll-down";do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null;tmux new -t =$S -s $M \; set destroy-unattached on \; set set-titles on \; set set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}" \; set -F status-left "#{s/[#]([{]session_name.|S)/$S/:status-left}" \; selectw -t "=$M:$W";printf $F END;exec "${SHELL:-sh}" -l'"##
 
     func testDirectLaunchCommandExactForDefaultSession() {
         XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce), directExpected)
@@ -328,7 +328,9 @@ final class TmuxGestureBindingsTests: XCTestCase {
             let inBand = try sharedBody(plainTmuxLaunchCommand(sessionName: name, restoreWindow: window, typed: false))
             let direct = try sharedBody(plainTmuxDirectLaunchCommand(sessionName: name, nonce: nonce,
                                                                      restoreWindow: window))
-            XCTAssertEqual(direct, inBand)
+            // Identical except the app session's id: the direct launch names it after
+            // the nonce (so the app can address it), the typed launch after its PID.
+            XCTAssertEqual(direct, inBand.replacingOccurrences(of: "M=$S-mobile-$$;", with: "M=$S-mobile-\(nonce);"))
             XCTAssertTrue(inBand.hasPrefix("M=$S-mobile-$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display"), inBand)
             let tail = #" \; selectw -t "=$M:$W""# + (window.map { #" \; selectw -t "=$M:\#($0)""# } ?? "")
             XCTAssertTrue(inBand.hasSuffix(tail), inBand)
@@ -421,5 +423,43 @@ final class TmuxGestureBindingsTests: XCTestCase {
         let tail = cmd[attachStart.lowerBound...]
         let attachEnd = try XCTUnwrap(tail.range(of: ";printf $F END")).lowerBound
         return String(cmd[start.lowerBound..<bindCall.lowerBound]) + String(cmd[attachStart.lowerBound..<attachEnd])
+    }
+
+    // MARK: - App session name (control channel addressing)
+
+    func testMobileSessionNameJoinsBaseInfixAndNonce() {
+        XCTAssertEqual(tmuxMobileSessionName(base: "work", nonce: "Ab12"), "work-mobile-Ab12")
+    }
+
+    func testDirectLaunchUsesTheMobileSessionName() {
+        let cmd = plainTmuxDirectLaunchCommand(sessionName: "work", nonce: "Ab12")
+        XCTAssertTrue(cmd.contains(";M=$S-mobile-Ab12;"), cmd)
+        XCTAssertFalse(cmd.contains("-mobile-$$"), cmd)
+    }
+
+    func testTypedLaunchKeepsThePIDName() {
+        XCTAssertTrue(plainTmuxLaunchCommand(sessionName: "work").contains(";M=$S-mobile-$$;"))
+    }
+
+    func testAttachedMobileSessionPicksTheOnlyAttachedOne() {
+        let listing = ["work 1", "work-mobile-Ab12 1", "work-mobile-old 0", "other-mobile-Zz 1"]
+        XCTAssertEqual(attachedMobileSession(in: listing, base: "work"), "work-mobile-Ab12")
+    }
+
+    func testAttachedMobileSessionNilWhenTwoAreAttached() {
+        XCTAssertNil(attachedMobileSession(in: ["work-mobile-a 1", "work-mobile-b 2"], base: "work"))
+    }
+
+    func testAttachedMobileSessionNilWhenNoneAttached() {
+        XCTAssertNil(attachedMobileSession(in: ["work 1", "work-mobile-a 0"], base: "work"))
+    }
+
+    func testAttachedMobileSessionIgnoresBarePrefixAndMalformedLines() {
+        XCTAssertNil(attachedMobileSession(in: ["work-mobile- 1", "work-mobile-a", "work-mobile-a x"], base: "work"))
+    }
+
+    /// A base that is a prefix of another base must not match the other's app session.
+    func testAttachedMobileSessionDoesNotMatchLongerBase() {
+        XCTAssertNil(attachedMobileSession(in: ["work2-mobile-a 1"], base: "work"))
     }
 }
