@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /// The plain-tmux action a hardware-keyboard window/pane shortcut drives, or nil when
-/// it drives none. The App sends the action's private bound sequence through the same
-/// path the gestures use (`PlainTmuxController`).
+/// it drives none. The App sends the action's control command through the same path the
+/// gestures use (`PlainTmuxController`).
 ///
 /// Only active while plain tmux is attached: with no tmux (raw shell, tmux opted out or
 /// missing) every shortcut maps to nil, so it does nothing, as before.
@@ -14,7 +14,7 @@
 /// `splitHorizontal` ("Split Down", `⇧⌘D`, `⌘-`) puts it below (`split-window -v`).
 ///
 /// Every command with `requiresTmux` maps to an action here (the catalog lists no window
-/// or pane shortcut without a private binding). Non-tmux commands (paste, settings, ...)
+/// or pane shortcut without a `TmuxAction`). Non-tmux commands (paste, settings, ...)
 /// are always nil here; the App handles them itself.
 public func keyboardTmuxAction(for command: KeyboardCommand,
                                plainTmuxAttached: Bool) -> TmuxAction? {

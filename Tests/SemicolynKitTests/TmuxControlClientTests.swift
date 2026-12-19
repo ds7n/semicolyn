@@ -111,17 +111,3 @@ final class TmuxControlClientTests: XCTestCase {
         XCTAssertEqual(out.completions.map(\.command), ["new"])
     }
 }
-
-final class TmuxWindowStepTests: XCTestCase {
-    func testDeltaMapsToStep() {
-        XCTAssertEqual(TmuxWindowStep(delta: 1), .next)
-        XCTAssertEqual(TmuxWindowStep(delta: 0), .next)        // boundary
-        XCTAssertEqual(TmuxWindowStep(delta: -1), .previous)   // boundary - 1
-        XCTAssertEqual(TmuxWindowStep(delta: -5), .previous)
-    }
-
-    func testCommandTargetsTheSessionExactly() {
-        XCTAssertEqual(TmuxWindowStep.next.command(session: "semicolyn-mobile-Xy7"), "next-window -t =semicolyn-mobile-Xy7")
-        XCTAssertEqual(TmuxWindowStep.previous.command(session: "s"), "previous-window -t =s")
-    }
-}

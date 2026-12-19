@@ -39,28 +39,28 @@ final class KeyboardTmuxActionTests: XCTestCase {
     func testCommandDAndPipeSplitSideBySide() {
         XCTAssertEqual(action("d"), .splitHorizontal)
         XCTAssertEqual(action("|"), .splitHorizontal)
-        XCTAssertEqual(TmuxAction.splitHorizontal.command, "splitw -h")
+        XCTAssertEqual(TmuxAction.splitHorizontal.controlCommand(session: "s"), "split-window -h -t =s:")
     }
 
     func testShiftCommandDAndMinusSplitBelow() {
         XCTAssertEqual(action("d", shift: true), .splitVertical)
         XCTAssertEqual(action("-"), .splitVertical)
-        XCTAssertEqual(TmuxAction.splitVertical.command, "splitw -v")
+        XCTAssertEqual(TmuxAction.splitVertical.controlCommand(session: "s"), "split-window -v -t =s:")
     }
 
-    /// The exact bytes each mapped shortcut writes (the action's private sequence).
-    func testMappedShortcutsWriteExactSequences() {
-        XCTAssertEqual(action("t")?.gestureSequence, Array("\u{1b}[9903~".utf8))
-        XCTAssertEqual(action("]", shift: true)?.gestureSequence, Array("\u{1b}[9905~".utf8))
-        XCTAssertEqual(action("[", shift: true)?.gestureSequence, Array("\u{1b}[9906~".utf8))
-        XCTAssertEqual(action("]")?.gestureSequence, Array("\u{1b}[9907~".utf8))
-        XCTAssertEqual(action("d")?.gestureSequence, Array("\u{1b}[9900~".utf8))
-        XCTAssertEqual(action("-")?.gestureSequence, Array("\u{1b}[9901~".utf8))
+    /// The exact command each mapped shortcut sends (aimed at the app's session).
+    func testMappedShortcutsSendExactCommands() {
+        XCTAssertEqual(action("t")?.controlCommand(session: "w-mobile-1"), "new-window -t =w-mobile-1:")
+        XCTAssertEqual(action("]", shift: true)?.controlCommand(session: "w-mobile-1"), "next-window -t =w-mobile-1")
+        XCTAssertEqual(action("[", shift: true)?.controlCommand(session: "w-mobile-1"), "previous-window -t =w-mobile-1")
+        XCTAssertEqual(action("]")?.controlCommand(session: "w-mobile-1"), "select-pane -t =w-mobile-1:.+")
+        XCTAssertEqual(action("d")?.controlCommand(session: "w-mobile-1"), "split-window -h -t =w-mobile-1:")
+        XCTAssertEqual(action("-")?.controlCommand(session: "w-mobile-1"), "split-window -v -t =w-mobile-1:")
     }
 
     // MARK: - Every tmux shortcut in the catalog has an action
 
-    /// A shortcut that needs tmux must map to a private binding, and one that does not
+    /// A shortcut that needs tmux must map to an action, and one that does not
     /// must map to none: a listed shortcut that did nothing is what this guards.
     func testRequiresTmuxMatchesHavingABoundAction() {
         for spec in KeyboardCommandCatalog.all {
