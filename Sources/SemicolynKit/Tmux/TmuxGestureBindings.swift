@@ -119,9 +119,37 @@ public func isValidTmuxWindowID(_ id: String) -> Bool {
     return scalars.dropFirst().allSatisfy { $0 >= "0" && $0 <= "9" }
 }
 
-/// Between the base session's name and the launching shell's PID in the session the app
+/// Between the base session's name and the app session's id in the session the app
 /// attaches to (`main-mobile-4182`); `tmux ls` on the desktop shows it while attached.
+/// The id is the launching shell's PID for the typed launch, and the connection's
+/// launch nonce for the direct launch (so the app knows the name, for the control
+/// channel).
 public let tmuxMobileSessionInfix = "-mobile-"
+
+/// The app session's name for a direct launch: `<base>-mobile-<nonce>`.
+/// - Precondition: `base` passed `isValidTmuxSessionName`, `nonce` passed
+///   `isValidMoshLaunchNonce`.
+public func tmuxMobileSessionName(base: String, nonce: String) -> String {
+    precondition(isValidTmuxSessionName(base), "tmuxMobileSessionName: invalid base")
+    precondition(isValidMoshLaunchNonce(nonce), "tmuxMobileSessionName: invalid nonce")
+    return base + tmuxMobileSessionInfix + nonce
+}
+
+/// The one attached app session of `base` in a `list-sessions -F
+/// '#{session_name} #{session_attached}'` listing, or nil when there is none or more
+/// than one (ambiguous: another device is attached too). For a cold resume, where
+/// the launch nonce is no longer known.
+public func attachedMobileSession(in listing: [String], base: String) -> String? {
+    let prefix = base + tmuxMobileSessionInfix
+    let matches = listing.compactMap { line -> String? in
+        let parts = line.split(separator: " ")
+        guard parts.count == 2, let attached = Int(parts[1]), attached > 0 else { return nil }
+        let name = String(parts[0])
+        guard name.hasPrefix(prefix), name.count > prefix.count else { return nil }
+        return name
+    }
+    return matches.count == 1 ? matches[0] : nil
+}
 
 /// The tmux format for a window's id (`@14`).
 private let tmuxWindowIDFormat = "#{window_id}"
@@ -271,7 +299,7 @@ public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
     precondition(isValidMoshLaunchNonce(nonce),
                  "plainTmuxDirectLaunchCommand: nonce must pass isValidMoshLaunchNonce")
     let loginShell = #"exec "${SHELL:-sh}" -l"#
-    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript());\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0], showsBaseName: true));printf $F END;\#(loginShell)'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxBindingsScript(mobileID: nonce));\#(plainTmuxAttach(selecting: plainTmuxAttachTargets(restoreWindow: restoreWindow)[0], showsBaseName: true));printf $F END;\#(loginShell)'"#
 }
 
 /// The launch body shared by both launch variants: name the app's session `M`, create
@@ -284,12 +312,12 @@ public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String,
 /// (double-quoted when it has a space or `#`), and `IFS=@` splits `$c` back into those
 /// arguments at the `bind`, so an argument may itself contain spaces (the scroll
 /// bindings' inner command string). `set -f` keeps the `?` in a format from globbing.
-private func plainTmuxBindingsScript() -> String {
+private func plainTmuxBindingsScript(mobileID: String = "$$") -> String {
     let commands = TmuxAction.allCases
         .map { action -> String in
             let word = action.arguments.joined(separator: "@")
             return word.contains(" ") || word.contains("#") ? "\"\(word)\"" : word
         }
         .joined(separator: " ")
-    return #"M=$S\#(tmuxMobileSessionInfix)$$;tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
+    return #"M=$S\#(tmuxMobileSessionInfix)\#(mobileID);tmux new -d -s $S 2>/dev/null;W=$(tmux display -p -t =$S: "\#(tmuxWindowIDFormat)");E=$(printf "\033");Q=$(printf "\047");N=$(printf "\nx");N=${N%x};set --;IFS=@;set -f;i=0;U=$N$(tmux show -s user-keys)&&for c in \#(commands);do k=$((9900+i));for n in $((900+i)) $((800+i));do K="${N}user-keys[$n] ";v=;case "$U" in *"$K"*)v=${U#*"$K"};v=${v%%"$N"*};;esac;case "$v" in ""|"$Q$Q"|*"[$k~"|*"[$k~\"")set -- "$@" set -s "user-keys[$n]" "$E[$k~" \; bind -n "User$n" $c \;;break;;esac;done;i=$((i+1));done;[ $# -gt 0 ]&&tmux "$@" 2>/dev/null"#
 }
