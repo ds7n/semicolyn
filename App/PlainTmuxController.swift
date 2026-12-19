@@ -16,14 +16,19 @@ final class PlainTmuxController {
     /// ONE call: tmux only matches a sequence whose bytes arrive together.
     private let sendInput: ([UInt8]) -> Void
     private let sessionName: String
+    /// SPIKE: sends a window switch over the tmux control channel; returns false when
+    /// the channel is not ready (the in-band sequence is used instead).
+    private let switchWindowViaControl: (Bool) -> Bool
 
     /// - Parameters:
     ///   - sessionName: validated by the caller (`isValidTmuxSessionName`) before the
     ///     launch command is ever sent; stored as-is.
     ///   - sendInput: raw-byte write to the connected transport.
-    init(sessionName: String, sendInput: @escaping ([UInt8]) -> Void) {
+    init(sessionName: String, sendInput: @escaping ([UInt8]) -> Void,
+         switchWindowViaControl: @escaping (Bool) -> Bool = { _ in false }) {
         self.sessionName = sessionName
         self.sendInput = sendInput
+        self.switchWindowViaControl = switchWindowViaControl
     }
 
     /// The launch command for a session. Static, so usable before a controller exists
@@ -100,6 +105,10 @@ final class PlainTmuxController {
     /// Finger-drag / edge-swipe window switch (relative: next/previous window).
     func onSwitchWindow(delta: Int) {
         let action: TmuxAction = delta >= 0 ? .nextWindow : .previousWindow
+        if switchWindowViaControl(delta >= 0) {
+            DebugLog.shared.log(.tmux, "plainTmux:switchWindow delta=\(delta) route=control")
+            return
+        }
         sendAction(action)
         DebugLog.shared.log(.tmux, "plainTmux:switchWindow delta=\(delta) action=\(action)")
     }
