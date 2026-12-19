@@ -132,7 +132,7 @@ public struct AccessibilityScrollPlan: Equatable, Sendable {
 
 /// The step for Scroll up / down, about half a screen: under tmux with its mouse option off,
 /// whole 5-line copy-mode steps (never more than half the viewport, at least one, at most
-/// the two `plainTmuxScrollBytes` allows); under tmux with the mouse on, wheel events of five
+/// the two `tmuxScrollCommands` allows); under tmux with the mouse on, wheel events of five
 /// lines each, `ceil(halfRows / 5)` and at least one; a full-screen program with mouse
 /// reporting gets `halfRows` single-line wheel events, one without it `halfRows` arrows.
 /// The wheel is reported at the cursor cell (the active pane), clamped to the grid, never at
