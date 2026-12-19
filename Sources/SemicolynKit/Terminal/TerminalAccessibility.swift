@@ -113,7 +113,7 @@ public func accessibilityScreenSelection(topRow: Int, rows: Int,
 
 /// How one VoiceOver Scroll up / down step reaches the screen.
 public enum AccessibilityScrollRoute: Equatable, Sendable {
-    /// tmux copy mode through the private scroll bindings; `steps` sequences of five lines.
+    /// tmux copy mode over the control connection; `steps` commands of five lines.
     case tmuxBinding
     /// SGR wheel events, one line (or one tmux step of five) each.
     case wheel
@@ -131,7 +131,7 @@ public struct AccessibilityScrollPlan: Equatable, Sendable {
 }
 
 /// The step for Scroll up / down, about half a screen: under tmux with its mouse option off,
-/// whole 5-line binding sequences (never more than half the viewport, at least one, at most
+/// whole 5-line copy-mode steps (never more than half the viewport, at least one, at most
 /// the two `plainTmuxScrollBytes` allows); under tmux with the mouse on, wheel events of five
 /// lines each, `ceil(halfRows / 5)` and at least one; a full-screen program with mouse
 /// reporting gets `halfRows` single-line wheel events, one without it `halfRows` arrows.
