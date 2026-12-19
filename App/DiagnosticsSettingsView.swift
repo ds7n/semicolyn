@@ -16,6 +16,8 @@ struct DiagnosticsContent: View {
     static let showDebugPanelKey = "diagnostics.showDebugPanel"
     @AppStorage(Self.loggingEnabledKey) private var loggingEnabled = false
     @AppStorage(Self.showDebugPanelKey) private var showDebugPanel = false
+    /// SPIKE gate (`TmuxControlChannel`): independent of logging.
+    @AppStorage(TmuxControlChannel.gateKey) private var tmuxControlChannel = false
 
     @AppStorage(RemoteLogConfig.enabledKey) private var remoteEnabled = false
     // Edited here, saved to the sealed `LogServerStore` by `destinationChanged`.
@@ -113,6 +115,13 @@ struct DiagnosticsContent: View {
                     }
             } footer: {
                 Text("When off, nothing is recorded. Turn on, then choose where logs go below.")
+            }
+
+            Section {
+                Toggle("Experimental: tmux control channel", isOn: $tmuxControlChannel)
+            } footer: {
+                Text("Mosh with tmux only. Opens a second SSH connection running tmux control mode "
+                     + "and switches windows through it. Takes effect on the next connect or resume.")
             }
 
             // Everything below depends on the master switch: gray it all out (non-interactive
