@@ -159,3 +159,70 @@ async fn exec_nonzero_exit_reports_real_code() {
     // Proves we surface the server's real exit code, not a hardcoded constant.
     assert_eq!(col.exit().unwrap().exit_status, Some(7));
 }
+
+// ---- open_exec_raw (no PTY): the transport for `tmux -C` control mode ----
+
+#[tokio::test]
+async fn raw_exec_keeps_bare_lf_line_endings() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let conn = connect_and_auth(addr).await;
+    let col = Collector::new();
+    let _session = conn
+        .open_exec_raw("printf 'a\\nb\\n'".into(), Arc::new(col.clone()))
+        .await
+        .expect("open raw exec");
+    assert!(
+        wait_until(|| col.exit().is_some()).await,
+        "raw exec did not close"
+    );
+    // A PTY would rewrite these as "a\r\nb\r\n"; raw exec must pass bytes through.
+    assert_eq!(col.text(), "a\nb\n");
+}
+
+#[tokio::test]
+async fn raw_exec_discards_stderr() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let conn = connect_and_auth(addr).await;
+    let col = Collector::new();
+    let _session = conn
+        .open_exec_raw(
+            "sh -c 'echo out; echo err 1>&2; exit 3'".into(),
+            Arc::new(col.clone()),
+        )
+        .await
+        .expect("open raw exec");
+    assert!(
+        wait_until(|| col.exit().is_some()).await,
+        "raw exec did not close"
+    );
+    assert_eq!(col.text(), "out\n");
+    assert_eq!(col.exit().unwrap().exit_status, Some(3));
+}
+
+#[tokio::test]
+async fn raw_exec_stdin_round_trips_without_echo() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let conn = connect_and_auth(addr).await;
+    let col = Collector::new();
+    let session = conn
+        .open_exec_raw("head -n 1".into(), Arc::new(col.clone()))
+        .await
+        .expect("open raw exec");
+    session.write(b"hello\n".to_vec()).await.expect("write");
+    assert!(
+        wait_until(|| col.exit().is_some()).await,
+        "raw exec did not close"
+    );
+    // A PTY would echo the input and add CR ("hello\r\nhello\r\n").
+    assert_eq!(col.text(), "hello\n");
+    assert_eq!(col.exit().unwrap().exit_status, Some(0));
+}
