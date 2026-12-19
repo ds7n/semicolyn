@@ -2062,7 +2062,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// failed to open: reconnect after a short pause, at most 5 times in a row until
     /// one reaches ready. A gesture still forces one more try (`performTmux`).
     private func tmuxControlClosed() {
-        guard state == .shell, !moshSuspendedForResume else { return }
+        // No tmux on screen (missing, detached, degraded): nothing to reconnect for.
+        guard state == .shell, !moshSuspendedForResume, plainTmux != nil else { return }
         guard tmuxControlRestartAttempts < 5 else {
             DebugLog.shared.log(.tmux, "ctl:reconnect gave up attempts=\(tmuxControlRestartAttempts)")
             return
