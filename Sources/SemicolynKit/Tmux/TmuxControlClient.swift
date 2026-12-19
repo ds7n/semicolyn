@@ -109,3 +109,20 @@ public struct TmuxControlClient: Sendable {
         return out
     }
 }
+
+/// A one-step window switch sent over the control channel.
+public enum TmuxWindowStep: Equatable, Sendable {
+    case next
+    case previous
+
+    /// The step for a swipe delta: non-negative moves forward.
+    public init(delta: Int) {
+        self = delta >= 0 ? .next : .previous
+    }
+
+    /// The tmux command that takes this step in `session`, targeted exactly (`=`)
+    /// so a session whose name is a prefix of another is never hit by mistake.
+    public func command(session: String) -> String {
+        (self == .next ? "next-window" : "previous-window") + " -t =\(session)"
+    }
+}

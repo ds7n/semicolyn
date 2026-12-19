@@ -274,10 +274,11 @@ final class TmuxGestureBindingsTests: XCTestCase {
     }
 
     /// Not typed (it rides the SSH exec as mosh-server's command), but pinned so any
-    /// change to the script is deliberate: 1074 + name length + nonce length.
+    /// change to the script is deliberate: 1141 + name length + 2 x nonce length
+    /// (the nonce names the NOTMUX marker and the app session).
     func testDirectLaunchCommandLengthIsFixedOverheadPlusName() {
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1160)
-        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1152)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce).utf8.count, 1166)
+        XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "a", nonce: nonce).utf8.count, 1158)
     }
 
     func testDirectLaunchCommandEmbedsSessionName() {
@@ -373,7 +374,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
         let other = plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Q")
         XCTAssertTrue(other.contains(#"printf "SEMICOLYN_%s_%s\n" NOTMUX Q;"#))
         XCTAssertEqual(other.filter { $0 == "'" }.count, 2)
-        XCTAssertEqual(other.utf8.count, 1153)   // 1143 + 9 + 1
+        XCTAssertEqual(other.utf8.count, 1152)   // 1141 + 9 + 2 x 1
     }
 
     // MARK: - End marker scanner

@@ -81,10 +81,9 @@ final class TmuxControlChannel {
 
     /// Sends a window switch to the app session. Returns false when not ready, so
     /// the caller uses the in-band path.
-    func switchWindow(next: Bool) -> Bool {
+    func switchWindow(_ step: TmuxWindowStep) -> Bool {
         guard let mobileSession else { return false }
-        let command = (next ? "next-window" : "previous-window") + " -t =\(mobileSession)"
-        guard send(command) != nil else { return false }
+        guard send(step.command(session: mobileSession)) != nil else { return false }
         lastSwitchAt = Self.now()
         return true
     }
