@@ -58,7 +58,7 @@ final class TmuxControlChannel {
         startedAt = since
         sink.onBytes = { [weak self] bytes in self?.handle(bytes) }
         sink.onExit = { [weak self] exit in self?.handleClosed(exit) }
-        let command = "tmux -C attach -t =\(baseSession) \\; refresh-client -f no-output,ignore-size"
+        let command = "tmux -C attach -f no-output,ignore-size -t =\(baseSession)"
         do {
             let opened = try await conn.openExecRaw(command: command, output: sink)
             session = opened
