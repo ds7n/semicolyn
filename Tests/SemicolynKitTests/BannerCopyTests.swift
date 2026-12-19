@@ -174,10 +174,13 @@ final class OtherBannerTests: XCTestCase {
         XCTAssertEqual(lostSessionNotice(tmuxSessionName: nil).text,
                        "Your previous session was no longer running, so this is a new one. "
                        + "Anything that was running in it is gone.")
-        XCTAssertEqual(lostSessionNotice(tmuxSessionName: "main").text,
-                       "Your previous session was no longer running, so this is a new connection, "
-                       + "attached to tmux session main.")
+        XCTAssertEqual(lostSessionNotice(tmuxSessionName: nil).severity, .warning)
         XCTAssertEqual(lostSessionNotice(tmuxSessionName: nil).autoDismissAfter, 15)
+        // tmux kept the work: a neutral note, up long enough to read.
+        let kept = lostSessionNotice(tmuxSessionName: "main")
+        XCTAssertEqual(kept.text, "Reconnected to tmux session main.")
+        XCTAssertEqual(kept.severity, .neutral)
+        XCTAssertEqual(kept.autoDismissAfter, 4)
     }
 }
 

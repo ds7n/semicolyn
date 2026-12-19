@@ -464,3 +464,32 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertNil(attachedMobileSession(in: ["work2-mobile-a 1"], base: "work"))
     }
 }
+
+final class StaleMobileSessionCleanupTests: XCTestCase {
+    /// Pinned exactly: the script was run against stub tmux/ps (kills only the
+    /// ancestor named mosh-server, then the session) before being pinned here.
+    func testCommandForAnAppSessionIsExact() {
+        XCTAssertEqual(staleMobileSessionCleanupCommand(mobileSession: "work-mobile-Xy7Qk2Ma"),
+                       ##"sh -c 'M=work-mobile-Xy7Qk2Ma;K=;for p in $(tmux list-clients -t "=$M" -F "#{client_pid}" 2>/dev/null);do s=$(ps -o ppid= -p "$p" 2>/dev/null);m=$(ps -o ppid= -p $s 2>/dev/null);[ "$(ps -o comm= -p $m 2>/dev/null)" = mosh-server ]&&kill $m&&K="$K $m";done;tmux kill-session -t "=$M" 2>/dev/null;echo "SEMICOLYN_CLEANUP ${K:-none}"'"##)
+    }
+
+    func testOnlyAppSessionsAreEverTargeted() {
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "work"))            // the user's own session
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "-mobile-Xy7Qk2Ma"))  // no base
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "work-mobile-"))    // no nonce
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "work-mobile-a'b")) // would break the quoting
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: ""))
+        XCTAssertNotNil(staleMobileSessionCleanupCommand(mobileSession: "s-mobile-Q"))     // shortest valid
+    }
+
+    func testNameRoundTripsThroughTheResumeRecord() throws {
+        let r = ResumableSession(sessionID: UUID(), hostID: UUID(), transport: .mosh, host: "h", port: 60001,
+                                 tmuxSessionName: "work", tmuxMobileSessionName: "work-mobile-Xy7Qk2Ma",
+                                 lastConnectedAt: Date(timeIntervalSince1970: 0))
+        let back = try JSONDecoder().decode(ResumableSession.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(back.tmuxMobileSessionName, "work-mobile-Xy7Qk2Ma")
+        // A record saved by an older build has no such field.
+        let old = #"{"sessionID":"\#(UUID().uuidString)","hostID":"\#(UUID().uuidString)","transport":"mosh","host":"h","port":1,"lastConnectedAt":0}"#
+        XCTAssertNil(try JSONDecoder().decode(ResumableSession.self, from: Data(old.utf8)).tmuxMobileSessionName)
+    }
+}

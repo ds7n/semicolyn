@@ -17,6 +17,9 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     /// The tmux session name if the session ran plain tmux, so a reconnect relaunches
     /// tmux on the same session and reattaches its windows and panes; nil otherwise.
     public let tmuxSessionName: String?
+    /// The app's own tmux session for this connection (`<base>-mobile-<nonce>`), so a
+    /// connection that cannot be resumed can retire it; nil when unknown.
+    public let tmuxMobileSessionName: String?
     /// Timestamp for most-recent ordering. NOT used for expiry (records clear on
     /// failure, not on a timer).
     public let lastConnectedAt: Date
@@ -27,19 +30,21 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     public let isRetired: Bool
 
     public init(sessionID: UUID, hostID: UUID, transport: Transport, host: String,
-                port: Int, tmuxSessionName: String?, lastConnectedAt: Date) {
+                port: Int, tmuxSessionName: String?, tmuxMobileSessionName: String? = nil,
+                lastConnectedAt: Date) {
         self.sessionID = sessionID
         self.hostID = hostID
         self.transport = transport
         self.host = host
         self.port = port
         self.tmuxSessionName = tmuxSessionName
+        self.tmuxMobileSessionName = tmuxMobileSessionName
         self.lastConnectedAt = lastConnectedAt
         self.isRetired = false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, hostID, transport, host, port, tmuxSessionName, lastConnectedAt
+        case sessionID, hostID, transport, host, port, tmuxSessionName, tmuxMobileSessionName, lastConnectedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -52,6 +57,7 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         host = try c.decode(String.self, forKey: .host)
         port = try c.decode(Int.self, forKey: .port)
         tmuxSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxSessionName)
+        tmuxMobileSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxMobileSessionName)
         lastConnectedAt = try c.decode(Date.self, forKey: .lastConnectedAt)
     }
 }

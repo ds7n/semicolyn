@@ -410,7 +410,14 @@ struct SessionView: View {
         // trace can tell a predictor flush apart from other background causes and
         // match it to a user report of foregrounding/backgrounding.
         .onChange(of: scenePhase) { oldPhase, phase in
-            let didFlush = phase == .background
+            // Save on the way OUT of active, not only on background: a force-quit from
+            // the app switcher kills the app within milliseconds of `.background`, before
+            // Mosh's state is captured (device 2026-12-19: two resumes with no saved
+            // state). The switcher opening makes the app `.inactive` first, which leaves
+            // time to finish. Cost: Control Center / Notification Center / a call also
+            // pass through `.inactive`, and the session re-homes when they close.
+            // Suspend is idempotent (no live Mosh session → no-op).
+            let didFlush = phase == .background || (phase == .inactive && oldPhase == .active)
             if didFlush {
                 vm.flushPredictor()
                 vm.suspendMoshForBackground()
