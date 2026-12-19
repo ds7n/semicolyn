@@ -180,7 +180,7 @@ final class OtherBannerTests: XCTestCase {
         let kept = lostSessionNotice(tmuxSessionName: "main")
         XCTAssertEqual(kept.text, "Reconnected to tmux session main.")
         XCTAssertEqual(kept.severity, .neutral)
-        XCTAssertEqual(kept.autoDismissAfter, 4)
+        XCTAssertEqual(kept.autoDismissAfter ?? 0, 2 + 33.0 / 14, accuracy: 1e-9)   // 33 chars, read time
     }
 }
 
