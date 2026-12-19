@@ -18,14 +18,14 @@ final class PlainTmuxController {
     private let sessionName: String
     /// SPIKE: sends a window switch over the tmux control channel; returns false when
     /// the channel is not ready (the in-band sequence is used instead).
-    private let switchWindowViaControl: (Bool) -> Bool
+    private let switchWindowViaControl: (TmuxWindowStep) -> Bool
 
     /// - Parameters:
     ///   - sessionName: validated by the caller (`isValidTmuxSessionName`) before the
     ///     launch command is ever sent; stored as-is.
     ///   - sendInput: raw-byte write to the connected transport.
     init(sessionName: String, sendInput: @escaping ([UInt8]) -> Void,
-         switchWindowViaControl: @escaping (Bool) -> Bool = { _ in false }) {
+         switchWindowViaControl: @escaping (TmuxWindowStep) -> Bool = { _ in false }) {
         self.sessionName = sessionName
         self.sendInput = sendInput
         self.switchWindowViaControl = switchWindowViaControl
@@ -105,7 +105,7 @@ final class PlainTmuxController {
     /// Finger-drag / edge-swipe window switch (relative: next/previous window).
     func onSwitchWindow(delta: Int) {
         let action: TmuxAction = delta >= 0 ? .nextWindow : .previousWindow
-        if switchWindowViaControl(delta >= 0) {
+        if switchWindowViaControl(TmuxWindowStep(delta: delta)) {
             DebugLog.shared.log(.tmux, "plainTmux:switchWindow delta=\(delta) route=control")
             return
         }

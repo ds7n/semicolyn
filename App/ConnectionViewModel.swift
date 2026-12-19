@@ -2620,9 +2620,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // directly: `rawWriter` is only set on the SSH paths, so on Mosh it is nil
             // and gestures would be silently dropped (device bug 2026-09-06).
             sendInput: { [weak self] bytes in self?.sendTerminalInput(bytes) },
-            switchWindowViaControl: { [weak self] next in
+            switchWindowViaControl: { [weak self] step in
                 guard let control = self?.tmuxControl, control.isReady else { return false }
-                return control.switchWindow(next: next)
+                return control.switchWindow(step)
             })
         DebugLog.shared.log(.tmux, "plainTmux: controller installed session=\(name)")
         updateLearningPause()   // tmux now decides the pause from its title
