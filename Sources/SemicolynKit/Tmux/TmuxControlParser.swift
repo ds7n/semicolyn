@@ -92,9 +92,9 @@ public struct TmuxControlParser: Sendable {
 
     private mutating func handle(line: String) -> TmuxControlEvent? {
         if var open = block {
-            if let (isError, suffix) = Self.blockEnd(line), suffix == open.guardSuffix {
+            if let end = Self.blockEnd(line), end.suffix == open.guardSuffix {
                 block = nil
-                return .reply(TmuxControlReply(number: open.number, isError: isError, lines: open.lines))
+                return .reply(TmuxControlReply(number: open.number, isError: end.isError, lines: open.lines))
             }
             open.lines.append(line)
             block = open
@@ -112,7 +112,7 @@ public struct TmuxControlParser: Sendable {
     }
 
     /// `%end <suffix>` or `%error <suffix>` -> (isError, suffix).
-    private static func blockEnd(_ line: String) -> (Bool, String)? {
+    private static func blockEnd(_ line: String) -> (isError: Bool, suffix: String)? {
         if line.hasPrefix("%end ") { return (false, String(line.dropFirst("%end ".count))) }
         if line.hasPrefix("%error ") { return (true, String(line.dropFirst("%error ".count))) }
         return nil
