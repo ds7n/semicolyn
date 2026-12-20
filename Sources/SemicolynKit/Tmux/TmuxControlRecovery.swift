@@ -41,9 +41,11 @@ public func tmuxControlReplyCheck(oldestSentAt: TimeInterval?, now: TimeInterval
 public enum TmuxControlLoss: Equatable, Sendable {
     /// Its exec ended: tmux exited (`%exit`, the server went away), the SSH channel or
     /// connection failed, or the server refused the exec. `stderrTail` is the end of
-    /// what `tmux -C attach` wrote to stderr (server text: log it only through
-    /// `logServerText`).
-    case closed(exitStatus: UInt32?, stderrTail: String?)
+    /// what `tmux -C attach` wrote to stderr; `preReadyOutput` is the start of what it
+    /// wrote to stdout before the channel was ready (at most
+    /// `tmuxControlPreReadyCaptureBytes`), nil once it was ready. Both are server text:
+    /// log them only through `logServerText`.
+    case closed(exitStatus: UInt32?, stderrTail: String?, preReadyOutput: String? = nil)
     /// The exec channel, or the fresh SSH connection under it, could not be opened.
     case openFailed
     /// A fresh control connection's sign-in was refused, or the user cancelled it.
@@ -73,12 +75,23 @@ public enum TmuxControlUnavailableReason: Equatable, Sendable {
     case tmuxTooOld
 }
 
-/// Whether `stderrTail` (from `tmux -C attach -f no-output,ignore-size`) says this tmux
-/// does not know the attach command's `-f`: tmux before 3.2 fails to parse it, prints
-/// `usage: attach-session ...` and exits. Other attach failures (no server yet, no
-/// such session) can clear up, so they do not count.
-public func tmuxControlAttachUnsupported(stderrTail: String?) -> Bool {
-    stderrTail?.contains("usage: attach-session") ?? false
+/// The most stdout bytes the control channel keeps from before it is ready, for
+/// `tmuxControlAttachUnsupported`. tmux's usage line is under 100 bytes and comes
+/// first, so 1 KiB holds it while a chatty server cannot grow memory.
+public let tmuxControlPreReadyCaptureBytes = 1024
+
+/// Whether what `tmux -C attach -f no-output,ignore-size` wrote says this tmux does not
+/// know the attach command's `-f`: tmux before 3.2 fails to parse it, prints a line
+/// starting `usage: attach-session` and exits. tmux 3.2 and later write it to stderr;
+/// 3.0 and 3.1 write a control client's errors to stdout, so `preReadyOutput` (stdout
+/// from before ready) is checked too. Only a line that starts with the usage text
+/// counts (control-mode notifications start with `%`). Other attach failures (no
+/// server yet, no such session) can clear up, so they do not count.
+public func tmuxControlAttachUnsupported(stderrTail: String?, preReadyOutput: String? = nil) -> Bool {
+    [stderrTail, preReadyOutput].contains { text in
+        guard let text else { return false }
+        return text.split(whereSeparator: \.isNewline).contains { $0.hasPrefix("usage: attach-session") }
+    }
 }
 
 /// When the control channel reconnects after a loss, and when it stops trying.
@@ -199,7 +212,9 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
         switch loss {
         case .signInFailed: return .signInFailed
         case .appSessionUnknown: return .appSessionUnknown
-        case .closed(_, let tail) where tmuxControlAttachUnsupported(stderrTail: tail): return .tmuxTooOld
+        case .closed(_, let tail, let output)
+            where tmuxControlAttachUnsupported(stderrTail: tail, preReadyOutput: output):
+            return .tmuxTooOld
         case .closed, .openFailed, .readyTimeout, .replyTimeout: return nil
         }
     }

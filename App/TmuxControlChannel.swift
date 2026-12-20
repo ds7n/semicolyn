@@ -53,6 +53,10 @@ final class TmuxControlChannel {
     private var discoveryID: Int?
     private var sessionIDQueryID: Int?
     private var sessionIDRetries = 0
+    /// The start of this instance's stdout until it is ready, so a close before ready
+    /// can tell an old tmux's usage error (3.0 and 3.1 print it to stdout) from other
+    /// failures (`tmuxControlAttachUnsupported`).
+    private var preReadyOutput = BoundedByteCapture(limit: tmuxControlPreReadyCaptureBytes)
     private var sessionIDRetry: Task<Void, Never>?
     private var readyTimer: Task<Void, Never>?
     private var replyTimer: Task<Void, Never>?
@@ -111,6 +115,7 @@ final class TmuxControlChannel {
         self.origin = origin
         startedAt = since
         sessionIDRetries = 0
+        preReadyOutput = BoundedByteCapture(limit: tmuxControlPreReadyCaptureBytes)
         isRunning = true
         let sink = ControlSink()
         sink.onBytes = { [weak self] bytes in self?.handle(bytes, instance: instance) }
@@ -316,6 +321,7 @@ final class TmuxControlChannel {
 
     private func handle(_ bytes: [UInt8], instance: UInt64) {
         guard instance == generation else { return }
+        if !isReady { preReadyOutput.append(bytes) }
         let out = client.feed(bytes)
         if out.becameReady { onProbeAnswered() }
         for done in out.completions {
@@ -404,7 +410,11 @@ final class TmuxControlChannel {
             return
         }
         DebugLog.shared.log(.tmux, "ctl:closed status=\(exit.exitStatus.map { "\($0)" } ?? "none") error=\(exit.error.map(logServerText) ?? "none") stderr=\(exit.stderrTail.map(logServerText) ?? "none")")
-        lose(.closed(exitStatus: exit.exitStatus, stderrTail: exit.stderrTail))
+        let output = isReady ? nil : String(decoding: preReadyOutput.bytes, as: UTF8.self)
+        if let output, !output.isEmpty {
+            DebugLog.shared.log(.tmux, "ctl:closed before ready stdout=\(logServerText(output))")
+        }
+        lose(.closed(exitStatus: exit.exitStatus, stderrTail: exit.stderrTail, preReadyOutput: output))
     }
 }
 

@@ -48,6 +48,46 @@ final class TmuxControlRecoveryTests: XCTestCase {
         XCTAssertFalse(tmuxControlAttachUnsupported(stderrTail: nil))
     }
 
+    /// tmux 3.0 and 3.1 have no `attach -f` and print a control client's parse error
+    /// to stdout, with the pre-3.2 usage text (no `[-f flags]`).
+    private let preThreeTwoStdout = "usage: attach-session [-dErx] [-c working-directory] [-t target-session]\n"
+
+    func testUsageErrorOnPreReadyStdoutMeansAttachUnsupported() {
+        XCTAssertTrue(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: preThreeTwoStdout))
+        XCTAssertTrue(tmuxControlAttachUnsupported(stderrTail: "", preReadyOutput: preThreeTwoStdout))
+    }
+
+    func testUsageErrorInsideAReplyBlockOnStdoutCounts() {
+        let wrapped = "%begin 1700000000 1 0\n" + preThreeTwoStdout + "%error 1700000000 1 0\n"
+        XCTAssertTrue(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: wrapped))
+    }
+
+    func testUsageErrorWithCRLFOnStdoutCounts() {
+        XCTAssertTrue(tmuxControlAttachUnsupported(
+            stderrTail: nil, preReadyOutput: "usage: attach-session [-dErx] [-t target-session]\r\n"))
+    }
+
+    func testOtherPreReadyStdoutIsNotUnsupported() {
+        let probe = "%begin 1700000000 1 1\nsemicolyn-ctl-ready\n%end 1700000000 1 1\n%session-changed $1 main\n"
+        XCTAssertFalse(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: probe))
+        XCTAssertFalse(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: "can't find session: =main\n"))
+        XCTAssertFalse(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: ""))
+        XCTAssertFalse(tmuxControlAttachUnsupported(stderrTail: nil, preReadyOutput: nil))
+    }
+
+    func testUsageTextNotAtLineStartIsNotUnsupported() {
+        // A notification that merely carries the words (a renamed window) is not the error.
+        XCTAssertFalse(tmuxControlAttachUnsupported(
+            stderrTail: nil, preReadyOutput: "%window-renamed @1 usage: attach-session\n"))
+        XCTAssertFalse(tmuxControlAttachUnsupported(
+            stderrTail: "tmux: usage: attach-session\n", preReadyOutput: nil))
+    }
+
+    func testUsageErrorForAnotherCommandIsNotUnsupported() {
+        XCTAssertFalse(tmuxControlAttachUnsupported(
+            stderrTail: nil, preReadyOutput: "usage: display-message [-aIpv] [-c target-client]\n"))
+    }
+
     // MARK: - restart policy: backoff and cap
 
     func testFreshPolicyRetriesAfterOneSecond() {
@@ -117,6 +157,20 @@ final class TmuxControlRecoveryTests: XCTestCase {
     func testUsageErrorCloseGivesUpAsTooOld() {
         var policy = TmuxControlRestartPolicy()
         XCTAssertEqual(policy.noteLoss(.closed(exitStatus: 1, stderrTail: tooOldTail)), .giveUp(.tmuxTooOld))
+    }
+
+    func testUsageErrorOnPreReadyStdoutGivesUpAsTooOld() {
+        var policy = TmuxControlRestartPolicy()
+        let loss = TmuxControlLoss.closed(exitStatus: 1, stderrTail: nil, preReadyOutput: preThreeTwoStdout)
+        XCTAssertEqual(policy.noteLoss(loss), .giveUp(.tmuxTooOld))
+        XCTAssertEqual(policy.unavailable, .tmuxTooOld)
+    }
+
+    func testCloseWithOnlyProbeOutputBeforeReadyRetries() {
+        var policy = TmuxControlRestartPolicy()
+        let loss = TmuxControlLoss.closed(exitStatus: 0, stderrTail: nil, preReadyOutput: "%exit\n")
+        XCTAssertEqual(policy.noteLoss(loss), .retry(afterSeconds: 1))
+        XCTAssertNil(policy.unavailable)
     }
 
     func testOtherCloseWithStderrRetries() {

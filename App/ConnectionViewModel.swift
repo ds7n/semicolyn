@@ -2449,7 +2449,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// as the stderr tail, is logged by the channel through `logServerText`).
     private static func tmuxControlLossLabel(_ loss: TmuxControlLoss) -> String {
         switch loss {
-        case .closed(let status, _): return "closed(\(status.map { "\($0)" } ?? "none"))"
+        case .closed(let status, _, _): return "closed(\(status.map { "\($0)" } ?? "none"))"
         case .openFailed: return "openFailed"
         case .signInFailed(let cancelled): return "signInFailed(cancelled=\(cancelled))"
         case .readyTimeout: return "readyTimeout"
