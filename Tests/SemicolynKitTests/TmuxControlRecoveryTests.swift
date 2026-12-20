@@ -246,6 +246,126 @@ final class TmuxControlRecoveryTests: XCTestCase {
         XCTAssertFalse(policy.beginAttempt())
     }
 
+    // MARK: - restart policy: gestures after giving up
+
+    /// A policy whose reconnects ran out (`retriesExhausted`).
+    private func exhaustedPolicy() -> TmuxControlRestartPolicy {
+        var policy = TmuxControlRestartPolicy()
+        for _ in 1...TmuxControlRestartPolicy.maxAttempts { _ = policy.beginAttempt() }
+        XCTAssertEqual(policy.noteLoss(.openFailed), .giveUp(.retriesExhausted))
+        return policy
+    }
+
+    func testGestureRetrySecondsIsThirty() {
+        XCTAssertEqual(TmuxControlRestartPolicy.gestureRetrySeconds, 30)
+    }
+
+    /// While the channel may still recover, a gesture's attempt is an ordinary one: it
+    /// counts toward the cap and is refused at it.
+    func testGestureAttemptBeforeGiveUpCountsTowardTheCap() {
+        var policy = TmuxControlRestartPolicy()
+        for n in 1...TmuxControlRestartPolicy.maxAttempts {
+            XCTAssertTrue(policy.beginGestureAttempt(now: Double(n)), "attempt \(n)")
+            XCTAssertEqual(policy.attempts, n)
+        }
+        XCTAssertFalse(policy.beginGestureAttempt(now: 100))
+        XCTAssertEqual(policy.attempts, 5)
+        XCTAssertNil(policy.lastGestureAttemptAt)
+    }
+
+    /// After the reconnects ran out, a gesture forces one attempt at once, then at most
+    /// one per 30 s: refused just under 30 s after the last, allowed at exactly 30 s.
+    func testGestureAfterRetriesExhaustedForcesOneAttemptPerThirtySeconds() {
+        var policy = exhaustedPolicy()
+        XCTAssertTrue(policy.beginGestureAttempt(now: 100))
+        XCTAssertEqual(policy.lastGestureAttemptAt, 100)
+        XCTAssertFalse(policy.beginGestureAttempt(now: 100))
+        XCTAssertFalse(policy.beginGestureAttempt(now: 129.999))
+        XCTAssertEqual(policy.lastGestureAttemptAt, 100)
+        XCTAssertTrue(policy.beginGestureAttempt(now: 130))
+        XCTAssertEqual(policy.lastGestureAttemptAt, 130)
+        XCTAssertFalse(policy.beginGestureAttempt(now: 159.5))
+        XCTAssertTrue(policy.beginGestureAttempt(now: 160.001))
+        // Still given up, and the streak count is untouched: only a ready ends it.
+        XCTAssertEqual(policy.unavailable, .retriesExhausted)
+        XCTAssertEqual(policy.attempts, 5)
+        XCTAssertFalse(policy.beginAttempt())
+    }
+
+    /// Any other give-up never lets a gesture force an attempt, however long it waits.
+    func testGestureNeverForcesAnAttemptAfterOtherGiveUps() {
+        let losses: [(TmuxControlLoss, TmuxControlUnavailableReason)] = [
+            (.signInFailed(cancelled: false), .signInFailed),
+            (.signInFailed(cancelled: true), .signInFailed),
+            (.appSessionUnknown, .appSessionUnknown),
+            (.closed(exitStatus: 1, stderrTail: tooOldTail), .tmuxTooOld),
+        ]
+        for (loss, reason) in losses {
+            var policy = TmuxControlRestartPolicy()
+            XCTAssertEqual(policy.noteLoss(loss), .giveUp(reason), "\(loss)")
+            XCTAssertFalse(policy.beginGestureAttempt(now: 0), "\(loss)")
+            XCTAssertFalse(policy.beginGestureAttempt(now: 10_000), "\(loss)")
+            XCTAssertNil(policy.lastGestureAttemptAt, "\(loss)")
+            XCTAssertEqual(policy.attempts, 0, "\(loss)")
+        }
+    }
+
+    /// A forced attempt that fails says nothing new and keeps the 30 s spacing.
+    func testForcedAttemptFailureIsIgnored() {
+        var policy = exhaustedPolicy()
+        XCTAssertTrue(policy.beginGestureAttempt(now: 100))
+        XCTAssertEqual(policy.noteLoss(.openFailed), .ignore)
+        XCTAssertEqual(policy.noteLoss(.readyTimeout), .ignore)
+        XCTAssertEqual(policy.unavailable, .retriesExhausted)
+        XCTAssertFalse(policy.beginGestureAttempt(now: 129.9))
+        XCTAssertTrue(policy.beginGestureAttempt(now: 130))
+    }
+
+    /// A forced attempt whose sign-in is refused or cancelled, or that finds the app
+    /// session unknown or tmux too old, ends the forced attempts (no notice: `.ignore`),
+    /// so a refused credential or a cancelled prompt is never tried again every 30 s.
+    func testForcedAttemptUnrecoverableLossEndsForcedAttempts() {
+        let losses: [(TmuxControlLoss, TmuxControlUnavailableReason)] = [
+            (.signInFailed(cancelled: false), .signInFailed),
+            (.signInFailed(cancelled: true), .signInFailed),
+            (.appSessionUnknown, .appSessionUnknown),
+            (.closed(exitStatus: 1, stderrTail: tooOldTail), .tmuxTooOld),
+        ]
+        for (loss, reason) in losses {
+            var policy = exhaustedPolicy()
+            XCTAssertTrue(policy.beginGestureAttempt(now: 100), "\(loss)")
+            XCTAssertEqual(policy.noteLoss(loss), .ignore, "\(loss)")
+            XCTAssertEqual(policy.unavailable, reason, "\(loss)")
+            XCTAssertFalse(policy.beginGestureAttempt(now: 1_000), "\(loss)")
+        }
+    }
+
+    /// A forced attempt that reaches ready brings gestures back with a full set of
+    /// attempts, and a later give-up lets the first gesture force an attempt at once.
+    func testForcedAttemptReadyBringsGesturesBack() {
+        var policy = exhaustedPolicy()
+        XCTAssertTrue(policy.beginGestureAttempt(now: 100))
+        policy.noteReady()
+        XCTAssertNil(policy.unavailable)
+        XCTAssertEqual(policy.attempts, 0)
+        XCTAssertNil(policy.lastGestureAttemptAt)
+        XCTAssertEqual(policy.noteLoss(.readyTimeout), .retry(afterSeconds: 1))
+        for _ in 1...TmuxControlRestartPolicy.maxAttempts { XCTAssertTrue(policy.beginAttempt()) }
+        XCTAssertEqual(policy.noteLoss(.openFailed), .giveUp(.retriesExhausted))
+        XCTAssertTrue(policy.beginGestureAttempt(now: 101))
+        XCTAssertEqual(policy.lastGestureAttemptAt, 101)
+    }
+
+    /// Starting over (network path, foreground) forgets the last forced attempt.
+    func testResetForgetsTheLastForcedAttempt() {
+        var policy = exhaustedPolicy()
+        XCTAssertTrue(policy.beginGestureAttempt(now: 100))
+        policy.reset()
+        XCTAssertNil(policy.lastGestureAttemptAt)
+        XCTAssertNil(policy.unavailable)
+        XCTAssertEqual(policy.attempts, 0)
+    }
+
     // MARK: - notice
 
     func testNoticeCopyPerReason() {

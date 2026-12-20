@@ -27,6 +27,12 @@ public func parseTmuxVersion(_ probeOutput: String) -> TmuxVersion? {
     return nil
 }
 
+/// The most `tmux -V` output the connect-time probe keeps (`BoundedByteCapture`). The
+/// answer is one short line ("tmux 3.4", about 10 bytes) and the version is read from
+/// the first one found, so 1 KiB leaves ample room while a server that keeps printing
+/// cannot grow memory (or the probe's log line) without limit.
+public let tmuxVersionProbeCaptureBytes = 1024
+
 /// The oldest tmux Semicolyn launches: 3.2. Every gesture runs over the control
 /// channel's `tmux -C attach -f no-output,ignore-size`, and `attach -f` with those flags
 /// arrived in tmux 3.2: on 3.0 or 3.1 the attach fails with a usage error, so tmux there

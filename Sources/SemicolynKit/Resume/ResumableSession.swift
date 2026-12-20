@@ -23,6 +23,12 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     /// Timestamp for most-recent ordering. NOT used for expiry (records clear on
     /// failure, not on a timer).
     public let lastConnectedAt: Date
+    /// True once a state-resume of this session went unanswered (the liveness check
+    /// heard nothing from its server) and the record was kept, because the fresh
+    /// connect that replaced it did not get through, so the next launch may try it once
+    /// more. A second unanswered resume retires it (`unansweredResumeRecordAction`); a
+    /// server that answers clears it. False for records saved before it existed.
+    public let keptAfterUnansweredResume: Bool
     /// True for a record saved by a transport this build no longer has (Eternal
     /// Terminal, removed 2026-12; `transport` then reads `.ssh`). It is never resumed
     /// (`resumeDecision`) and `ResumableSessionStore.reconcile` prunes it with its
@@ -31,7 +37,7 @@ public struct ResumableSession: Codable, Sendable, Equatable {
 
     public init(sessionID: UUID, hostID: UUID, transport: Transport, host: String,
                 port: Int, tmuxSessionName: String?, tmuxMobileSessionName: String? = nil,
-                lastConnectedAt: Date) {
+                lastConnectedAt: Date, keptAfterUnansweredResume: Bool = false) {
         self.sessionID = sessionID
         self.hostID = hostID
         self.transport = transport
@@ -40,11 +46,13 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         self.tmuxSessionName = tmuxSessionName
         self.tmuxMobileSessionName = tmuxMobileSessionName
         self.lastConnectedAt = lastConnectedAt
+        self.keptAfterUnansweredResume = keptAfterUnansweredResume
         self.isRetired = false
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionID, hostID, transport, host, port, tmuxSessionName, tmuxMobileSessionName, lastConnectedAt
+        case keptAfterUnansweredResume
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,5 +67,6 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         tmuxSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxSessionName)
         tmuxMobileSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxMobileSessionName)
         lastConnectedAt = try c.decode(Date.self, forKey: .lastConnectedAt)
+        keptAfterUnansweredResume = try c.decodeIfPresent(Bool.self, forKey: .keptAfterUnansweredResume) ?? false
     }
 }

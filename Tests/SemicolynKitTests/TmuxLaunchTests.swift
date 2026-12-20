@@ -64,4 +64,40 @@ final class TmuxLaunchTests: XCTestCase {
                        .degrade(.tooOld(TmuxVersion(major: 3, minor: 0))))
         XCTAssertEqual(moshTmuxLaunchDecision(useTmux: true, versionProbe: "tmux next-3.5"), .attach)
     }
+
+    // MARK: - tmux -V probe capture
+
+    func testVersionProbeCapIsOneKiB() {
+        XCTAssertEqual(tmuxVersionProbeCaptureBytes, 1024)
+    }
+
+    /// A server that keeps printing after the answer: exactly the cap is kept, the rest
+    /// is counted as dropped, and the version at the head still decides the launch.
+    func testVersionProbeCapHoldsAFloodAndKeepsTheAnswer() {
+        var capture = BoundedByteCapture(limit: tmuxVersionProbeCaptureBytes)
+        capture.append(Array("tmux 3.4\n".utf8))
+        capture.append([UInt8](repeating: 0x41, count: 5_000))
+        XCTAssertEqual(capture.bytes.count, 1_024)
+        XCTAssertEqual(capture.droppedCount, 9 + 5_000 - 1_024)
+        let kept = String(decoding: capture.bytes, as: UTF8.self)
+        XCTAssertEqual(tmuxLaunchDecision(useTmux: true, versionProbe: kept), .attach)
+    }
+
+    /// Boundary: a version line that ends exactly at the cap is kept whole; one that
+    /// starts past it is not seen (no version: SSH degrades, as for no tmux).
+    func testVersionProbeCapBoundary() {
+        let line = Array("tmux 3.1\n".utf8)
+        var atCap = BoundedByteCapture(limit: tmuxVersionProbeCaptureBytes)
+        atCap.append([UInt8](repeating: 0x20, count: 1_024 - line.count))
+        atCap.append(line)
+        XCTAssertFalse(atCap.truncated)
+        XCTAssertEqual(tmuxLaunchDecision(useTmux: true, versionProbe: String(decoding: atCap.bytes, as: UTF8.self)),
+                       .degrade(.tooOld(TmuxVersion(major: 3, minor: 1))))
+        var pastCap = BoundedByteCapture(limit: tmuxVersionProbeCaptureBytes)
+        pastCap.append([UInt8](repeating: 0x20, count: 1_024))
+        pastCap.append(line)
+        XCTAssertEqual(pastCap.droppedCount, line.count)
+        XCTAssertEqual(tmuxLaunchDecision(useTmux: true, versionProbe: String(decoding: pastCap.bytes, as: UTF8.self)),
+                       .degrade(.tmuxNotFound))
+    }
 }

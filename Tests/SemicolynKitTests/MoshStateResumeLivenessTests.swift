@@ -9,48 +9,79 @@ final class MoshStateResumeLivenessTests: XCTestCase {
     func testTimingConstants() {
         XCTAssertEqual(MoshStateResumeLiveness.windowSeconds, 4)
         XCTAssertEqual(MoshStateResumeLiveness.maxExtensions, 1)
+        XCTAssertEqual(MoshStateResumeLiveness.clientOwnChunks, 2)
     }
 
-    // Silence on a steady network: dead after the first window (as before).
-    func testSilenceOnSteadyNetworkIsDead() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 0, networkChanged: false, extensionsUsed: 0),
+    // Silence on a steady network: dead after the first window.
+    func testNoOutputOnSteadyNetworkIsDead() {
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 0, networkChanged: false,
+                                                      extensionsUsed: 0),
                        .dead)
     }
 
-    // Boundary: one later chunk is a sign of life.
-    func testOneLaterChunkExtends() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 1, networkChanged: false, extensionsUsed: 0),
+    // Only mosh-client's restore output: not the server.
+    func testRestoreOutputAloneIsDead() {
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 1, networkChanged: false,
+                                                      extensionsUsed: 0),
+                       .dead)
+    }
+
+    // Boundary (at clientOwnChunks): the restore output plus the repaint mosh-client draws
+    // itself for Ctrl-^ Ctrl-L is what a dead server leaves; it earns no extension.
+    func testRestoreOutputAndForcedRepaintAreDead() {
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 2, networkChanged: false,
+                                                      extensionsUsed: 0),
+                       .dead)
+    }
+
+    // Boundary (one past clientOwnChunks): the first chunk beyond mosh-client's own is a
+    // sign of life.
+    func testFirstChunkBeyondClientOwnExtends() {
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 3, networkChanged: false,
+                                                      extensionsUsed: 0),
                        .extend)
     }
 
-    func testManyLaterChunksExtend() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 12, networkChanged: false, extensionsUsed: 0),
+    func testManyChunksExtend() {
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 14, networkChanged: false,
+                                                      extensionsUsed: 0),
                        .extend)
     }
 
-    // A network that changed or had to be waited for (the old +4 s path wait) extends.
+    // A network that changed or had to be waited for extends, with or without output.
     func testNetworkChangeExtends() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 0, networkChanged: true, extensionsUsed: 0),
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 0, networkChanged: true,
+                                                      extensionsUsed: 0),
+                       .extend)
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 2, networkChanged: true,
+                                                      extensionsUsed: 0),
                        .extend)
     }
 
     // Bounded: after the one extension, even a sign of life is dead (eventually connects).
     func testSecondWindowIsAlwaysTheLast() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 3, networkChanged: true, extensionsUsed: 1),
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 5, networkChanged: true,
+                                                      extensionsUsed: 1),
                        .dead)
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 0, networkChanged: false, extensionsUsed: 1),
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 0, networkChanged: false,
+                                                      extensionsUsed: 1),
                        .dead)
     }
 
     // Beyond the cap (a defensive input) stays dead.
     func testPastTheCapIsDead() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: 5, networkChanged: true, extensionsUsed: 2),
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: 7, networkChanged: true,
+                                                      extensionsUsed: 2),
                        .dead)
     }
 
-    // A negative chunk count (defensive) is no sign of life.
+    // A negative chunk count (defensive) is no sign of life, even at the extreme.
     func testNegativeChunkCountIsNoSignOfLife() {
-        XCTAssertEqual(moshStateResumeLivenessVerdict(laterOutputChunks: -1, networkChanged: false, extensionsUsed: 0),
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: -1, networkChanged: false,
+                                                      extensionsUsed: 0),
+                       .dead)
+        XCTAssertEqual(moshStateResumeLivenessVerdict(outputChunksSinceFirstFrame: Int.min, networkChanged: false,
+                                                      extensionsUsed: 0),
                        .dead)
     }
 }

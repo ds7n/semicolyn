@@ -25,14 +25,17 @@ final class ResumeCoordinator {
     /// its connected edge. `secret` is the transport reattach credential (Mosh
     /// `MOSH_KEY`); nil for raw SSH (which always reconnects fresh
     /// after a prompt). `tmuxSessionName` is non-nil only for a plain-tmux session.
+    /// `keptAfterUnansweredResume` carries that mark through a state-resume's first frame,
+    /// before its server has answered (`ResumableSession.keptAfterUnansweredResume`).
     func captureConnected(sessionID: UUID, host: Host, transport: Transport,
                           endpoint: (host: String, port: Int), secret: Data?,
-                          tmuxSessionName: String?, tmuxMobileSessionName: String? = nil) {
+                          tmuxSessionName: String?, tmuxMobileSessionName: String? = nil,
+                          keptAfterUnansweredResume: Bool = false) {
         let record = ResumableSession(
             sessionID: sessionID, hostID: host.id, transport: transport,
             host: endpoint.host, port: endpoint.port,
             tmuxSessionName: tmuxSessionName, tmuxMobileSessionName: tmuxMobileSessionName,
-            lastConnectedAt: Date())
+            lastConnectedAt: Date(), keptAfterUnansweredResume: keptAfterUnansweredResume)
         do {
             try store.upsert(record, secret: secret)
             DebugLog.shared.log(.connect,
@@ -60,12 +63,32 @@ final class ResumeCoordinator {
         let plain = ResumableSession(
             sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
             host: record.host, port: record.port, tmuxSessionName: nil, tmuxMobileSessionName: nil,
-            lastConnectedAt: record.lastConnectedAt)
+            lastConnectedAt: record.lastConnectedAt,
+            keptAfterUnansweredResume: record.keptAfterUnansweredResume)
         do {
             try store.upsert(plain, secret: nil)
             DebugLog.shared.log(.connect, "resume:dropTmux ok")
         } catch {
             DebugLog.shared.log(.connect, "resume:dropTmux FAILED error=\(error)")
+        }
+    }
+
+    /// Keep `record` (its secret and saved Mosh state stay) marked as kept after an
+    /// unanswered state-resume, so the next launch may resume it once more but not again
+    /// (`unansweredResumeRecordAction`). Its `lastConnectedAt` stays the one it was read
+    /// with: an unanswered resume is not a connection, so it does not make the record
+    /// newer than a session opened since. Metadata only; logs outcome only.
+    func markKeptAfterUnansweredResume(_ record: ResumableSession) {
+        let marked = ResumableSession(
+            sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
+            host: record.host, port: record.port, tmuxSessionName: record.tmuxSessionName,
+            tmuxMobileSessionName: record.tmuxMobileSessionName,
+            lastConnectedAt: record.lastConnectedAt, keptAfterUnansweredResume: true)
+        do {
+            try store.upsert(marked, secret: nil)
+            DebugLog.shared.log(.connect, "resume:markUnanswered ok")
+        } catch {
+            DebugLog.shared.log(.connect, "resume:markUnanswered FAILED error=\(error)")
         }
     }
 

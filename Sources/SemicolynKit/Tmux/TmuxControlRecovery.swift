@@ -88,15 +88,22 @@ public func tmuxControlAttachUnsupported(stderrTail: String?) -> Bool {
 /// a gesture forced it (`beginAttempt`), so neither can loop. Some losses cannot be
 /// fixed by trying again (`TmuxControlUnavailableReason`): they, or running out of
 /// attempts, make gestures unavailable once, until `reset` (a new network path, the
-/// app coming back to the foreground).
+/// app coming back to the foreground). After running out of attempts a gesture may
+/// still force one now and then (`beginGestureAttempt`), so a server that comes back
+/// without the device noticing a network change is found again.
 public struct TmuxControlRestartPolicy: Equatable, Sendable {
     /// The most reconnects in a row that may fail to reach ready.
     public static let maxAttempts = 5
+    /// After `retriesExhausted`, the least time between two attempts gestures force.
+    public static let gestureRetrySeconds: TimeInterval = 30
 
     /// Reconnects started since the channel was last ready.
     public private(set) var attempts = 0
     /// Set once gestures are off; nil while the channel may still recover.
     public private(set) var unavailable: TmuxControlUnavailableReason?
+    /// When a gesture last forced an attempt after `retriesExhausted` (the caller's
+    /// monotonic clock); nil when none has since the last give-up.
+    public private(set) var lastGestureAttemptAt: TimeInterval?
 
     public init() {}
 
@@ -114,12 +121,14 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
     public mutating func noteReady() {
         attempts = 0
         unavailable = nil
+        lastGestureAttemptAt = nil
     }
 
     /// Starts over (new network path, foreground). A server too old for the channel
     /// stays unavailable: no reconnect can change that.
     public mutating func reset() {
         attempts = 0
+        lastGestureAttemptAt = nil
         if unavailable != .tmuxTooOld { unavailable = nil }
     }
 
@@ -142,9 +151,38 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
         return true
     }
 
-    /// The channel was lost: reconnect after the backoff, or give up.
+    /// Whether a gesture, arriving with no channel running and no reconnect scheduled,
+    /// may start a reconnect now; records it when it may. While the channel may still
+    /// recover this is `beginAttempt`. After the reconnects ran out (`retriesExhausted`)
+    /// a gesture may force one attempt at most once per `gestureRetrySeconds` (the first
+    /// one at once): the server may be back without a network change to say so. Gestures
+    /// stay unavailable until that attempt reaches ready (`noteReady`), and its failure
+    /// says nothing new (`noteLoss`). Never after any other give-up: a refused or
+    /// cancelled sign-in, an app session that can't be told apart or a tmux too old would
+    /// only fail the same way (or raise the same prompt) again.
+    /// - Parameter now: the caller's monotonic clock, in seconds.
+    public mutating func beginGestureAttempt(now: TimeInterval) -> Bool {
+        switch unavailable {
+        case nil:
+            return beginAttempt()
+        case .retriesExhausted?:
+            if let last = lastGestureAttemptAt, now - last < Self.gestureRetrySeconds { return false }
+            lastGestureAttemptAt = now
+            return true
+        case .signInFailed?, .appSessionUnknown?, .tmuxTooOld?:
+            return false
+        }
+    }
+
+    /// The channel was lost: reconnect after the backoff, or give up. Once gestures are
+    /// unavailable a loss changes nothing the user sees (`.ignore`); one that no retry
+    /// can fix, from an attempt a gesture forced after `retriesExhausted`, becomes the
+    /// reason instead, which ends those attempts (a refused sign-in is never repeated).
     public mutating func noteLoss(_ loss: TmuxControlLoss) -> Decision {
-        guard unavailable == nil else { return .ignore }
+        if let current = unavailable {
+            if current == .retriesExhausted, let reason = Self.unrecoverable(loss) { unavailable = reason }
+            return .ignore
+        }
         if let reason = Self.unrecoverable(loss) {
             unavailable = reason
             return .giveUp(reason)
