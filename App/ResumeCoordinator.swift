@@ -27,11 +27,12 @@ final class ResumeCoordinator {
     /// after a prompt). `tmuxSessionName` is non-nil only for a plain-tmux session.
     func captureConnected(sessionID: UUID, host: Host, transport: Transport,
                           endpoint: (host: String, port: Int), secret: Data?,
-                          tmuxSessionName: String?) {
+                          tmuxSessionName: String?, tmuxMobileSessionName: String? = nil) {
         let record = ResumableSession(
             sessionID: sessionID, hostID: host.id, transport: transport,
             host: endpoint.host, port: endpoint.port,
-            tmuxSessionName: tmuxSessionName, lastConnectedAt: Date())
+            tmuxSessionName: tmuxSessionName, tmuxMobileSessionName: tmuxMobileSessionName,
+            lastConnectedAt: Date())
         do {
             try store.upsert(record, secret: secret)
             DebugLog.shared.log(.connect,

@@ -4,10 +4,8 @@ import XCTest
 @testable import SemicolynKit
 
 /// The scroll gesture in plain tmux with tmux's `mouse` option off: which route, and the
-/// exact bytes per write.
+/// exact commands per step.
 final class TmuxScrollTests: XCTestCase {
-    private let up = TmuxAction.scrollUp.gestureSequence
-    private let down = TmuxAction.scrollDown.gestureSequence
 
     // MARK: usesTmuxScrollBinding
 
@@ -33,32 +31,34 @@ final class TmuxScrollTests: XCTestCase {
         XCTAssertFalse(usesTmuxScrollBinding(tmuxOnScreen: false, mouseReporting: true, keys: .wheel))
     }
 
-    // MARK: plainTmuxScrollBytes
+    // MARK: tmuxScrollCommands
+
+    private let up = TmuxAction.scrollUp.controlCommand(session: "s-mobile-1")
+    private let down = TmuxAction.scrollDown.controlCommand(session: "s-mobile-1")
 
     func testZeroLinesSendsNothing() {
-        XCTAssertEqual(plainTmuxScrollBytes(lines: 0), [])
+        XCTAssertEqual(tmuxScrollCommands(lines: 0, session: "s-mobile-1"), [])
     }
 
-    /// Positive = finger down = older history = scroll-up sequence.
+    /// Positive = finger down = older history = scroll-up.
     func testOneLineOlderIsOneScrollUp() {
-        XCTAssertEqual(plainTmuxScrollBytes(lines: 1), up)
+        XCTAssertEqual(tmuxScrollCommands(lines: 1, session: "s-mobile-1"), [up])
     }
 
     func testOneLineNewerIsOneScrollDown() {
-        XCTAssertEqual(plainTmuxScrollBytes(lines: -1), down)
+        XCTAssertEqual(tmuxScrollCommands(lines: -1, session: "s-mobile-1"), [down])
     }
 
-    func testTwoLinesAreTwoSequences() {
-        XCTAssertEqual(plainTmuxScrollBytes(lines: 2), up + up)
-        XCTAssertEqual(plainTmuxScrollBytes(lines: -2), down + down)
+    func testTwoLinesAreTwoCommands() {
+        XCTAssertEqual(tmuxScrollCommands(lines: 2, session: "s-mobile-1"), [up, up])
+        XCTAssertEqual(tmuxScrollCommands(lines: -2, session: "s-mobile-1"), [down, down])
     }
 
-    /// tmux skips bindings from the third key that arrives together (assume-paste-time),
-    /// so a write never carries more than two.
-    func testThreeOrMoreLinesCapAtTwoSequences() {
-        XCTAssertEqual(plainTmuxScrollBytes(lines: 3), up + up)
-        XCTAssertEqual(plainTmuxScrollBytes(lines: -40), down + down)
-        XCTAssertEqual(plainTmuxScrollBytes(lines: .max), up + up)
-        XCTAssertEqual(plainTmuxScrollBytes(lines: .min), down + down)
+    /// Same feel as the old binding path: at most two five-line steps per gesture step.
+    func testThreeOrMoreLinesCapAtTwo() {
+        XCTAssertEqual(tmuxScrollCommands(lines: 3, session: "s-mobile-1"), [up, up])
+        XCTAssertEqual(tmuxScrollCommands(lines: -40, session: "s-mobile-1"), [down, down])
+        XCTAssertEqual(tmuxScrollCommands(lines: .max, session: "s-mobile-1"), [up, up])
+        XCTAssertEqual(tmuxScrollCommands(lines: .min, session: "s-mobile-1"), [down, down])
     }
 }
