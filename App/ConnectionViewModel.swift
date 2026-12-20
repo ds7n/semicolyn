@@ -3233,7 +3233,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// The launch's tmux client ended (`plainTmuxEndedMarker` in the output). Under Mosh
     /// the alternate screen stays on after tmux, so this is what stops the last tmux
     /// title from deciding the pause: learning then pauses on the alternate screen until
-    /// a title in `tmuxTitlesFormat` arrives again (privacy P-M6).
+    /// a tmux title arrives again (privacy P-M6).
     private func noteTmuxEnded() {
         titleTrust.noteTmuxEnded()
         DebugLog.shared.log(.tmux, "tmux:ended marker seen, title trust revoked")

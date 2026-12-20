@@ -23,7 +23,7 @@ public func containsPlainTmuxLaunchSentinel(_ output: String) -> Bool {
 /// client holds the alternate screen, so this is the only sign that the tmux title the
 /// app trusts for the learning pause no longer speaks for the screen
 /// (`TmuxTitleTrust.noteTmuxEnded()`). Not secret: printing it merely pauses learning
-/// until the next title in `tmuxTitlesFormat`.
+/// until the next tmux title.
 public let plainTmuxEndedMarker = "SEMICOLYN_END"
 
 /// Finds `plainTmuxEndedMarker` in a stream of output chunks, including across a chunk
@@ -74,15 +74,6 @@ public func containsPlainTmuxNoTmuxMarker(_ output: String, nonce: String) -> Bo
         searchFrom = r.upperBound
     }
     return false
-}
-
-/// A tmux window id as `#{window_id}` prints it: `@` and 1 to 9 digits. The tmux title
-/// the launch sets starts with one (`tmuxTitlesFormat`), which is how the app tells its
-/// own titles from a program's (`TmuxTitle`).
-public func isValidTmuxWindowID(_ id: String) -> Bool {
-    let scalars = id.unicodeScalars
-    guard scalars.first == "@", (2...10).contains(scalars.count) else { return false }
-    return scalars.dropFirst().allSatisfy { $0 >= "0" && $0 <= "9" }
 }
 
 /// The longest a typed launch may be: one byte under the 1024-byte MAX_CANON line.

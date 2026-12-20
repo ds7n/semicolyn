@@ -313,24 +313,22 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
     }
 
     /// The title tmux actually SENDS to the terminal (the outer pane's title) is in
-    /// `tmuxTitlesFormat`: the app reads back the id of the window it is on and the
-    /// command, and the full-screen mark when the pane is on its alternate screen.
-    func testTitleCarriesTheCurrentWindowID() throws {
+    /// `tmuxTitlesFormat`: the command alone, then the full-screen suffix when the pane
+    /// is on its alternate screen.
+    func testTitleCarriesTheCurrentCommand() throws {
         try sh(#"tmux -f /dev/null new-session -d -s semicolyn \; neww \; set -as terminal-features "*:title""#)
         try launchInner()
         try send(.previousWindow)
         try waitUntil("app on window 0") { try self.inner("#{window_index}") == "0" }
-        let id = try inner("#{window_id}")
         let command = try inner("#{pane_current_command}")
-        try waitUntil("title for window 0 sent") { try self.outerTitle() == id + " " + command }
+        try waitUntil("title for window 0 sent") { try self.outerTitle() == command }
         let title = try outerTitle()
-        XCTAssertEqual(tmuxWindowID(fromTitle: title), id)
         XCTAssertEqual(displayTitle(fromTmuxTitle: title), command)
         XCTAssertNil(learningPause(forTitle: title))
 
         try sh("tmux -L outer send-keys -t outer -l " + shellQuoted(#"printf '\033[?1049h'; cat -v"#))
         try sh("tmux -L outer send-keys -t outer Enter")
-        try waitUntil("full-screen title sent") { try self.outerTitle().hasPrefix(id + "+") }
+        try waitUntil("full-screen title sent") { try self.outerTitle() == "cat (full screen)" }
         XCTAssertEqual(learningPause(forTitle: try outerTitle()), .fullScreen(command: "cat"))
     }
 

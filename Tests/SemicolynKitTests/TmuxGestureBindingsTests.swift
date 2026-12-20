@@ -7,10 +7,10 @@ import XCTest
 /// covered by `TmuxGestureBindingsIntegrationTests`.
 final class TmuxGestureBindingsTests: XCTestCase {
     /// The attach both launches share, with `$S` left for the shell.
-    private let attach = ##"tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}""##
+    private let attach = ##"tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{pane_current_command}#{?alternate_on, (full screen),}""##
 
     func testLaunchCommandExactForDefaultSession() {
-        let expected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}";printf $F END'"##
+        let expected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{pane_current_command}#{?alternate_on, (full screen),}";printf $F END'"##
         XCTAssertEqual(plainTmuxLaunchCommand(sessionName: "semicolyn"), expected)
     }
 
@@ -58,7 +58,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     /// `tmuxTitlesFormat`, on `$S` only (`-t =$S:`, exact), never globally.
     func testLaunchSetsTitlesOnTheSessionOnly() throws {
         let cmd = plainTmuxLaunchCommand(sessionName: "semicolyn")
-        XCTAssertEqual(tmuxTitlesFormat, "#{window_id}#{?alternate_on,+, }#{pane_current_command}")
+        XCTAssertEqual(tmuxTitlesFormat, "#{pane_current_command}#{?alternate_on, (full screen),}")
         let attachAt = try XCTUnwrap(cmd.range(of: ";tmux new -A -s $S"))
         let titles = try XCTUnwrap(cmd.range(of: #" \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "\#(tmuxTitlesFormat)""#))
         XCTAssertLessThan(attachAt.lowerBound, titles.lowerBound)
@@ -66,20 +66,6 @@ final class TmuxGestureBindingsTests: XCTestCase {
         XCTAssertFalse(cmd.contains("set set-titles"))   // never an untargeted set
         XCTAssertEqual(cmd.components(separatedBy: "set-titles").count, 3)   // exactly two options
         XCTAssertEqual(cmd.components(separatedBy: "-t =$S:").count, 3)       // both on $S, exact
-    }
-
-    /// Window ids: `@` then 1...9 ASCII digits.
-    func testWindowIDValidation() {
-        XCTAssertTrue(isValidTmuxWindowID("@0"))                                   // min
-        XCTAssertTrue(isValidTmuxWindowID("@14"))
-        XCTAssertTrue(isValidTmuxWindowID("@" + String(repeating: "9", count: 9)))  // max
-        XCTAssertFalse(isValidTmuxWindowID("@"))                                    // min - 1
-        XCTAssertFalse(isValidTmuxWindowID("@" + String(repeating: "9", count: 10))) // max + 1
-        XCTAssertFalse(isValidTmuxWindowID("14"))
-        XCTAssertFalse(isValidTmuxWindowID("%14"))                                  // a pane id
-        XCTAssertFalse(isValidTmuxWindowID("$14"))                                  // a session id
-        XCTAssertFalse(isValidTmuxWindowID("@1'4"))
-        XCTAssertFalse(isValidTmuxWindowID("@١٤"))                                  // non-ASCII digits
     }
 
     /// Every tmux client spawn costs a round trip before tmux paints: the launch starts
@@ -134,7 +120,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
 
     private let nonce = "Xy7Qk2Ma"
 
-    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{window_id}#{?alternate_on,+, }#{pane_current_command}";printf $F END;exec "${SHELL:-sh}" -l'"##
+    private let directExpected = ##"sh -c 'S=semicolyn;F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX Xy7Qk2Ma;exec "${SHELL:-sh}" -l;};tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "#{pane_current_command}#{?alternate_on, (full screen),}";printf $F END;exec "${SHELL:-sh}" -l'"##
 
     func testDirectLaunchCommandExactForDefaultSession() {
         XCTAssertEqual(plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce), directExpected)
