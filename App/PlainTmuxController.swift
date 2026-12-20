@@ -3,68 +3,76 @@
 import Foundation
 import SemicolynKit
 
-/// Launches plain tmux (NO `-CC`) over an already-connected transport and turns gestures
-/// into tmux commands. The launch command (`plainTmuxLaunchCommand`) installs private
-/// root-table bindings on made-up escape sequences (`ESC [ 9900 ~` ...); each gesture
-/// writes its action's `gestureSequence` in ONE write and tmux runs the bound command.
-/// No prefix, no keybinding discovery, and nothing read back over the transport, so it
-/// works the same on SSH and Mosh (frame-diffed output). See spec
-/// 2026-09-25-tmux-private-gesture-bindings-design.
+/// Turns gestures on a plain-tmux session (NO `-CC`; tmux draws every pane into the one
+/// terminal) into tmux commands on the control connection (`TmuxControlChannel`): each
+/// gesture is one `TmuxControlRequest` aimed at the app's own session. Nothing is typed
+/// into the terminal and nothing is installed on the tmux server.
 @MainActor
 final class PlainTmuxController {
-    /// Transport-aware raw write (`ConnectionViewModel.sendTerminalInput`). Each gesture is
-    /// ONE call: tmux only matches a sequence whose bytes arrive together.
-    private let sendInput: ([UInt8]) -> Void
     private let sessionName: String
+    /// Hands a gesture's commands to the control connection (run now, or held while it
+    /// reconnects).
+    private let perform: (TmuxControlRequest) -> Void
 
     /// - Parameters:
     ///   - sessionName: validated by the caller (`isValidTmuxSessionName`) before the
     ///     launch command is ever sent; stored as-is.
-    ///   - sendInput: raw-byte write to the connected transport.
-    init(sessionName: String, sendInput: @escaping ([UInt8]) -> Void) {
+    ///   - perform: the control connection's entry point.
+    init(sessionName: String, perform: @escaping (TmuxControlRequest) -> Void) {
         self.sessionName = sessionName
-        self.sendInput = sendInput
+        self.perform = perform
     }
 
     /// The launch command for a session. Static, so usable before a controller exists
     /// (`ConnectionViewModel` sends the launch before the `TerminalView` mounts). Single
-    /// source of truth is the Kit builder.
-    ///
-    /// INVARIANT: the command prints `plainTmuxLaunchSentinel`; the Mosh cold-reattach
-    /// liveness watchdog (`ConnectionViewModel.reattachMosh`) treats its arrival as proof
-    /// the re-homed server EXECUTED the relaunch. Keep them in sync.
-    /// `typed`: the launch is typed into a Mosh shell (1024-byte line cap); false when
-    /// SSH runs it as the exec command.
-    static func launchCommand(sessionName: String, restoreWindow: String?, typed: Bool) -> String {
-        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow, typed: typed)
+    /// source of truth is the Kit builder. `mobileID` names the app's own session
+    /// (`<name>-mobile-<id>`), so the control connection can address it.
+    static func launchCommand(sessionName: String, restoreWindow: String?, mobileID: String?) -> String {
+        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow, mobileID: mobileID)
     }
 
     // MARK: - Gesture entry points
 
-    /// Single routing chokepoint: write `action`'s private sequence in one call.
-    private func sendAction(_ action: TmuxAction) {
-        sendInput(action.gestureSequence)
-        DebugLog.shared.log(.tmux, "plainTmux:action \(action) -> User\(action.bindingSlot)")
+    /// Single routing chokepoint for the fixed actions.
+    private func run(_ action: TmuxAction) {
+        perform(TmuxControlRequest(label: "\(action)") { [action] session in
+            [action.controlCommand(session: session)]
+        })
     }
 
     /// Edit menu "Zoom Pane": toggle zoom on the active pane.
     func onZoomPane() {
-        sendAction(.zoom)
+        run(.zoom)
     }
 
-    /// Route a single tap on a tmux pane. With the remote's mouse mode ON, forward an SGR
-    /// mouse click at the tapped cell so tmux selects the EXACT pane. With mouse OFF, cycle
-    /// focus to the next pane (best-effort; exact for a 2-pane split). `col`/`row` are
-    /// 1-based cell coordinates (caller clamps to the grid).
-    func onTapPane(col: Int, row: Int, mouseModeOn: Bool) {
-        switch tapPaneRoute(mouseModeOn: mouseModeOn) {
-        case .forwardClick:
-            sendInput(sgrMouseClick(col: col, row: row))
-            DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> forwardClick")
-        case .cyclePane:
-            sendAction(.cyclePane)
-            DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> cycle")
+    /// Select the pane under a tapped cell (`col`/`row` 1-based, clamped by the caller):
+    /// ask tmux for the window's pane layout, hit-test it, and select the pane found. A
+    /// tap on a border, the status line, or a pane that is already active does nothing.
+    func onTapPane(col: Int, row: Int) {
+        var request = TmuxControlRequest(label: "tapPane") { session in
+            [tmuxPaneLayoutQuery(session: session)]
         }
+        request.reply = { [weak self] reply in
+            self?.selectPane(at: col, row: row, layoutReply: reply)
+        }
+        perform(request)
+    }
+
+    private func selectPane(at col: Int, row: Int, layoutReply: TmuxControlReply) {
+        guard !layoutReply.isError, let layout = parseTmuxPaneLayout(layoutReply.lines) else {
+            DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> skip reason=layoutUnreadable error=\(layoutReply.isError)")
+            return
+        }
+        guard let pane = layout.pane(atCol: col, row: row) else {
+            DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> skip reason=noPane panes=\(layout.panes.count)")
+            return
+        }
+        guard !pane.active, let command = tmuxSelectPaneCommand(paneID: pane.id) else {
+            DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> skip reason=alreadyActive")
+            return
+        }
+        DebugLog.shared.log(.tmux, "plainTmux:tapPane col=\(col) row=\(row) -> select panes=\(layout.panes.count)")
+        perform(TmuxControlRequest(label: "selectPane") { _ in [command] })
     }
 
     /// Drive a pane/window action from the dpad long-press menu on the ACTIVE pane.
@@ -79,28 +87,27 @@ final class PlainTmuxController {
         case .nextWindow:      tmuxAction = .nextWindow
         case .previousWindow:  tmuxAction = .previousWindow
         }
-        sendAction(tmuxAction)
-        DebugLog.shared.log(.tmux, "plainTmux:windowAction \(action)")
+        run(tmuxAction)
     }
 
     /// A hardware-keyboard window/pane shortcut (`⌘T`, `⇧⌘]`, `⌘D`, ...), already mapped
     /// to its action by `keyboardTmuxAction`.
     func onKeyboardShortcut(_ action: TmuxAction) {
-        sendAction(action)
+        run(action)
     }
 
-    /// Scroll-gesture step with tmux's `mouse` option off: copy-mode scroll through the
-    /// private scroll bindings (`plainTmuxScrollBytes`, at most two sequences per write).
-    /// Not logged per step; the gesture executor logs the route once per drag.
+    /// Scroll-gesture step with tmux's `mouse` option off: copy-mode scroll commands
+    /// (`tmuxScrollCommands`, at most two per step). Not logged per step; the gesture
+    /// executor logs the route once per drag.
     func onScroll(lines: Int) {
-        let bytes = plainTmuxScrollBytes(lines: lines)
-        if !bytes.isEmpty { sendInput(bytes) }
+        guard lines != 0 else { return }
+        perform(TmuxControlRequest(label: "scroll") { session in
+            tmuxScrollCommands(lines: lines, session: session)
+        })
     }
 
     /// Finger-drag / edge-swipe window switch (relative: next/previous window).
     func onSwitchWindow(delta: Int) {
-        let action: TmuxAction = delta >= 0 ? .nextWindow : .previousWindow
-        sendAction(action)
-        DebugLog.shared.log(.tmux, "plainTmux:switchWindow delta=\(delta) action=\(action)")
+        run(delta >= 0 ? .nextWindow : .previousWindow)
     }
 }
