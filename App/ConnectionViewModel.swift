@@ -430,10 +430,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// The app's own tmux session for this connection (`<base>-mobile-<nonce>`), saved
     /// in the resume record so a connection that cannot be resumed can retire it.
     private var resumeMobileSessionName: String?
-    /// An app session (and its mosh-server) left behind by a connection that could not
-    /// be resumed, retired over the next connection to the same host. Survives the
-    /// teardown that the replacement connect runs.
-    private var pendingStaleMobileCleanup: (hostID: UUID, mobile: String)?
+    /// The app session (and its mosh-server) of the record a fresh connect is replacing
+    /// (`replacedResumeSessionID`): noted for retirement (`noteStaleMobileSession`) when
+    /// that record goes, never while it may still be resumed. Survives the teardowns the
+    /// replacement runs.
+    private var replacedResumeStaleSession: (hostID: UUID, mobile: String)?
     /// Non-nil while a Mosh session is driving the terminal. Retained so teardown
     /// can shut the UDP loop down.
     private var moshSession: MoshSession?
@@ -1365,11 +1366,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // No saved state (the app was killed before it could save it): a new
             // mosh-client cannot rejoin the old server without it (the server keeps
             // replying to the old client's address), so waiting for it only cost 4s
-            // (device 2026-12-19). Connect fresh now, and retire the abandoned app
-            // session and its mosh-server over the new connection.
-            if let mobile = record.tmuxMobileSessionName {
-                pendingStaleMobileCleanup = (hostID: host.id, mobile: mobile)
-            }
+            // (device 2026-12-19). Connect fresh now (its teardown clears this record), and
+            // retire the abandoned app session and its mosh-server over the next
+            // connection to this host: this one, or a later one if this one never gets
+            // through (`noteStaleMobileSession`).
+            noteStaleMobileSession(record.tmuxMobileSessionName, hostID: host.id)
             DebugLog.shared.log(.connect, "resume:reattachMosh no saved state → fresh connect now (staleCleanup=\(record.tmuxMobileSessionName != nil))")
             state = .idle
             freshConnect(host: host)
@@ -1388,10 +1389,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // App target already compiles: the Obj-C block property is inferred main-actor
         // here, so no `MainActor.assumeIsolated` wrapper is needed (that guard is for
         // nonisolated SwiftTerm/@objc callbacks, not these blocks).
-        // Callbacks from a session a Reconnect already replaced are dropped.
+        // Callbacks from a session a Reconnect already replaced are dropped. So are those
+        // from a session no longer on screen (`moshSession` moved on): one queued before
+        // a background suspend or a replacement, which do not advance the generation,
+        // must not drive this session's liveness check or capture.
         let moshGeneration = sessionGeneration.value
-        sess.onOutput = { [weak self] data in
-            guard let self, self.sessionGeneration.isCurrent(moshGeneration) else { return }
+        sess.onOutput = { [weak self, weak sess] data in
+            guard let self, let sess, self.sessionGeneration.isCurrent(moshGeneration),
+                  self.moshSession === sess else { return }
             self.output.onOutput(data: data)
             // Connecting overlay: runs after the probe accumulation below (on every exit
             // path) so the sentinel check sees this chunk.
@@ -1436,7 +1441,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             }
         }
         sess.onFirstFrame = { [weak self] in
-            guard let self, self.sessionGeneration.isCurrent(moshGeneration) else { return }
+            guard let self, self.sessionGeneration.isCurrent(moshGeneration), self.moshSession === sess else {
+                DebugLog.shared.log(.connect, "resume:reattachMosh onFirstFrame from a session no longer on screen → ignored")
+                return
+            }
             // Reattach succeeded: frames flowing. Refresh the record (new lastConnectedAt)
             // and drop the in-memory failure copy.
             DebugLog.shared.log(.connect, "resume:reattachMosh onFirstFrame → live")
@@ -1498,7 +1506,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 // watchdog. On timeout (no server output), fall back to a fresh bootstrap
                 // connect. Armed for EVERY state-resume since the freeze afflicts both
                 // tmux and non-tmux sessions.
-                self.armMoshStateResumeWatchdog(host: host, record: record)
+                self.armMoshStateResumeWatchdog(host: host, record: record, session: ObjectIdentifier(sess))
             }
             // A plain-tmux record: the restored screen IS the attached tmux session, so
             // nothing is relaunched; install the gesture controller (its commands run
@@ -1516,8 +1524,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                                endpoint: (host: record.host, port: record.port), secret: key,
                                keptAfterUnansweredResume: record.keptAfterUnansweredResume)
         }
-        sess.onEnd = { [weak self] reason in
-            guard let self, self.sessionGeneration.isCurrent(moshGeneration) else {
+        sess.onEnd = { [weak self, weak sess] reason in
+            guard let self, let sess, self.sessionGeneration.isCurrent(moshGeneration),
+                  self.moshSession === sess else {
                 DebugLog.shared.log(.connect, "resume:reattachMosh onEnd from a replaced session → ignored")
                 return
             }
@@ -1602,7 +1611,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// (`moshStateResumeLivenessVerdict`), the old session is suspended rather than told
     /// to quit, and its record stays until the replacement connects or the user leaves it
     /// (`replaceUnansweredStateResume`).
-    private func armMoshStateResumeWatchdog(host: Host, record: ResumableSession) {
+    ///
+    /// `session` identifies the Mosh session being checked: the verdict resolves only
+    /// while that session is still the one on screen (`moshSession`), never one suspended
+    /// or replaced in the meantime (neither advances `sessionGeneration`).
+    private func armMoshStateResumeWatchdog(host: Host, record: ResumableSession, session: ObjectIdentifier) {
         moshStateResumeSawServerOutput = false
         moshStateResumeBytesSinceFirstFrame = 0
         moshStateResumeChunksSinceFirstFrame = 0
@@ -1635,6 +1648,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 extensionsUsed += 1
             }
             guard let self else { return }
+            // The session it watched was suspended or replaced while the window ran: that
+            // path owns it now, so there is nothing here to replace.
+            guard self.moshSession.map({ ObjectIdentifier($0) }) == session else {
+                DebugLog.shared.log(.connect, "resume:liveness session no longer on screen → not resolved")
+                return
+            }
             // Mutual exclusion with onEnd (shared moshResolved flag): claim the
             // resolution so a late onEnd can't also fire a banner over the fresh connect.
             if self.moshResolved { return }
@@ -1655,9 +1674,20 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     ///   and a replacement that fails on its own leaves the old session resumable at the
     ///   next launch. Only once: a session whose resume already went unanswered after
     ///   being kept that way goes now (`unansweredResumeRecordAction`);
-    /// - the old app tmux session (and its mosh-server) is retired over the replacement's
-    ///   connection, as for a session with no saved state.
+    /// - the old app tmux session (and its mosh-server) is retired over the next
+    ///   connection to the host once the old record goes (`noteStaleMobileSession`), as
+    ///   for a session with no saved state; while the record is kept it may still be
+    ///   resumed, so its session is left alone.
+    ///
+    /// Only for the session on screen: with none (suspended for the background, or
+    /// already replaced) nothing is replaced, since a fresh connect here would retire a
+    /// session that may still be live.
     private func replaceUnansweredStateResume(host: Host, record: ResumableSession) {
+        guard let sess = moshSession, !moshSuspendedForResume else {
+            DebugLog.shared.log(.connect,
+                "resume:replace skipped (session=\(moshSession != nil) suspended=\(moshSuspendedForResume)) → nothing replaced")
+            return
+        }
         let oldID = record.sessionID
         let action = unansweredResumeRecordAction(keptAfterUnansweredResume: record.keptAfterUnansweredResume)
         DebugLog.shared.log(.connect, decisionLine(
@@ -1665,39 +1695,37 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             inputs: [("keptAfterUnansweredResume", "\(record.keptAfterUnansweredResume)")],
             outputs: [("record", "\(action)")],
             reason: "stored mosh-server unanswered, fresh connect, old session suspended"))
-        if let sess = moshSession {
-            switch action {
-            case .keepForOneMoreResume:
-                sess.onEncodedState = { [weak self] blob in
-                    // The user left the replacement before this landed: the session is
-                    // retired, so its state must not come back.
-                    guard let self, self.replacedResumeSessionID == oldID else {
-                        DebugLog.shared.log(.connect, "resume:replace old state blob=\(blob.count)B dropped (record retired)")
-                        return
-                    }
-                    do {
-                        try AppStores.shared.moshState.put(blob, sessionID: oldID)
-                        DebugLog.shared.log(.connect, "resume:replace saved old state blob=\(blob.count)B")
-                    } catch {
-                        DebugLog.shared.log(.connect, "resume:replace saving old state FAILED error=\(error)")
-                    }
+        switch action {
+        case .keepForOneMoreResume:
+            sess.onEncodedState = { [weak self] blob in
+                // The user left the replacement before this landed: the session is
+                // retired, so its state must not come back.
+                guard let self, self.replacedResumeSessionID == oldID else {
+                    DebugLog.shared.log(.connect, "resume:replace old state blob=\(blob.count)B dropped (record retired)")
+                    return
                 }
-            case .retire:
-                sess.onEncodedState = nil   // nothing is kept, so no state to save
+                do {
+                    try AppStores.shared.moshState.put(blob, sessionID: oldID)
+                    DebugLog.shared.log(.connect, "resume:replace saved old state blob=\(blob.count)B")
+                } catch {
+                    DebugLog.shared.log(.connect, "resume:replace saving old state FAILED error=\(error)")
+                }
             }
-            sess.suspendForResume()
+        case .retire:
+            sess.onEncodedState = nil   // nothing is kept, so no state to save
         }
+        sess.suspendForResume()
         moshSession = nil
         switch action {
         case .keepForOneMoreResume:
             replacedResumeSessionID = oldID
+            replacedResumeStaleSession = record.tmuxMobileSessionName.map { (hostID: host.id, mobile: $0) }
             AppStores.shared.resume.markKeptAfterUnansweredResume(record)
         case .retire:
             replacedResumeSessionID = nil
+            replacedResumeStaleSession = nil
             AppStores.shared.resume.clear(sessionID: oldID)
-        }
-        if let mobile = record.tmuxMobileSessionName {
-            pendingStaleMobileCleanup = (hostID: host.id, mobile: mobile)
+            noteStaleMobileSession(record.tmuxMobileSessionName, hostID: host.id)
         }
         // The replacement's teardown clears the record of the current `sessionID`: move
         // off the old id first so that record survives until the replacement connects.
@@ -1715,6 +1743,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// session's record, key and saved state go now; failed on its own, and they stay
     /// (marked, so the next launch resumes them at most once more) while the failure
     /// screen's Retry may still carry the replacement on. No-op when nothing was replaced.
+    /// A retired record's app session is noted for the next connection to its host to
+    /// retire (`noteStaleMobileSession`): this one when it connected, a later one when
+    /// the user left.
     private func settleReplacedResumeRecord(after end: ReplacementEnd) {
         guard let old = replacedResumeSessionID else { return }
         guard replacedResumeRecordRetires(after: end) else {
@@ -1724,6 +1755,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         replacedResumeSessionID = nil
         AppStores.shared.resume.clear(sessionID: old)
         DebugLog.shared.log(.connect, "resume:replaced record retired (\(end))")
+        if let stale = replacedResumeStaleSession {
+            noteStaleMobileSession(stale.mobile, hostID: stale.hostID)
+        }
+        replacedResumeStaleSession = nil
     }
 
     /// Handle a failed cold reattach: keep the reattach info IN MEMORY so the card's Try
@@ -1760,12 +1795,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // Re-persist the record (and the in-memory secret, when there is one) so the
         // reattach path can read it, then re-run. Saved Mosh state that `failResume`
         // kept is untouched, so this can still state-resume. An empty in-memory secret
-        // (none was read) is never written over the stored one.
+        // (none was read) is never written over the stored one. A record kept after an
+        // unanswered resume keeps that mark: Try Again is not an answer from its server.
         AppStores.shared.resume.captureConnected(
             sessionID: mem.record.sessionID, host: mem.host, transport: mem.record.transport,
             endpoint: (host: mem.record.host, port: mem.record.port),
             secret: mem.secret.isEmpty ? nil : mem.secret, tmuxSessionName: mem.record.tmuxSessionName,
-            tmuxMobileSessionName: mem.record.tmuxMobileSessionName)
+            tmuxMobileSessionName: mem.record.tmuxMobileSessionName,
+            keptAfterUnansweredResume: mem.record.keptAfterUnansweredResume)
         resumeColdReattach(host: mem.host, record: mem.record)
         return true
     }
@@ -2283,6 +2320,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                       endpoint: (host: host.hostName, port: resolvePort(host: host, defaults: defaults)),
                       secret: nil)
         settleReplacedResumeRecord(after: .connected)
+        // App sessions left behind on this host (a replaced resume that landed on SSH, or
+        // one noted by an earlier screen) are retired here too, not only under Mosh.
+        retireStaleMobileSessions(conn: conn, hostID: host.id)
         postLostSessionNoticeIfPending()
     }
 
@@ -2570,22 +2610,54 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         restartTmuxControl(origin: "path")
     }
 
+    /// Notes an app session (and its mosh-server) left behind on `hostID` by a session
+    /// that can no longer be resumed (its record is gone), for the next connection to that
+    /// host to retire (`retireStaleMobileSessions`). Persisted, so the note outlives this
+    /// screen: the user leaving, or the app closing, before a connection gets through.
+    /// No-op without a name. Best effort: logged, never surfaced.
+    private func noteStaleMobileSession(_ mobile: String?, hostID: UUID) {
+        guard let mobile else { return }
+        do {
+            let pending = try AppStores.shared.staleMobileSessions.add(mobile, hostID: hostID)
+            DebugLog.shared.log(.tmux, "resume:staleCleanup noted session=\(mobile) pending=\(pending.names.count)")
+        } catch {
+            DebugLog.shared.log(.tmux, "resume:staleCleanup note FAILED session=\(mobile) error=\(error)")
+        }
+    }
+
+    /// Connected edge of a connection to `hostID` (Mosh first frame, SSH shell): retires,
+    /// one at a time over `conn`, every app session noted as left behind there
+    /// (`noteStaleMobileSession`). The notes are removed first, so each is tried once; a
+    /// list that can't be read now stays for a later connection.
+    private func retireStaleMobileSessions(conn: Connection, hostID: UUID) {
+        let names: [String]
+        do {
+            names = try AppStores.shared.staleMobileSessions.take(hostID: hostID)
+        } catch {
+            DebugLog.shared.log(.tmux, "resume:staleCleanup pending read FAILED (kept) error=\(error)")
+            return
+        }
+        guard !names.isEmpty else { return }
+        DebugLog.shared.log(.tmux, "resume:staleCleanup retiring count=\(names.count)")
+        Task {
+            for mobile in names { await retireStaleMobileSession(conn: conn, mobile: mobile) }
+        }
+    }
+
     /// Retires an app session (and its mosh-server) left behind by a connection that
     /// could not be resumed. Best effort: logged, never surfaced.
-    private func retireStaleMobileSession(conn: Connection, mobile: String) {
+    private func retireStaleMobileSession(conn: Connection, mobile: String) async {
         guard let command = staleMobileSessionCleanupCommand(mobileSession: mobile) else {
             DebugLog.shared.log(.tmux, "resume:staleCleanup skipped invalid name")
             return
         }
-        Task {
-            guard let out = await captureMoshBootstrap(conn: conn, command: command) else {
-                DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) exec did not open")
-                return
-            }
-            let result = out.split(whereSeparator: \.isNewline)
-                .first { $0.hasPrefix("SEMICOLYN_CLEANUP") } ?? "no result"
-            DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) \(result)")
+        guard let out = await captureMoshBootstrap(conn: conn, command: command) else {
+            DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) exec did not open")
+            return
         }
+        let result = out.split(whereSeparator: \.isNewline)
+            .first { $0.hasPrefix("SEMICOLYN_CLEANUP") } ?? "no result"
+        DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) \(result)")
     }
 
     /// Closes the control channel's SSH channel (backgrounding, a network change); the
@@ -2899,10 +2971,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     self.moshPlainTmuxLaunchSent = true
                     self.startMoshPlainTmuxLaunch(sess: sess, typeInBandLaunch: !self.moshDirectLaunch)
                 }
-                if let stale = self.pendingStaleMobileCleanup, stale.hostID == host.id {
-                    self.pendingStaleMobileCleanup = nil
-                    self.retireStaleMobileSession(conn: conn, mobile: stale.mobile)
-                }
                 if useTmux, isValidTmuxSessionName(self.tmuxSessionNameForConnection) {
                     let base = self.tmuxSessionNameForConnection
                     self.startTmuxControl(conn: conn, base: base,
@@ -2920,6 +2988,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                                    endpoint: (host: moshIP, port: port),
                                    secret: Data(key.utf8))
                 self.settleReplacedResumeRecord(after: .connected)
+                // After the settle, which notes a retired replaced session's app session.
+                self.retireStaleMobileSessions(conn: conn, hostID: host.id)
                 self.postLostSessionNoticeIfPending()
             }
             // Stamp the start time BEFORE the onEnd closure literal so the closure can

@@ -59,6 +59,9 @@ final class AppStores: ObservableObject {
     /// Encrypted, device-local store for the latest mosh transport-state blob per
     /// session (crypto seq + screen). Shares the record store + key with `resume`.
     private(set) lazy var moshState = MoshStateBlobStore(records: encryptedRecords)
+    /// App tmux sessions left behind per host by connections that can no longer be
+    /// resumed, retired over the next connection to that host. Shares the record store.
+    private(set) lazy var staleMobileSessions = StaleMobileSessionStore(records: encryptedRecords)
     /// Base Application Support directory (`…/semicolyn/`). Retained so store
     /// factory methods can build sub-paths without repeating the FileManager call.
     private let baseDirectory: URL
@@ -176,14 +179,20 @@ final class AppStores: ObservableObject {
     // MARK: - Host deletion
 
     /// Deletes a host with everything kept for it: the record, its trusted host keys
-    /// and saved password (Keychain), and any resume record with its secret and Mosh
-    /// snapshot. The one path both the Hosts list and the host editor use.
+    /// and saved password (Keychain), any resume record with its secret and Mosh
+    /// snapshot, and its list of app sessions waiting to be retired. The one path both
+    /// the Hosts list and the host editor use.
     ///
     /// - Throws: `StoreError.jumpHostInUse` when another host uses it as a jump host
     ///   (nothing is deleted), or a store/Keychain error.
     func deleteHost(id: UUID) throws {
         try deleteHostAndSecrets(id: id, hosts: hosts, secrets: secrets)
         resume.clear(hostID: id)
+        do {
+            try staleMobileSessions.clear(hostID: id)
+        } catch {
+            DebugLog.shared.log(.connect, "resume:staleCleanup clearHost FAILED error=\(error)")
+        }
         var windows = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
         if windows.forget(hostID: id) {
             UserDefaults.standard.set(windows.entries, forKey: TmuxWindowMemory.defaultsKey)
