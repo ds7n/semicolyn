@@ -176,6 +176,76 @@ final class TmuxControlRecoveryTests: XCTestCase {
         XCTAssertEqual(policy.noteLoss(.readyTimeout), .ignore)
     }
 
+    // MARK: - restart policy: foreground edge
+
+    /// A foreground blip mid-streak changes nothing: the streak keeps its count, so the
+    /// cap still ends it after the same number of attempts.
+    func testForegroundMidStreakKeepsTheStreak() {
+        var policy = TmuxControlRestartPolicy()
+        for _ in 1...3 { _ = policy.beginAttempt() }
+        XCTAssertFalse(policy.noteForeground())
+        XCTAssertEqual(policy.attempts, 3)
+        XCTAssertNil(policy.unavailable)
+    }
+
+    /// At the cap but not yet given up (the last attempt still running): not a give-up,
+    /// so no new attempts.
+    func testForegroundAtTheCapBeforeGiveUpAddsNoAttempts() {
+        var policy = TmuxControlRestartPolicy()
+        for _ in 1...TmuxControlRestartPolicy.maxAttempts { _ = policy.beginAttempt() }
+        XCTAssertFalse(policy.noteForeground())
+        XCTAssertFalse(policy.beginAttempt())
+        XCTAssertEqual(policy.attempts, 5)
+    }
+
+    func testForegroundOnAFreshPolicyDoesNothing() {
+        var policy = TmuxControlRestartPolicy()
+        XCTAssertFalse(policy.noteForeground())
+        XCTAssertEqual(policy.attempts, 0)
+        XCTAssertNil(policy.unavailable)
+    }
+
+    /// After giving up (any reason a retry can't fix, or the cap), the foreground starts
+    /// over: a full set of attempts, and a loss retries again.
+    func testForegroundAfterGiveUpStartsOver() {
+        let losses: [TmuxControlLoss] = [.signInFailed(cancelled: false), .signInFailed(cancelled: true),
+                                         .appSessionUnknown]
+        for loss in losses {
+            var policy = TmuxControlRestartPolicy()
+            _ = policy.noteLoss(loss)
+            XCTAssertTrue(policy.noteForeground(), "\(loss)")
+            XCTAssertNil(policy.unavailable, "\(loss)")
+            XCTAssertEqual(policy.noteLoss(.readyTimeout), .retry(afterSeconds: 1), "\(loss)")
+        }
+        var exhausted = TmuxControlRestartPolicy()
+        for _ in 1...TmuxControlRestartPolicy.maxAttempts { _ = exhausted.beginAttempt() }
+        XCTAssertEqual(exhausted.noteLoss(.openFailed), .giveUp(.retriesExhausted))
+        XCTAssertTrue(exhausted.noteForeground())
+        XCTAssertEqual(exhausted.attempts, 0)
+        XCTAssertNil(exhausted.unavailable)
+        for n in 1...TmuxControlRestartPolicy.maxAttempts { XCTAssertTrue(exhausted.beginAttempt(), "attempt \(n)") }
+        XCTAssertFalse(exhausted.beginAttempt())
+    }
+
+    /// A second foreground right after the first is a blip: nothing more to start over.
+    func testSecondForegroundAfterStartingOverDoesNothing() {
+        var policy = TmuxControlRestartPolicy()
+        _ = policy.noteLoss(.appSessionUnknown)
+        XCTAssertTrue(policy.noteForeground())
+        _ = policy.beginAttempt()
+        XCTAssertFalse(policy.noteForeground())
+        XCTAssertEqual(policy.attempts, 1)
+    }
+
+    /// No foreground makes an old tmux new.
+    func testForegroundKeepsTooOld() {
+        var policy = TmuxControlRestartPolicy()
+        _ = policy.noteLoss(.closed(exitStatus: 1, stderrTail: tooOldTail))
+        XCTAssertFalse(policy.noteForeground())
+        XCTAssertEqual(policy.unavailable, .tmuxTooOld)
+        XCTAssertFalse(policy.beginAttempt())
+    }
+
     // MARK: - notice
 
     func testNoticeCopyPerReason() {

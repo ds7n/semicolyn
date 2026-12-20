@@ -33,10 +33,10 @@ public enum MoshKeepRunningReason: String, Equatable, Sendable {
     /// The `.inactive` came from a prompt the app raised itself (Face ID for a key):
     /// suspending would tear down the session the prompt is signing in for.
     case appRaisedPrompt
-    /// No frame has arrived yet, so no resume record was saved: a suspend could only
-    /// abandon the connect (the re-home would find nothing). The connect keeps going
-    /// and its watchdog or end decides, visibly.
-    case noFirstFrame
+    /// The session has no resume record yet (a first connect saves it at its first
+    /// frame): a suspend could only abandon the connect (the re-home would find
+    /// nothing). The connect keeps going and its watchdog or end decides, visibly.
+    case noResumeRecord
 }
 
 /// What a scene-phase change does to a live Mosh session.
@@ -70,12 +70,15 @@ extension MoshPhaseAction: CustomStringConvertible {
 ///   - appRaisedPromptActive: a prompt the app raised is on screen
 ///     (`AppRaisedPromptCounter.isActive`); it keeps an `.inactive` from suspending.
 ///     `.background` still suspends: the user really left.
-///   - firstFrameSeen: the session's first frame arrived, so its resume record exists.
+///   - resumeRecordSaved: the session has a resume record to come back to: saved at
+///     its first frame, or there all along for a re-home of a saved session (cold or
+///     foreground), whose own first frame may not have come yet. Without one (a first
+///     connect before its first frame) the session keeps running.
 public func moshPhaseAction(from old: AppScenePhase, to new: AppScenePhase,
-                            appRaisedPromptActive: Bool, firstFrameSeen: Bool) -> MoshPhaseAction {
+                            appRaisedPromptActive: Bool, resumeRecordSaved: Bool) -> MoshPhaseAction {
     let leaving = new == .background || (new == .inactive && old == .active)
     guard leaving else { return .none }
-    guard firstFrameSeen else { return .keepRunning(.noFirstFrame) }
+    guard resumeRecordSaved else { return .keepRunning(.noResumeRecord) }
     if new == .inactive, appRaisedPromptActive { return .keepRunning(.appRaisedPrompt) }
     return .suspend
 }

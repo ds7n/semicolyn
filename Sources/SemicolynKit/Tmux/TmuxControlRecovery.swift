@@ -123,6 +123,18 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
         if unavailable != .tmuxTooOld { unavailable = nil }
     }
 
+    /// The app came back to the foreground (`.active`) with the session still up, so
+    /// nothing else starts the policy over (an SSH session: no Mosh re-home, no path
+    /// change restart). Starts over only once gestures were given up on, so an
+    /// `.inactive`/`.active` blip never adds attempts to a streak still in progress,
+    /// and never for `tmuxTooOld`. Starts no reconnect itself: the next gesture forces
+    /// one. Returns whether it started over.
+    public mutating func noteForeground() -> Bool {
+        guard let reason = unavailable, reason != .tmuxTooOld else { return false }
+        reset()
+        return true
+    }
+
     /// Whether a reconnect may start now; counts it when it may.
     public mutating func beginAttempt() -> Bool {
         guard unavailable == nil, attempts < Self.maxAttempts else { return false }

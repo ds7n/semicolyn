@@ -47,20 +47,33 @@ final class ResumeCoordinator {
     /// and saved Mosh state: tmux turned out to be missing on the host (the gesture
     /// layer was dropped), so a resume must bring back the plain shell instead of
     /// reinstalling gestures and a control channel. Metadata only; no-op without a
-    /// record or when it has no tmux names. Logs outcome only.
+    /// record or when it has no tmux names. Reads only this session's record, so another
+    /// record that can't be read never blocks it. Logs outcome only.
     func dropTmux(sessionID: UUID) {
+        let read = store.record(sessionID: sessionID)
+        guard case .found(let record) = read else {
+            if case .absent = read { return }
+            DebugLog.shared.log(.connect, "resume:dropTmux skipped record=\(read.label)")
+            return
+        }
+        guard record.tmuxSessionName != nil || record.tmuxMobileSessionName != nil else { return }
+        let plain = ResumableSession(
+            sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
+            host: record.host, port: record.port, tmuxSessionName: nil, tmuxMobileSessionName: nil,
+            lastConnectedAt: record.lastConnectedAt)
         do {
-            guard let record = try store.all().first(where: { $0.sessionID == sessionID }),
-                  record.tmuxSessionName != nil || record.tmuxMobileSessionName != nil else { return }
-            let plain = ResumableSession(
-                sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
-                host: record.host, port: record.port, tmuxSessionName: nil, tmuxMobileSessionName: nil,
-                lastConnectedAt: record.lastConnectedAt)
             try store.upsert(plain, secret: nil)
             DebugLog.shared.log(.connect, "resume:dropTmux ok")
         } catch {
             DebugLog.shared.log(.connect, "resume:dropTmux FAILED error=\(error)")
         }
+    }
+
+    /// Whether a resume record is saved for `sessionID` (one that exists but can't be
+    /// read this time counts: it is kept, not gone). Decides whether a Mosh session
+    /// that has no first frame yet may be suspended (`moshPhaseAction`).
+    func hasRecord(sessionID: UUID) -> Bool {
+        store.record(sessionID: sessionID).mayExist
     }
 
     /// Remove the resumable record (and its secret slot) for `sessionID`. Called at
@@ -128,20 +141,23 @@ final class ResumeCoordinator {
     /// What a warm foreground re-homes for the session `sessionID`: its OWN record
     /// only, looked up by id (never the newest record in the store, which can be another
     /// screen's session). A record or secret that can't be read is logged and kept; the
-    /// record yields `.none` (nothing to rebuild from), the secret counts as present so
-    /// the reattach shows the card.
-    func foregroundAction(sessionID: UUID) -> ResumeAction {
+    /// record yields `.none` (nothing to rebuild from) with `recordUnreadable` set, so
+    /// the caller keeps the screen and says so instead of treating it as nothing saved;
+    /// the secret counts as present so the reattach shows the card.
+    func foregroundAction(sessionID: UUID) -> (action: ResumeAction, recordUnreadable: Bool) {
         let read = store.record(sessionID: sessionID)
         let secret = read.value.map { store.secretRead(sessionID: $0.sessionID) }
         let secretPresent = secret?.mayExist ?? false
         let action = foregroundResumeDecision(ownSessionID: sessionID, record: read.value,
                                               secretPresent: secretPresent)
+        var recordUnreadable = false
         if case .unreadable(let reason) = read {
+            recordUnreadable = true
             DebugLog.shared.log(.connect, "resume:foreground record unreadable (\(reason)), kept")
         }
         DebugLog.shared.log(.connect,
             "resume:foreground record=\(read.label) secret=\(secret?.label ?? "none") action=\(actionLabel(action))")
-        return action
+        return (action, recordUnreadable)
     }
 
     /// The reconnect secret for `sessionID`, read by the cold-reattach executor to

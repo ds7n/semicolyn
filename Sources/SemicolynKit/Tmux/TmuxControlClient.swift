@@ -118,12 +118,13 @@ public struct TmuxControlClient: Sendable {
             switch event {
             case .overflow:
                 continue
-            case .blockOverflow(let number):
+            case .blockOverflow(let number, let flags):
                 // The dropped block was the oldest line's reply (replies come in order):
                 // complete that command with an empty error reply, so every later reply
-                // still matches its own command.
-                guard phase == .ready else { continue }
-                let lost = TmuxControlReply(number: number, isError: true, lines: [])
+                // still matches its own command. A flags-0 block answered no line (a
+                // hook tmux ran on its own), so it is skipped like its reply would be.
+                let lost = TmuxControlReply(number: number, isError: true, lines: [], flags: flags)
+                guard phase == .ready, lost.answersClientLine else { continue }
                 if let done = answerOldest(with: lost) { out.completions.append(done) }
             case .notification(let n):
                 out.notifications.append(n)

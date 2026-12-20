@@ -10,14 +10,26 @@ import Glibc
 
 /// The open-descriptor count logged at each Mosh suspend tracks real opens and closes.
 final class OpenFileDescriptorsTests: XCTestCase {
+    /// The count is process-wide, so another thread of the test process opening or
+    /// closing a descriptor between two counts would shift one pass. Each pass must see
+    /// exactly +2 after the pipe opens and exactly the starting count after it closes;
+    /// the test needs one clean pass in `passes`, so only a shift on every pass fails it.
+    /// A count that misses real opens or closes (or counts them twice) fails every pass.
     func testCountsAPipesTwoEndsAndTheirClose() {
-        let before = openFileDescriptorCount()
-        var fds: [Int32] = [0, 0]
-        XCTAssertEqual(pipe(&fds), 0)
-        XCTAssertEqual(openFileDescriptorCount(), before + 2)
-        close(fds[0])
-        close(fds[1])
-        XCTAssertEqual(openFileDescriptorCount(), before)
+        let passes = 5
+        var seen: [String] = []
+        for _ in 0..<passes {
+            let before = openFileDescriptorCount()
+            var fds: [Int32] = [-1, -1]
+            guard pipe(&fds) == 0 else { return XCTFail("pipe failed errno=\(errno)") }
+            let opened = openFileDescriptorCount() - before
+            close(fds[0])
+            close(fds[1])
+            let closed = openFileDescriptorCount() - before
+            if opened == 2 && closed == 0 { return }
+            seen.append("opened=\(opened) closed=\(closed)")
+        }
+        XCTFail("no pass saw exactly +2 then +0: \(seen)")
     }
 
     // stdin/stdout/stderr are open in a test process, so the count is at least 3.

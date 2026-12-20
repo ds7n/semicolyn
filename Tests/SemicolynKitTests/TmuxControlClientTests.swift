@@ -127,6 +127,32 @@ final class TmuxControlClientTests: XCTestCase {
         XCTAssertEqual(attaching.phase, .attaching)
     }
 
+    /// An oversized flags-0 block (a user's hook, run by tmux on its own) answered no
+    /// line: it does not use up the oldest command, whose own reply still reaches it.
+    func testOversizedFlagsZeroBlockDoesNotTakeTheOldestCommand() throws {
+        var c = readyClient()
+        let layout = try c.send("list-panes -t =m:").get()
+        let huge = "%begin 1 63 0\n" + String(repeating: "x\n", count: TmuxControlParser.maxBlockLines + 1)
+        let out = c.feed(Array((huge + "%end 1 63 0\n%begin 1 64 1\n%2\n%end 1 64 1\n").utf8))
+        XCTAssertEqual(out.completions, [
+            TmuxControlCompletion(id: layout.id, command: "list-panes -t =m:",
+                                  reply: TmuxControlReply(number: 64, isError: false, lines: ["%2"])),
+        ])
+    }
+
+    /// An oversized block whose flags field can't be read still counts as the oldest
+    /// command's reply (never lost to a format change), as a whole reply would.
+    func testOversizedUnreadableFlagsBlockCompletesTheOldestCommand() throws {
+        var c = readyClient()
+        let layout = try c.send("list-panes -t =m:").get()
+        let huge = "%begin 1 65\n" + String(repeating: "x\n", count: TmuxControlParser.maxBlockLines + 1)
+        let out = c.feed(Array(huge.utf8))
+        XCTAssertEqual(out.completions, [
+            TmuxControlCompletion(id: layout.id, command: "list-panes -t =m:",
+                                  reply: TmuxControlReply(number: 65, isError: true, lines: [], flags: -1)),
+        ])
+    }
+
     func testCloseDropsInFlightSoLateReplyIsNotMisattributed() throws {
         var c = readyClient()
         _ = try c.send("old").get()

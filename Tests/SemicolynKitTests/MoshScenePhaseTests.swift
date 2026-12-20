@@ -4,14 +4,14 @@ import XCTest
 @testable import SemicolynKit
 
 /// When a scene-phase change suspends a live Mosh session: on leaving the foreground,
-/// except for a prompt the app raised itself or a session with no first frame yet.
+/// except for a prompt the app raised itself or a session with no resume record yet.
 final class MoshScenePhaseTests: XCTestCase {
     private func action(_ old: AppScenePhase, _ new: AppScenePhase,
-                        prompt: Bool = false, firstFrame: Bool = true) -> MoshPhaseAction {
-        moshPhaseAction(from: old, to: new, appRaisedPromptActive: prompt, firstFrameSeen: firstFrame)
+                        prompt: Bool = false, record: Bool = true) -> MoshPhaseAction {
+        moshPhaseAction(from: old, to: new, appRaisedPromptActive: prompt, resumeRecordSaved: record)
     }
 
-    // MARK: - Leaving the foreground (no app prompt, first frame seen)
+    // MARK: - Leaving the foreground (no app prompt, resume record saved)
 
     // The app switcher / Control Center / a call: active -> inactive suspends (save early).
     func testActiveToInactiveSuspends() {
@@ -60,23 +60,33 @@ final class MoshScenePhaseTests: XCTestCase {
         XCTAssertEqual(action(.inactive, .active, prompt: true), MoshPhaseAction.none)
     }
 
-    // MARK: - No first frame yet (no resume record)
+    // MARK: - No resume record yet (a first connect before its first frame)
 
-    func testNoFirstFrameKeepsConnectRunningOnInactive() {
-        XCTAssertEqual(action(.active, .inactive, firstFrame: false), .keepRunning(.noFirstFrame))
+    func testNoResumeRecordKeepsConnectRunningOnInactive() {
+        XCTAssertEqual(action(.active, .inactive, record: false), .keepRunning(.noResumeRecord))
     }
 
-    func testNoFirstFrameKeepsConnectRunningOnBackground() {
-        XCTAssertEqual(action(.inactive, .background, firstFrame: false), .keepRunning(.noFirstFrame))
+    func testNoResumeRecordKeepsConnectRunningOnBackground() {
+        XCTAssertEqual(action(.inactive, .background, record: false), .keepRunning(.noResumeRecord))
+        XCTAssertEqual(action(.active, .background, record: false), .keepRunning(.noResumeRecord))
     }
 
-    // No first frame wins over the prompt reason: there is nothing to save either way.
-    func testNoFirstFrameWinsOverPrompt() {
-        XCTAssertEqual(action(.active, .inactive, prompt: true, firstFrame: false), .keepRunning(.noFirstFrame))
+    // No record wins over the prompt reason: there is nothing to come back to either way.
+    func testNoResumeRecordWinsOverPrompt() {
+        XCTAssertEqual(action(.active, .inactive, prompt: true, record: false), .keepRunning(.noResumeRecord))
     }
 
-    func testNoFirstFrameNotLeavingDoesNothing() {
-        XCTAssertEqual(action(.inactive, .active, firstFrame: false), MoshPhaseAction.none)
+    func testNoResumeRecordNotLeavingDoesNothing() {
+        XCTAssertEqual(action(.inactive, .active, record: false), MoshPhaseAction.none)
+    }
+
+    // A re-home of a saved session has its record before its own first frame: leaving
+    // then still suspends (the record and saved state bring it back), while an app
+    // prompt keeps it running as for any session.
+    func testReHomeWithSavedRecordStillSuspendsBeforeItsFirstFrame() {
+        XCTAssertEqual(action(.active, .inactive, record: true), .suspend)
+        XCTAssertEqual(action(.inactive, .background, record: true), .suspend)
+        XCTAssertEqual(action(.active, .inactive, prompt: true, record: true), .keepRunning(.appRaisedPrompt))
     }
 
     // MARK: - Log labels
@@ -85,7 +95,7 @@ final class MoshScenePhaseTests: XCTestCase {
         XCTAssertEqual(MoshPhaseAction.none.description, "none")
         XCTAssertEqual(MoshPhaseAction.suspend.description, "suspend")
         XCTAssertEqual(MoshPhaseAction.keepRunning(.appRaisedPrompt).description, "keepRunning(appRaisedPrompt)")
-        XCTAssertEqual(MoshPhaseAction.keepRunning(.noFirstFrame).description, "keepRunning(noFirstFrame)")
+        XCTAssertEqual(MoshPhaseAction.keepRunning(.noResumeRecord).description, "keepRunning(noResumeRecord)")
     }
 
     // MARK: - AppRaisedPromptCounter

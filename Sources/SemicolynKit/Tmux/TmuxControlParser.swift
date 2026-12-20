@@ -55,8 +55,10 @@ public enum TmuxControlEvent: Equatable, Sendable {
     /// The reply block `%begin`-numbered `number` grew past
     /// `TmuxControlParser.maxBlockLines` lines or `maxBlockBytes` bytes before its end:
     /// its payload was dropped and the parser went back to reading top-level lines, so
-    /// an unterminated `%begin` cannot hold the rest of the stream.
-    case blockOverflow(number: Int)
+    /// an unterminated `%begin` cannot hold the rest of the stream. `flags` is the
+    /// `%begin` line's flags field, as in `TmuxControlReply.flags` (0: tmux ran the
+    /// command on its own, so the block answered no line the client wrote).
+    case blockOverflow(number: Int, flags: Int)
 }
 
 /// Incremental parser for `tmux -C` output (no PTY: lines end in LF; a trailing
@@ -153,7 +155,7 @@ public struct TmuxControlParser: Sendable {
             let bytes = line.utf8.count
             guard blockLines.count < blockLineLimit, bytes <= blockByteLimit - blockBytes else {
                 closeBlock()
-                return .blockOverflow(number: open.number)
+                return .blockOverflow(number: open.number, flags: open.flags)
             }
             blockLines.append(line)
             blockBytes += bytes

@@ -106,7 +106,7 @@ final class TmuxControlParserTests: XCTestCase {
     func testBlockOverLineLimitOverflowsAndParsingResumes() {
         var p = TmuxControlParser(maxBlockLines: 3, maxBlockBytes: 100)
         XCTAssertEqual(feed("%begin 1 9 1\na\nb\nc\nd\n%end 1 9 1\n%window-add @9\n", into: &p),
-                       [.blockOverflow(number: 9), .notification(.other(name: "end")),
+                       [.blockOverflow(number: 9, flags: 1), .notification(.other(name: "end")),
                         .notification(.windowAdd(windowID: "@9"))])
     }
 
@@ -116,8 +116,19 @@ final class TmuxControlParserTests: XCTestCase {
         var p = TmuxControlParser(maxBlockLines: 2, maxBlockBytes: 100)
         let stream = "%begin 1 10 1\nx\ny\nz\n%begin 1 11 1\nok\n%end 1 11 1\n"
         XCTAssertEqual(feed(stream, into: &p),
-                       [.blockOverflow(number: 10),
+                       [.blockOverflow(number: 10, flags: 1),
                         .reply(TmuxControlReply(number: 11, isError: false, lines: ["ok"]))])
+    }
+
+    /// The overflow carries its `%begin` flags, read like a reply's: 0 (a block tmux ran
+    /// on its own), and -1 when the field is missing or not a number.
+    func testBlockOverflowCarriesTheBeginFlags() {
+        var hook = TmuxControlParser(maxBlockLines: 1, maxBlockBytes: 100)
+        XCTAssertEqual(feed("%begin 1 20 0\na\nb\n", into: &hook), [.blockOverflow(number: 20, flags: 0)])
+        var missing = TmuxControlParser(maxBlockLines: 1, maxBlockBytes: 100)
+        XCTAssertEqual(feed("%begin 1 21\na\nb\n", into: &missing), [.blockOverflow(number: 21, flags: -1)])
+        var unreadable = TmuxControlParser(maxBlockLines: 1, maxBlockBytes: 100)
+        XCTAssertEqual(feed("%begin 1 22 z\na\nb\n", into: &unreadable), [.blockOverflow(number: 22, flags: -1)])
     }
 
     func testBlockAtByteLimitIsKept() {
@@ -129,7 +140,7 @@ final class TmuxControlParserTests: XCTestCase {
     func testBlockOverByteLimitOverflows() {
         var p = TmuxControlParser(maxBlockLines: 100, maxBlockBytes: 10)
         XCTAssertEqual(feed("%begin 1 13 1\n12345\n123456\n%end 1 13 1\n", into: &p),
-                       [.blockOverflow(number: 13), .notification(.other(name: "end"))])
+                       [.blockOverflow(number: 13, flags: 1), .notification(.other(name: "end"))])
     }
 
     /// Bytes are counted per line without its terminator (the stripped CR included).
@@ -159,7 +170,7 @@ final class TmuxControlParserTests: XCTestCase {
             return XCTFail("expected a reply")
         }
         XCTAssertEqual(reply.lines.count, 10_000)
-        XCTAssertEqual(parse("%begin 1 17 1\n" + atCap + "x\n").first, .blockOverflow(number: 17))
+        XCTAssertEqual(parse("%begin 1 17 1\n" + atCap + "x\n").first, .blockOverflow(number: 17, flags: 1))
     }
 
     /// The default parser keeps a block of exactly `maxBlockBytes` (four longest lines)
@@ -172,7 +183,7 @@ final class TmuxControlParserTests: XCTestCase {
             return XCTFail("expected a reply")
         }
         XCTAssertEqual(reply.lines.map(\.utf8.count), [1 << 20, 1 << 20, 1 << 20, 1 << 20])
-        XCTAssertEqual(feed("%begin 1 19 1\n" + fourLongest + "z\n", into: &p), [.blockOverflow(number: 19)])
+        XCTAssertEqual(feed("%begin 1 19 1\n" + fourLongest + "z\n", into: &p), [.blockOverflow(number: 19, flags: 1)])
     }
 
     // --- framing ---

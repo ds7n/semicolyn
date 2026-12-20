@@ -188,7 +188,11 @@ struct SessionView: View {
                 ResumeCardView(
                     icon: "exclamationmark.triangle", title: card.title, message: card.message,
                     buttons: [
-                        ResumeCardButton(label: card.retryLabel, isPrimary: true) { vm.resumeRetry() },
+                        ResumeCardButton(label: card.retryLabel, isPrimary: true) {
+                            // A foreground card's Try Again that found nothing left to
+                            // re-home leaves, as the foreground itself would have.
+                            if !vm.resumeRetry(), case .idle = vm.state, vm.resumeFailure == nil { dismiss() }
+                        },
                         ResumeCardButton(label: card.startFreshLabel) { vm.resumeStartFresh() },
                         ResumeCardButton(label: card.backLabel) { vm.resumeBackToHosts(); dismiss() },
                     ])
@@ -416,8 +420,8 @@ struct SessionView: View {
             // state). The switcher opening makes the app `.inactive` first, which leaves
             // time to finish. Cost: Control Center / Notification Center / a call also
             // pass through `.inactive`, and the session re-homes when they close. A Face ID
-            // prompt the app raised itself, or a Mosh session with no first frame yet, does
-            // not suspend (`moshPhaseAction`).
+            // prompt the app raised itself, or a first Mosh connect with no resume record
+            // yet (no first frame), does not suspend (`moshPhaseAction`).
             // Suspend is idempotent (no live Mosh session → no-op).
             let didFlush = phase == .background || (phase == .inactive && oldPhase == .active)
             if didFlush {
@@ -425,6 +429,8 @@ struct SessionView: View {
                 vm.suspendMoshForBackground(from: appScenePhase(oldPhase), to: appScenePhase(phase))
             }
             if phase == .active {
+                // An SSH session whose tmux gestures gave up gets them back on return.
+                vm.noteForegroundForTmuxControl()
                 // Warm foreground: re-home the mosh session suspended on background.
                 // If nothing was resumable (record gone) but we suspended, the cover
                 // was pinned open by `moshSuspendedForResume` and its `.onChange` won't
