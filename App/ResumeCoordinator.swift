@@ -92,11 +92,11 @@ final class ResumeCoordinator {
         }
     }
 
-    /// Whether a resume record is saved for `sessionID` (one that exists but can't be
-    /// read this time counts: it is kept, not gone). Decides whether a Mosh session
-    /// that has no first frame yet may be suspended (`moshPhaseAction`).
-    func hasRecord(sessionID: UUID) -> Bool {
-        store.record(sessionID: sessionID).mayExist
+    /// The saved resume record for `sessionID`, as read now. Its `mayExist` (true for a
+    /// record that exists but can't be read this time: it is kept, not gone) decides
+    /// whether a Mosh session with no first frame yet may be suspended (`moshPhaseAction`).
+    func savedRecord(sessionID: UUID) -> SavedRead<ResumableSession> {
+        store.record(sessionID: sessionID)
     }
 
     /// Remove the resumable record (and its secret slot) for `sessionID`. Called at

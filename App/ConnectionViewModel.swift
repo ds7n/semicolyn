@@ -3444,7 +3444,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let firstFrame = moshFirstFrameAt != nil
         // The record is saved at the first frame; before it, only a re-home has one (read
         // only then, so the usual suspend adds no store read).
-        let recordSaved = firstFrame || AppStores.shared.resume.hasRecord(sessionID: sessionID)
+        let recordSaved = firstFrame || AppStores.shared.resume.savedRecord(sessionID: sessionID).mayExist
         let action = moshPhaseAction(from: old, to: new, appRaisedPromptActive: promptActive,
                                      resumeRecordSaved: recordSaved)
         DebugLog.shared.log(.lifecycle, decisionLine(
