@@ -2329,8 +2329,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// and said so once) a gesture is dropped at once: holding it would only end in a
     /// "reconnecting" notice that is not true. The exception: after the reconnects ran
     /// out, a gesture may still force one attempt at most once per
-    /// `TmuxControlRestartPolicy.gestureRetrySeconds` (`beginGestureAttempt`), and
-    /// gestures made while that attempt opens wait for it like any others. The give-up
+    /// `TmuxControlRestartPolicy.gestureRetrySeconds` (`beginGestureAttempt`); only that
+    /// gesture waits for it, and gestures made while it opens are dropped. The give-up
     /// notice is not repeated.
     private func performTmux(_ request: TmuxControlRequest) {
         let base = tmuxSessionNameForConnection
@@ -2338,7 +2338,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         if let reason = tmuxControlRestart.unavailable {
             if reason == .retriesExhausted, let control = tmuxControl, control.baseSession == base,
                control.isRunning {
-                control.perform(request)   // the attempt a gesture forced is still opening
+                // The attempt a gesture forced is still opening: only that gesture waits,
+                // so a slow attempt cannot keep posting the "reconnecting" notice.
+                DebugLog.shared.log(.tmux, "ctl:gesture \(request.label) dropped forced-attempt-opening")
                 return
             }
             guard state == .shell, tmuxControlRestartTask == nil,
