@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /// A plain-tmux gesture action. The app sends it over the tmux control connection as
-/// `controlCommand(session:)` (see `TmuxControlCommands.swift`), aimed at the app's own
-/// grouped session.
+/// `controlCommand(session:)` (see `TmuxControlCommands.swift`), aimed at the session the
+/// app attaches to (shared with any desktop attached to it).
 public enum TmuxAction: String, CaseIterable, Sendable {
     case splitHorizontal
     case splitVertical

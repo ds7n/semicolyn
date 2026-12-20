@@ -427,14 +427,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// `systemUptime` of the foreground edge that started a re-home, so `ctl:*`
     /// timings measure from it. Nil when the re-home is a cold launch.
     private var tmuxControlForegroundEdge: TimeInterval?
-    /// The app's own tmux session for this connection (`<base>-mobile-<nonce>`), saved
-    /// in the resume record so a connection that cannot be resumed can retire it.
-    private var resumeMobileSessionName: String?
-    /// The app session (and its mosh-server) of the record a fresh connect is replacing
-    /// (`replacedResumeSessionID`): noted for retirement (`noteStaleMobileSession`) when
-    /// that record goes, never while it may still be resumed. Survives the teardowns the
-    /// replacement runs.
-    private var replacedResumeStaleSession: (hostID: UUID, mobile: String)?
     /// Non-nil while a Mosh session is driving the terminal. Retained so teardown
     /// can shut the UDP loop down.
     private var moshSession: MoshSession?
@@ -1081,7 +1073,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         moshDirectLaunchFallbackSent = false
         moshDirectLaunchOutput = ""
         moshDirectLaunchNonce = ""
-        resumeMobileSessionName = nil
         moshDirectLaunchFirstFrameAt = nil
         moshDirectLaunchAttached = false
         plainTmuxProbeArmed = false
@@ -1159,11 +1150,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func captureResume(host: Host, transport: Transport,
                                endpoint: (host: String, port: Int), secret: Data?,
                                keptAfterUnansweredResume: Bool = false) {
-        let tmuxName = resumeTmuxName
         AppStores.shared.resume.captureConnected(
             sessionID: sessionID, host: host, transport: transport,
-            endpoint: endpoint, secret: secret, tmuxSessionName: tmuxName,
-            tmuxMobileSessionName: tmuxName == nil ? nil : resumeMobileSessionName,
+            endpoint: endpoint, secret: secret, tmuxSessionName: resumeTmuxName,
             keptAfterUnansweredResume: keptAfterUnansweredResume)
     }
 
@@ -1366,19 +1355,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // No saved state (the app was killed before it could save it): a new
             // mosh-client cannot rejoin the old server without it (the server keeps
             // replying to the old client's address), so waiting for it only cost 4s
-            // (device 2026-12-19). Connect fresh now (its teardown clears this record), and
-            // retire the abandoned app session and its mosh-server over the next
-            // connection to this host: this one, or a later one if this one never gets
-            // through (`noteStaleMobileSession`).
-            noteStaleMobileSession(record.tmuxMobileSessionName, hostID: host.id)
-            DebugLog.shared.log(.connect, "resume:reattachMosh no saved state → fresh connect now (staleCleanup=\(record.tmuxMobileSessionName != nil))")
+            // (device 2026-12-19). Connect fresh now (its teardown clears this record); the
+            // fresh launch attaches to the same tmux session.
+            DebugLog.shared.log(.connect, "resume:reattachMosh no saved state → fresh connect now")
             state = .idle
             freshConnect(host: host)
             noteLostSessionIfConnecting()
             return
         }
-        // A state-resume rejoins the same server, so the same app session.
-        resumeMobileSessionName = record.tmuxMobileSessionName
         let sess = MoshSession(ip: ip, port: String(record.port), key: keyStr,
                                cols: 80, rows: 24, predictMode: "adaptive",
                                encodedState: isStateResume ? blob : nil)
@@ -1452,7 +1436,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             if let base = record.tmuxSessionName, isValidTmuxSessionName(base) {
                 let edge = self.tmuxControlForegroundEdge
                 self.tmuxControlForegroundEdge = nil
-                self.ensureTmuxControl(base: base, mobile: record.tmuxMobileSessionName)
+                self.ensureTmuxControl(base: base)
                 self.startTmuxControlFresh(host: host, base: base, origin: edge == nil ? "cold" : "foreground",
                                            since: edge ?? ProcessInfo.processInfo.systemUptime)
             }
@@ -1673,11 +1657,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     ///   (`settleReplacedResumeRecord`): they go when it connects or the user leaves it,
     ///   and a replacement that fails on its own leaves the old session resumable at the
     ///   next launch. Only once: a session whose resume already went unanswered after
-    ///   being kept that way goes now (`unansweredResumeRecordAction`);
-    /// - the old app tmux session (and its mosh-server) is retired over the next
-    ///   connection to the host once the old record goes (`noteStaleMobileSession`), as
-    ///   for a session with no saved state; while the record is kept it may still be
-    ///   resumed, so its session is left alone.
+    ///   being kept that way goes now (`unansweredResumeRecordAction`).
     ///
     /// Only for the session on screen: with none (suspended for the background, or
     /// already replaced) nothing is replaced, since a fresh connect here would retire a
@@ -1719,13 +1699,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         switch action {
         case .keepForOneMoreResume:
             replacedResumeSessionID = oldID
-            replacedResumeStaleSession = record.tmuxMobileSessionName.map { (hostID: host.id, mobile: $0) }
             AppStores.shared.resume.markKeptAfterUnansweredResume(record)
         case .retire:
             replacedResumeSessionID = nil
-            replacedResumeStaleSession = nil
             AppStores.shared.resume.clear(sessionID: oldID)
-            noteStaleMobileSession(record.tmuxMobileSessionName, hostID: host.id)
         }
         // The replacement's teardown clears the record of the current `sessionID`: move
         // off the old id first so that record survives until the replacement connects.
@@ -1743,9 +1720,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// session's record, key and saved state go now; failed on its own, and they stay
     /// (marked, so the next launch resumes them at most once more) while the failure
     /// screen's Retry may still carry the replacement on. No-op when nothing was replaced.
-    /// A retired record's app session is noted for the next connection to its host to
-    /// retire (`noteStaleMobileSession`): this one when it connected, a later one when
-    /// the user left.
     private func settleReplacedResumeRecord(after end: ReplacementEnd) {
         guard let old = replacedResumeSessionID else { return }
         guard replacedResumeRecordRetires(after: end) else {
@@ -1755,10 +1729,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         replacedResumeSessionID = nil
         AppStores.shared.resume.clear(sessionID: old)
         DebugLog.shared.log(.connect, "resume:replaced record retired (\(end))")
-        if let stale = replacedResumeStaleSession {
-            noteStaleMobileSession(stale.mobile, hostID: stale.hostID)
-        }
-        replacedResumeStaleSession = nil
     }
 
     /// Handle a failed cold reattach: keep the reattach info IN MEMORY so the card's Try
@@ -1801,7 +1771,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             sessionID: mem.record.sessionID, host: mem.host, transport: mem.record.transport,
             endpoint: (host: mem.record.host, port: mem.record.port),
             secret: mem.secret.isEmpty ? nil : mem.secret, tmuxSessionName: mem.record.tmuxSessionName,
-            tmuxMobileSessionName: mem.record.tmuxMobileSessionName,
             keptAfterUnansweredResume: mem.record.keptAfterUnansweredResume)
         resumeColdReattach(host: mem.host, record: mem.record)
         return true
@@ -2320,25 +2289,18 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                       endpoint: (host: host.hostName, port: resolvePort(host: host, defaults: defaults)),
                       secret: nil)
         settleReplacedResumeRecord(after: .connected)
-        // App sessions left behind on this host (a replaced resume that landed on SSH, or
-        // one noted by an earlier screen) are retired here too, not only under Mosh.
-        retireStaleMobileSessions(conn: conn, hostID: host.id)
         postLostSessionNoticeIfPending()
     }
 
     // MARK: - tmux control channel
 
     /// The control channel for the tmux session on screen, created on first use and
-    /// kept for the session (its SSH channel comes and goes). `mobile`, when known,
-    /// names the app's own session.
+    /// kept for the session (its SSH channel comes and goes).
     @discardableResult
-    private func ensureTmuxControl(base: String, mobile: String?) -> TmuxControlChannel {
-        if let control = tmuxControl, control.baseSession == base {
-            if let mobile { control.setMobileSession(mobile) }
-            return control
-        }
+    private func ensureTmuxControl(base: String) -> TmuxControlChannel {
+        if let control = tmuxControl, control.baseSession == base { return control }
         tmuxControl?.end()
-        let control = TmuxControlChannel(baseSession: base, mobileSession: mobile)
+        let control = TmuxControlChannel(baseSession: base)
         control.onDropped = { [weak self] _ in
             self?.showNotice("Reconnecting to tmux. Try that again in a moment.")
         }
@@ -2350,10 +2312,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// Starts the control channel on an authenticated `conn`, unless the channel is
     /// stopped or ended (`tmuxControlEpoch`) before the start runs.
-    private func startTmuxControl(conn: Connection, base: String, mobile: String?,
-                                  origin: String, since: TimeInterval) {
+    private func startTmuxControl(conn: Connection, base: String, origin: String, since: TimeInterval) {
         tmuxControlConnection = conn
-        let control = ensureTmuxControl(base: base, mobile: mobile)
+        let control = ensureTmuxControl(base: base)
         control.noteStarting()
         let epoch = tmuxControlEpoch.value
         Task { [weak self] in
@@ -2394,7 +2355,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             openTmuxControl(control, origin: "gesture-retry")
             return
         }
-        let control = ensureTmuxControl(base: base, mobile: nil)
+        let control = ensureTmuxControl(base: base)
         control.perform(request)
         if !control.isRunning, tmuxControlRestartTask == nil { restartTmuxControl(origin: "gesture") }
     }
@@ -2454,7 +2415,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         case .signInFailed(let cancelled): return "signInFailed(cancelled=\(cancelled))"
         case .readyTimeout: return "readyTimeout"
         case .replyTimeout: return "replyTimeout"
-        case .appSessionUnknown: return "appSessionUnknown"
         }
     }
 
@@ -2479,7 +2439,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         if moshSession != nil, let host = lastSavedHost {
             startTmuxControlFresh(host: host, base: control.baseSession, origin: origin, since: now)
         } else if moshSession == nil, let conn = connection {
-            startTmuxControl(conn: conn, base: control.baseSession, mobile: nil, origin: origin, since: now)
+            startTmuxControl(conn: conn, base: control.baseSession, origin: origin, since: now)
         } else {
             // Nothing to open it on: counts like a failed open, so this ends in the
             // give-up notice rather than in silence.
@@ -2502,7 +2462,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             tmuxControlLost(.openFailed)
             return
         }
-        let control = ensureTmuxControl(base: base, mobile: nil)
+        let control = ensureTmuxControl(base: base)
         control.noteStarting()
         tmuxControlConnectTask?.cancel()
         tmuxControlEpoch.advance()
@@ -2553,7 +2513,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 }
                 DebugLog.shared.log(.tmux, "ctl:auth ok origin=\(origin) ms=\(authMs)")
                 tmuxControlConnectTask = nil
-                startTmuxControl(conn: conn, base: base, mobile: nil, origin: origin, since: since)
+                startTmuxControl(conn: conn, base: base, origin: origin, since: since)
             } catch let refusal as KeyAccessError {
                 // The key's Face ID / passcode check was cancelled, failed or can't run: a
                 // sign-in failure, not a network one. Retrying would only raise the prompt
@@ -2608,56 +2568,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         stopTmuxControl(reason: "pathChange")
         tmuxControlRestart.reset()
         restartTmuxControl(origin: "path")
-    }
-
-    /// Notes an app session (and its mosh-server) left behind on `hostID` by a session
-    /// that can no longer be resumed (its record is gone), for the next connection to that
-    /// host to retire (`retireStaleMobileSessions`). Persisted, so the note outlives this
-    /// screen: the user leaving, or the app closing, before a connection gets through.
-    /// No-op without a name. Best effort: logged, never surfaced.
-    private func noteStaleMobileSession(_ mobile: String?, hostID: UUID) {
-        guard let mobile else { return }
-        do {
-            let pending = try AppStores.shared.staleMobileSessions.add(mobile, hostID: hostID)
-            DebugLog.shared.log(.tmux, "resume:staleCleanup noted session=\(mobile) pending=\(pending.names.count)")
-        } catch {
-            DebugLog.shared.log(.tmux, "resume:staleCleanup note FAILED session=\(mobile) error=\(error)")
-        }
-    }
-
-    /// Connected edge of a connection to `hostID` (Mosh first frame, SSH shell): retires,
-    /// one at a time over `conn`, every app session noted as left behind there
-    /// (`noteStaleMobileSession`). The notes are removed first, so each is tried once; a
-    /// list that can't be read now stays for a later connection.
-    private func retireStaleMobileSessions(conn: Connection, hostID: UUID) {
-        let names: [String]
-        do {
-            names = try AppStores.shared.staleMobileSessions.take(hostID: hostID)
-        } catch {
-            DebugLog.shared.log(.tmux, "resume:staleCleanup pending read FAILED (kept) error=\(error)")
-            return
-        }
-        guard !names.isEmpty else { return }
-        DebugLog.shared.log(.tmux, "resume:staleCleanup retiring count=\(names.count)")
-        Task {
-            for mobile in names { await retireStaleMobileSession(conn: conn, mobile: mobile) }
-        }
-    }
-
-    /// Retires an app session (and its mosh-server) left behind by a connection that
-    /// could not be resumed. Best effort: logged, never surfaced.
-    private func retireStaleMobileSession(conn: Connection, mobile: String) async {
-        guard let command = staleMobileSessionCleanupCommand(mobileSession: mobile) else {
-            DebugLog.shared.log(.tmux, "resume:staleCleanup skipped invalid name")
-            return
-        }
-        guard let out = await captureMoshBootstrap(conn: conn, command: command) else {
-            DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) exec did not open")
-            return
-        }
-        let result = out.split(whereSeparator: \.isNewline)
-            .first { $0.hasPrefix("SEMICOLYN_CLEANUP") } ?? "no result"
-        DebugLog.shared.log(.tmux, "resume:staleCleanup session=\(mobile) \(result)")
     }
 
     /// Closes the control channel's SSH channel (backgrounding, a network change); the
@@ -2803,10 +2713,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 switch moshTmuxLaunchDecision(useTmux: true, versionProbe: probe) {
                 case .attach:
                     directLaunchCommand = plainTmuxDirectLaunchCommand(sessionName: tmuxSessionNameForConnection,
-                                                                       nonce: moshDirectLaunchNonce,
-                                                                       restoreWindow: tmuxRestoreWindow())
-                    resumeMobileSessionName = tmuxMobileSessionName(base: tmuxSessionNameForConnection,
-                                                                    nonce: moshDirectLaunchNonce)
+                                                                       nonce: moshDirectLaunchNonce)
                     DebugLog.shared.log(.tmux, "mosh: direct launch session=\(tmuxSessionNameForConnection)")
                 case .degrade(let reason):
                     DebugLog.shared.log(.tmux, "mosh: decision=DEGRADE(\(String(describing: reason))) → plain shell")
@@ -2972,9 +2879,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                     self.startMoshPlainTmuxLaunch(sess: sess, typeInBandLaunch: !self.moshDirectLaunch)
                 }
                 if useTmux, isValidTmuxSessionName(self.tmuxSessionNameForConnection) {
-                    let base = self.tmuxSessionNameForConnection
-                    self.startTmuxControl(conn: conn, base: base,
-                                          mobile: tmuxMobileSessionName(base: base, nonce: self.moshDirectLaunchNonce),
+                    self.startTmuxControl(conn: conn, base: self.tmuxSessionNameForConnection,
                                           origin: "connect", since: ProcessInfo.processInfo.systemUptime)
                 }
                 // Connected edge: persist the resume record. Reattach endpoint is the
@@ -2988,8 +2893,6 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                                    endpoint: (host: moshIP, port: port),
                                    secret: Data(key.utf8))
                 self.settleReplacedResumeRecord(after: .connected)
-                // After the settle, which notes a retired replaced session's app session.
-                self.retireStaleMobileSessions(conn: conn, hostID: host.id)
                 self.postLostSessionNoticeIfPending()
             }
             // Stamp the start time BEFORE the onEnd closure literal so the closure can
@@ -3107,7 +3010,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func startMoshPlainTmuxLaunch(sess: MoshSession, typeInBandLaunch: Bool) {
         let name = tmuxSessionNameForConnection
         if typeInBandLaunch {
-            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name, restoreWindow: tmuxRestoreWindow(), mobileID: moshDirectLaunchNonce).prefix(60))")
+            DebugLog.shared.log(.tmux, "mosh: plainTmux in-band launch \(PlainTmuxController.launchCommand(sessionName: name).prefix(60))")
         } else {
             DebugLog.shared.log(.tmux, "mosh: plainTmux direct launch running as the session command, nothing typed")
         }
@@ -3146,9 +3049,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // Cover the login shell / typed launch until tmux paints (launch time = now).
         beginConnectOverlay(directLaunch: !typeInBandLaunch)
         guard typeInBandLaunch else { return }
-        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name,
-                                                                restoreWindow: tmuxRestoreWindow(),
-                                                                mobileID: moshDirectLaunchNonce) + "\n").utf8))
+        sess.writeInput(Data((PlainTmuxController.launchCommand(sessionName: name) + "\n").utf8))
     }
 
     /// Whether a Mosh session is currently driving the terminal. The view uses
@@ -3177,10 +3078,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             try await openRawShell(conn: conn)
             return
         }
-        let nonce = makeMoshLaunchNonce()
-        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection,
-                                                         restoreWindow: tmuxRestoreWindow(),
-                                                         mobileID: nonce)
+        let startCmd = PlainTmuxController.launchCommand(sessionName: tmuxSessionNameForConnection)
         DebugLog.shared.log(.tmux, "attachPlainTmux: openExec startCmd=\(startCmd.prefix(60))")
         let attempt = sessionGeneration.value
         let sess = try await conn.openExec(command: startCmd, term: "xterm-256color",
@@ -3196,8 +3094,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         installOutputTap()
         state = .shell
         DebugLog.shared.log(.lifecycle, "attachPlainTmux: exec opened, state=.shell, awaiting tmux output")
-        let base = tmuxSessionNameForConnection
-        startTmuxControl(conn: conn, base: base, mobile: tmuxMobileSessionName(base: base, nonce: nonce),
+        startTmuxControl(conn: conn, base: tmuxSessionNameForConnection,
                          origin: "connect", since: ProcessInfo.processInfo.systemUptime)
     }
 
@@ -3322,39 +3219,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         evaluateConnectReveal()
     }
 
-    // MARK: - Last tmux window
-
-    /// The window the app last showed for this host and tmux session, for the launch to
-    /// return to (the app's grouped session, and its current window, end with the
-    /// connection). Nil before the host is known or when nothing is remembered.
-    private func tmuxRestoreWindow() -> String? {
-        guard let hostID = lastSavedHost?.id else { return nil }
-        let memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
-        let window = memory.window(hostID: hostID, sessionName: tmuxSessionNameForConnection)
-        DebugLog.shared.log(.tmux, "tmux:restoreWindow session=\(tmuxSessionNameForConnection) window=\(window ?? "none")")
-        return window
-    }
-
-    /// A title carried `windowID`. Under plain tmux it is the window on screen:
-    /// remembered for this host and session (written only when it changed). Ignored
-    /// without tmux, where titles are not ours.
-    private func rememberTmuxWindow(_ windowID: String) {
-        guard plainTmux != nil, let hostID = lastSavedHost?.id else { return }
-        var memory = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
-        guard memory.remember(windowID, hostID: hostID, sessionName: tmuxSessionNameForConnection) else { return }
-        UserDefaults.standard.set(memory.entries, forKey: TmuxWindowMemory.defaultsKey)
-    }
-
     // MARK: - Learning pause (privacy P-M6)
 
     /// A terminal title arrived. Under plain tmux, in `tmuxTitlesFormat`, it decides the
-    /// learning pause (`learningPause(forTitle:)`, only while `titleTrust` holds) and
-    /// names the window on screen, remembered for the next launch. Every title counts,
-    /// even one too malformed to display.
+    /// learning pause (`learningPause(forTitle:)`, only while `titleTrust` holds). Every
+    /// title counts, even one too malformed to display.
     func noteTerminalTitle(_ title: String) {
         titleLearningPause = learningPause(forTitle: title)
         titleTrust.noteTitle(title)
-        if let windowID = tmuxWindowID(fromTitle: title) { rememberTmuxWindow(windowID) }
         updateLearningPause()
     }
 

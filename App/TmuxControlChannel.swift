@@ -4,7 +4,7 @@ import Foundation
 import SemicolynKit
 import SemicolynSSHCoreFFI
 
-/// One gesture's tmux work: the commands, built once the app's session name is known
+/// One gesture's tmux work: the commands, built for the session the app attaches to
 /// (`TmuxAction.controlCommand(session:)`), and an optional handler for the LAST
 /// command's reply (the tap's layout query).
 struct TmuxControlRequest {
@@ -15,10 +15,10 @@ struct TmuxControlRequest {
 }
 
 /// The `tmux -C` control client every tmux gesture runs through: on its own SSH exec
-/// channel (no PTY) beside the screen (Mosh, or the SSH shell), attached to the base
-/// session `S` with `no-output,ignore-size` (it never receives pane output and never
-/// constrains the window size), addressing the app's own grouped session `M`
-/// explicitly, so commands move the phone's view only.
+/// channel (no PTY) beside the screen (Mosh, or the SSH shell), attached to the session
+/// the app's terminal shows (`baseSession`, shared with any desktop on it) with
+/// `no-output,ignore-size` (it never receives pane output and never constrains the
+/// window size). Every command names that session exactly (`=<session>:`).
 ///
 /// Lives as long as the tmux session on screen; the SSH channel under it comes and
 /// goes (`start` / `stop`: backgrounding, network changes). Gestures made while it is
@@ -34,10 +34,8 @@ struct TmuxControlRequest {
 /// reply.
 @MainActor
 final class TmuxControlChannel {
+    /// The tmux session the app's terminal is attached to; every command targets it.
     let baseSession: String
-    /// The app's grouped session; nil until known (from the launch nonce, or
-    /// discovered with `list-sessions` after a cold resume).
-    private(set) var mobileSession: String?
     private var client = TmuxControlClient()
     private var session: ShellSession?
     /// The current instance's sink, writer and write gate (nil while none is open).
@@ -49,8 +47,8 @@ final class TmuxControlChannel {
     private var startedAt: TimeInterval = 0
     private var sentAt: [Int: TimeInterval] = [:]
     private var replies: [Int: @MainActor (TmuxControlReply) -> Void] = [:]
-    private var mobileSessionID: String?
-    private var discoveryID: Int?
+    /// `baseSession`'s id (`$3`) as this instance's query answered it; nil until then.
+    private var baseSessionID: String?
     private var sessionIDQueryID: Int?
     private var sessionIDRetries = 0
     /// The start of this instance's stdout until it is ready, so a close before ready
@@ -71,31 +69,23 @@ final class TmuxControlChannel {
     /// The channel was lost on its own (not `stop`), or failed to open; the owner
     /// decides whether to reconnect (`TmuxControlRestartPolicy`).
     var onClosed: ((TmuxControlLoss) -> Void)?
-    /// The channel reached ready (the app session answered).
+    /// The channel reached ready (the session answered).
     var onReady: (() -> Void)?
 
-    /// Ready for commands: the app session is known and answered.
-    var isReady: Bool { client.phase == .ready && mobileSession != nil && mobileSessionID != nil }
+    /// Ready for commands: the probe and the session's id both answered.
+    var isReady: Bool { client.phase == .ready && baseSessionID != nil }
     /// An SSH channel is open or being opened (ready or not).
     private(set) var isRunning = false
 
-    /// `mobileSession` is kept only when it is an app session name
-    /// (`isValidTmuxMobileSessionName`); anything else is treated as unknown, and found
-    /// again by discovery, so no unchecked name is ever put into a command.
-    init(baseSession: String, mobileSession: String?) {
+    /// `baseSession` passed `isValidTmuxSessionName` (every caller checks), so it is safe
+    /// to put into a command unquoted.
+    init(baseSession: String) {
         self.baseSession = baseSession
-        self.mobileSession = mobileSession.flatMap { isValidTmuxMobileSessionName($0) ? $0 : nil }
     }
 
     private static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private static func ms(_ since: TimeInterval) -> Int { Int((now() - since) * 1000) }
-
-    /// The app session's name changed (a new launch); takes effect at the next `start`.
-    /// Checked like `init`'s.
-    func setMobileSession(_ name: String?) {
-        mobileSession = name.flatMap { isValidTmuxMobileSessionName($0) ? $0 : nil }
-    }
 
     /// Marks a channel as being opened (before the SSH sign-in of a fresh connection),
     /// so a second reconnect is not started meanwhile. `failedToStart` undoes it.
@@ -175,8 +165,8 @@ final class TmuxControlChannel {
 
     /// Runs `request` now if ready, else holds it.
     func perform(_ request: TmuxControlRequest) {
-        if isReady, let mobileSession {
-            dispatch(request, session: mobileSession)
+        if isReady {
+            dispatch(request, session: baseSession)
             return
         }
         let dropped = hold.hold(request, at: Self.now())
@@ -210,11 +200,10 @@ final class TmuxControlChannel {
     }
 
     private func releaseHeld() {
-        guard let mobileSession else { return }
         let ready = hold.release(at: Self.now())
         holdTimer?.cancel(); holdTimer = nil
         if !ready.isEmpty { DebugLog.shared.log(.tmux, "ctl:hold released=\(ready.count)") }
-        for request in ready { dispatch(request, session: mobileSession) }
+        for request in ready { dispatch(request, session: baseSession) }
     }
 
     @discardableResult
@@ -248,8 +237,7 @@ final class TmuxControlChannel {
         readyTimer?.cancel(); readyTimer = nil
         replyTimer?.cancel(); replyTimer = nil
         sessionIDRetry?.cancel(); sessionIDRetry = nil
-        mobileSessionID = nil
-        discoveryID = nil
+        baseSessionID = nil
         sessionIDQueryID = nil
         sentAt = [:]
         replies = [:]
@@ -279,8 +267,7 @@ final class TmuxControlChannel {
             self.readyTimer = nil
             DebugLog.shared.log(.tmux, decisionLine(
                 "ctl:readyTimeout", inputs: [("origin", self.origin)],
-                outputs: [("phase", "\(self.client.phase)"), ("mobileKnown", "\(self.mobileSession != nil)"),
-                          ("sessionIDRetries", "\(self.sessionIDRetries)")],
+                outputs: [("phase", "\(self.client.phase)"), ("sessionIDRetries", "\(self.sessionIDRetries)")],
                 reason: "not ready \(Int(TmuxControlDeadlines.readySeconds))s after start"))
             self.lose(.readyTimeout)
         }
@@ -304,10 +291,8 @@ final class TmuxControlChannel {
                 case .overdue:
                     self.replyTimer = nil
                     let unanswered = self.sentAt.count
-                    // Gestures only: the app's own session queries are no one's to retry.
-                    let gestures = self.sentAt.keys.filter {
-                        $0 != self.discoveryID && $0 != self.sessionIDQueryID
-                    }.count
+                    // Gestures only: the channel's own session-id query is no one's to retry.
+                    let gestures = self.sentAt.keys.filter { $0 != self.sessionIDQueryID }.count
                     DebugLog.shared.log(.tmux, "ctl:reply timeout unanswered=\(unanswered) gestures=\(gestures) origin=\(self.origin)")
                     // Say so first: the owner's answer to the loss (a give-up notice)
                     // must be the last word.
@@ -325,7 +310,7 @@ final class TmuxControlChannel {
         let out = client.feed(bytes)
         if out.becameReady { onProbeAnswered() }
         for done in out.completions {
-            // A completion can end this instance (discovery found no app session).
+            // A completion's handler may end this instance.
             guard instance == generation else { return }
             complete(done)
         }
@@ -336,18 +321,12 @@ final class TmuxControlChannel {
     private func onProbeAnswered() {
         DebugLog.shared.log(.tmux, decisionLine(
             "ctl:probe", inputs: [("origin", origin)],
-            outputs: [("ms", "\(Self.ms(startedAt))"), ("mobileKnown", "\(mobileSession != nil)")],
-            reason: nil))
-        if mobileSession == nil {
-            discoveryID = send("list-sessions -F \"#{session_name} #{session_attached}\"")
-        } else {
-            querySessionID()
-        }
+            outputs: [("ms", "\(Self.ms(startedAt))")], reason: nil))
+        querySessionID()
     }
 
-    /// The launch may not have created the app session yet when the probe answers:
-    /// ask again shortly, until the ready deadline. A known name is never swapped for
-    /// a discovered one (that could be another device's app session).
+    /// The session did not answer its id (it was gone for a moment): ask again shortly,
+    /// until the ready deadline.
     private func retrySessionIDQuery() {
         sessionIDRetries += 1
         DebugLog.shared.log(.tmux, "ctl:sessionID missing retry=\(sessionIDRetries)")
@@ -361,8 +340,8 @@ final class TmuxControlChannel {
     }
 
     private func querySessionID() {
-        guard let mobileSession, client.phase == .ready else { return }
-        sessionIDQueryID = send("display-message -p -t =\(mobileSession): \"#{session_id}\"")
+        guard client.phase == .ready else { return }
+        sessionIDQueryID = send("display-message -p -t =\(baseSession): \"#{session_id}\"")
     }
 
     private func complete(_ done: TmuxControlCompletion) {
@@ -370,23 +349,13 @@ final class TmuxControlChannel {
         DebugLog.shared.log(.tmux, "ctl:cmd \(done.command.split(separator: " ").first ?? "") ms=\(ms) error=\(done.reply.isError)")
         if let reply = replies.removeValue(forKey: done.id) {
             reply(done.reply)
-        } else if done.id == discoveryID {
-            discoveryID = nil
-            mobileSession = attachedMobileSession(in: done.reply.lines, base: baseSession)
-            DebugLog.shared.log(.tmux, "ctl:discover found=\(mobileSession != nil) candidates=\(done.reply.lines.count)")
-            guard mobileSession != nil else {
-                // None attached, or several (another device): no session is safe to drive.
-                lose(.appSessionUnknown)
-                return
-            }
-            querySessionID()
         } else if done.id == sessionIDQueryID {
             sessionIDQueryID = nil
             if done.reply.isError {
                 retrySessionIDQuery()
                 return
             }
-            mobileSessionID = done.reply.lines.first
+            baseSessionID = done.reply.lines.first
             DebugLog.shared.log(.tmux, decisionLine(
                 "ctl:ready", inputs: [("origin", origin)],
                 outputs: [("ms", "\(Self.ms(startedAt))"), ("ready", "\(isReady)")],

@@ -5,8 +5,9 @@ import SemicolynKit
 
 /// Turns gestures on a plain-tmux session (NO `-CC`; tmux draws every pane into the one
 /// terminal) into tmux commands on the control connection (`TmuxControlChannel`): each
-/// gesture is one `TmuxControlRequest` aimed at the app's own session. Nothing is typed
-/// into the terminal and nothing is installed on the tmux server.
+/// gesture is one `TmuxControlRequest` aimed at the tmux session the app attaches to
+/// (shared with any desktop on it). Nothing is typed into the terminal and nothing is
+/// installed on the tmux server.
 @MainActor
 final class PlainTmuxController {
     private let sessionName: String
@@ -25,16 +26,15 @@ final class PlainTmuxController {
 
     /// The launch command for a session. Static, so usable before a controller exists
     /// (`ConnectionViewModel` sends the launch before the `TerminalView` mounts). Single
-    /// source of truth is the Kit builder. `mobileID` names the app's own session
-    /// (`<name>-mobile-<id>`), so the control connection can address it.
-    static func launchCommand(sessionName: String, restoreWindow: String?, mobileID: String?) -> String {
-        plainTmuxLaunchCommand(sessionName: sessionName, restoreWindow: restoreWindow, mobileID: mobileID)
+    /// source of truth is the Kit builder.
+    static func launchCommand(sessionName: String) -> String {
+        plainTmuxLaunchCommand(sessionName: sessionName)
     }
 
     // MARK: - Gesture entry points
 
     /// Single routing chokepoint for the fixed actions. A session name the Kit builder
-    /// refuses yields no command (the channel only holds valid app session names).
+    /// refuses yields no command (the channel is only ever made for a valid name).
     private func run(_ action: TmuxAction) {
         perform(TmuxControlRequest(label: "\(action)") { [action] session in
             action.controlCommand(session: session).map { [$0] } ?? []

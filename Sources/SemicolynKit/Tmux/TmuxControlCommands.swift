@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /// The tmux commands the app sends over the control connection (`tmux -C`). Every one
-/// names the app's own grouped session (`=<session>:` = that session's current window
-/// and active pane), never relying on the control client's own session: the control
-/// client attaches to the base session, and a bare command would act on the desktop's
-/// window instead of the phone's. Verified against tmux 3.4 (window and pane moves stay
-/// in the named session; the base session's current window is untouched).
+/// names the session the app attaches to (`=<session>:` = that session's current window
+/// and active pane, matched exactly), never relying on the control client's own idea of
+/// the current session. The app and a desktop share that session, so a window or pane
+/// move shows on both.
 public extension TmuxAction {
     /// This action as one control-mode command line (no newline) aimed at `session`, or
-    /// nil when `session` is not safe to interpolate (`isValidTmuxControlTarget`), so a
-    /// bad name is refused, never trapped on.
+    /// nil when `session` is not safe to interpolate (`isValidTmuxSessionName`), so a bad
+    /// name is refused, never trapped on.
     func controlCommand(session: String) -> String? {
-        guard isValidTmuxControlTarget(session) else { return nil }
+        guard isValidTmuxSessionName(session) else { return nil }
         let current = "=\(session):"
         switch self {
         case .splitHorizontal: return "split-window -h -t \(current)"
@@ -34,14 +33,6 @@ public extension TmuxAction {
             return ##"if-shell -F -t \##(current) "#{pane_in_mode}" "send-keys -X -N 5 -t \##(current) scroll-down""##
         }
     }
-}
-
-/// Whether `session` may be the target of a control command: an app session name
-/// (`isValidTmuxMobileSessionName`, what the app always targets) or a plain valid name
-/// (`isValidTmuxSessionName`). Either way only letters, digits, `-` and `_`, so it is
-/// safe to interpolate unquoted.
-public func isValidTmuxControlTarget(_ session: String) -> Bool {
-    isValidTmuxMobileSessionName(session) || isValidTmuxSessionName(session)
 }
 
 /// The control commands for one scroll-gesture step: positive `lines` (finger down) =
@@ -68,9 +59,9 @@ public func isValidTmuxPaneID(_ id: String) -> Bool {
 
 /// The `list-panes` query for tap-to-pane: every pane of `session`'s current window with
 /// its geometry, plus whether the window is zoomed and where the status line is. Nil
-/// when `session` is not safe to interpolate (`isValidTmuxControlTarget`).
+/// when `session` is not safe to interpolate (`isValidTmuxSessionName`).
 public func tmuxPaneLayoutQuery(session: String) -> String? {
-    guard isValidTmuxControlTarget(session) else { return nil }
+    guard isValidTmuxSessionName(session) else { return nil }
     return ##"list-panes -t =\##(session): -F "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_active} #{window_zoomed_flag} #{status} #{status-position}""##
 }
 

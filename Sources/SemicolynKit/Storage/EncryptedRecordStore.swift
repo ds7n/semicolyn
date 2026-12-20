@@ -18,16 +18,12 @@ public enum RecordType: String, Codable, Sendable, CaseIterable {
     case moshState
     /// Single-record app settings with fixed ids (`SealedSettingID`).
     case settings
-    /// Per host: app tmux sessions left behind, waiting to be retired
-    /// (`StaleMobileSessionStore`).
-    case staleMobileSessions
 }
 
 /// Record types kept out of iCloud and computer backups (privacy audit P-M1): the
-/// resume metadata, Mosh screen snapshots and app sessions waiting to be retired are
-/// short-lived, device-local session state, useless on another device. Hosts,
-/// identities and defaults stay backed up.
-public let backupExcludedRecordTypes: Set<RecordType> = [.resumableSession, .moshState, .staleMobileSessions]
+/// resume metadata and Mosh screen snapshots are short-lived, device-local session
+/// state, useless on another device. Hosts, identities and defaults stay backed up.
+public let backupExcludedRecordTypes: Set<RecordType> = [.resumableSession, .moshState]
 
 /// Seals `Codable` records with `RecordEnvelope` (AES-256-GCM) over any
 /// `BlobStore`. `put` encrypts before storing; `get`/`list` decrypt on read. A

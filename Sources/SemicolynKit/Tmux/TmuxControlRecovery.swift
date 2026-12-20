@@ -4,11 +4,11 @@ import Foundation
 
 /// How long the control channel waits before it counts as lost.
 public enum TmuxControlDeadlines {
-    /// From `start` to ready (probe answered, app session known and answered). Ready
-    /// normally takes about 0.5 s; the slowest legitimate path, the app session not
-    /// created yet and its id asked for again every 0.3 s, fits many times over. A hung
-    /// rc file, an exec the server never runs, or a session that never appears ends here
-    /// instead of leaving the channel "running" for good.
+    /// From `start` to ready (probe answered, then the session's id). Ready normally
+    /// takes about 0.5 s; the slowest legitimate path, the session's id asked for again
+    /// every 0.3 s, fits many times over. A hung rc file, an exec the server never runs,
+    /// or a session that never answers ends here instead of leaving the channel
+    /// "running" for good.
     public static let readySeconds: TimeInterval = 10
     /// The longest a command may wait for its reply while ready. A reply normally
     /// comes in one round trip (5 to 14 ms on device); 6 s leaves room for TCP's
@@ -54,10 +54,6 @@ public enum TmuxControlLoss: Equatable, Sendable {
     case readyTimeout
     /// A command waited `TmuxControlDeadlines.replySeconds` for its reply while ready.
     case replyTimeout
-    /// A cold resume that did not know the app session's name found no single attached
-    /// one (none, or several: another device is attached too), so there is no session
-    /// it may safely drive.
-    case appSessionUnknown
 }
 
 /// Why tmux gestures are off for the rest of the session (until `reset`).
@@ -67,8 +63,6 @@ public enum TmuxControlUnavailableReason: Equatable, Sendable {
     /// Signing in again would repeat a refused credential (lockout risk) or a prompt
     /// the user just cancelled.
     case signInFailed
-    /// The app session cannot be identified (`TmuxControlLoss.appSessionUnknown`).
-    case appSessionUnknown
     /// tmux rejected the control attach as a usage error: it is older than
     /// `minimumTmuxVersion`, whose `attach -f` the channel needs. A fact about the
     /// server, so `reset` keeps it.
@@ -171,8 +165,8 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
     /// one at once): the server may be back without a network change to say so. Gestures
     /// stay unavailable until that attempt reaches ready (`noteReady`), and its failure
     /// says nothing new (`noteLoss`). Never after any other give-up: a refused or
-    /// cancelled sign-in, an app session that can't be told apart or a tmux too old would
-    /// only fail the same way (or raise the same prompt) again.
+    /// cancelled sign-in or a tmux too old would only fail the same way (or raise the
+    /// same prompt) again.
     /// - Parameter now: the caller's monotonic clock, in seconds.
     public mutating func beginGestureAttempt(now: TimeInterval) -> Bool {
         switch unavailable {
@@ -182,7 +176,7 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
             if let last = lastGestureAttemptAt, now - last < Self.gestureRetrySeconds { return false }
             lastGestureAttemptAt = now
             return true
-        case .signInFailed?, .appSessionUnknown?, .tmuxTooOld?:
+        case .signInFailed?, .tmuxTooOld?:
             return false
         }
     }
@@ -211,7 +205,6 @@ public struct TmuxControlRestartPolicy: Equatable, Sendable {
     private static func unrecoverable(_ loss: TmuxControlLoss) -> TmuxControlUnavailableReason? {
         switch loss {
         case .signInFailed: return .signInFailed
-        case .appSessionUnknown: return .appSessionUnknown
         case .closed(_, let tail, let output)
             where tmuxControlAttachUnsupported(stderrTail: tail, preReadyOutput: output):
             return .tmuxTooOld
@@ -229,8 +222,6 @@ public func tmuxGesturesUnavailableNotice(_ reason: TmuxControlUnavailableReason
         return "Can't reach tmux, so gestures are off for now."
     case .signInFailed:
         return "Couldn't sign in for tmux gestures, so they're off for now."
-    case .appSessionUnknown:
-        return "Couldn't tell which tmux session is this app's, so gestures are off."
     case .tmuxTooOld:
         return "Gestures need tmux \(minimumTmuxVersion.major).\(minimumTmuxVersion.minor) or newer on this host."
     }

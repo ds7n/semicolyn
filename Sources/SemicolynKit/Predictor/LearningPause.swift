@@ -43,11 +43,11 @@ public enum LearningPause: Equatable, Sendable {
 /// format earlier app versions set (`learningPause(forTitle:)` still reads it).
 public let tmuxFullScreenTitleSuffix = " (full screen)"
 
-/// The `set-titles-string` the plain-tmux launch sets on the app's own (grouped)
-/// session: the window id (so the app can return to that window next time), then `+`
-/// while the active pane is on its alternate screen or a space otherwise, then the active
-/// pane's command: `@14 zsh`, `@14+vim`. Kept short: it is typed in the launch line. Only
-/// the app's session has it, so a desktop's title is untouched.
+/// The `set-titles-string` the plain-tmux launch sets on the session it attaches to: the
+/// window id (which marks the title as ours, `TmuxTitle`), then `+` while the active pane
+/// is on its alternate screen or a space otherwise, then the active pane's command:
+/// `@14 zsh`, `@14+vim`. Kept short: it is typed in the launch line. A session option, so
+/// a desktop attached to the same session gets the same title.
 public let tmuxTitlesFormat = "#{window_id}#{?alternate_on,+, }#{pane_current_command}"
 
 /// A terminal title in `tmuxTitlesFormat`, split into its parts.
@@ -117,11 +117,11 @@ public func displayTitle(fromTmuxTitle title: String) -> String {
 }
 
 /// Whether the latest tmux title still describes what is on screen, so it may decide
-/// the learning pause (privacy P-M6). Only the app's own tmux session sets titles: a
-/// client that ends up on another session sends none, and the last title must not keep
-/// learning on there. Trusted after a title in `tmuxTitlesFormat`; untrusted after any
-/// other title, and once the terminal leaves the alternate screen (tmux exited or
-/// detached over SSH). The caller treats an untrusted title as no tmux
+/// the learning pause (privacy P-M6). Only the session the app launched sets titles in
+/// this format: a client that ends up on another session sends none, and the last title
+/// must not keep learning on there. Trusted after a title in `tmuxTitlesFormat`;
+/// untrusted after any other title, and once the terminal leaves the alternate screen
+/// (tmux exited or detached over SSH). The caller treats an untrusted title as no tmux
 /// (`resolvedLearningPause(tmuxAttached:)`), so an alternate screen pauses learning.
 /// Over Mosh the client itself holds the alternate screen, so the launch's
 /// `plainTmuxEndedMarker` (`noteTmuxEnded()`) carries the end of tmux there. Not

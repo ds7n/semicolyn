@@ -16,10 +16,10 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     public let port: Int
     /// The tmux session name if the session ran plain tmux, so a reconnect relaunches
     /// tmux on the same session and reattaches its windows and panes; nil otherwise.
+    /// Records saved by builds that attached through a tmux session of their own also
+    /// carry that session's name, under the key `tmuxMobileSessionName`; decoding
+    /// ignores it.
     public let tmuxSessionName: String?
-    /// The app's own tmux session for this connection (`<base>-mobile-<nonce>`), so a
-    /// connection that cannot be resumed can retire it; nil when unknown.
-    public let tmuxMobileSessionName: String?
     /// Timestamp for most-recent ordering. NOT used for expiry (records clear on
     /// failure, not on a timer).
     public let lastConnectedAt: Date
@@ -36,7 +36,7 @@ public struct ResumableSession: Codable, Sendable, Equatable {
     public let isRetired: Bool
 
     public init(sessionID: UUID, hostID: UUID, transport: Transport, host: String,
-                port: Int, tmuxSessionName: String?, tmuxMobileSessionName: String? = nil,
+                port: Int, tmuxSessionName: String?,
                 lastConnectedAt: Date, keptAfterUnansweredResume: Bool = false) {
         self.sessionID = sessionID
         self.hostID = hostID
@@ -44,14 +44,13 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         self.host = host
         self.port = port
         self.tmuxSessionName = tmuxSessionName
-        self.tmuxMobileSessionName = tmuxMobileSessionName
         self.lastConnectedAt = lastConnectedAt
         self.keptAfterUnansweredResume = keptAfterUnansweredResume
         self.isRetired = false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessionID, hostID, transport, host, port, tmuxSessionName, tmuxMobileSessionName, lastConnectedAt
+        case sessionID, hostID, transport, host, port, tmuxSessionName, lastConnectedAt
         case keptAfterUnansweredResume
     }
 
@@ -65,7 +64,6 @@ public struct ResumableSession: Codable, Sendable, Equatable {
         host = try c.decode(String.self, forKey: .host)
         port = try c.decode(Int.self, forKey: .port)
         tmuxSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxSessionName)
-        tmuxMobileSessionName = try c.decodeIfPresent(String.self, forKey: .tmuxMobileSessionName)
         lastConnectedAt = try c.decode(Date.self, forKey: .lastConnectedAt)
         keptAfterUnansweredResume = try c.decodeIfPresent(Bool.self, forKey: .keptAfterUnansweredResume) ?? false
     }

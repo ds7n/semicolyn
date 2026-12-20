@@ -148,12 +148,6 @@ final class TmuxControlRecoveryTests: XCTestCase {
         XCTAssertEqual(cancelled.attempts, 0)
     }
 
-    func testUnknownAppSessionGivesUpAtOnce() {
-        var policy = TmuxControlRestartPolicy()
-        XCTAssertEqual(policy.noteLoss(.appSessionUnknown), .giveUp(.appSessionUnknown))
-        XCTAssertEqual(policy.unavailable, .appSessionUnknown)
-    }
-
     func testUsageErrorCloseGivesUpAsTooOld() {
         var policy = TmuxControlRestartPolicy()
         XCTAssertEqual(policy.noteLoss(.closed(exitStatus: 1, stderrTail: tooOldTail)), .giveUp(.tmuxTooOld))
@@ -191,12 +185,12 @@ final class TmuxControlRecoveryTests: XCTestCase {
     /// The give-up is said once: later losses and attempts do nothing.
     func testAfterGiveUpLossesAreIgnoredAndAttemptsRefused() {
         var policy = TmuxControlRestartPolicy()
-        XCTAssertEqual(policy.noteLoss(.appSessionUnknown), .giveUp(.appSessionUnknown))
+        XCTAssertEqual(policy.noteLoss(.signInFailed(cancelled: false)), .giveUp(.signInFailed))
         XCTAssertEqual(policy.noteLoss(.readyTimeout), .ignore)
-        XCTAssertEqual(policy.noteLoss(.signInFailed(cancelled: false)), .ignore)
+        XCTAssertEqual(policy.noteLoss(.closed(exitStatus: 1, stderrTail: tooOldTail)), .ignore)
         XCTAssertFalse(policy.beginAttempt())
         XCTAssertEqual(policy.attempts, 0)
-        XCTAssertEqual(policy.unavailable, .appSessionUnknown)
+        XCTAssertEqual(policy.unavailable, .signInFailed)
     }
 
     func testNoteReadyClearsStreakAndGiveUp() {
@@ -262,8 +256,7 @@ final class TmuxControlRecoveryTests: XCTestCase {
     /// After giving up (any reason a retry can't fix, or the cap), the foreground starts
     /// over: a full set of attempts, and a loss retries again.
     func testForegroundAfterGiveUpStartsOver() {
-        let losses: [TmuxControlLoss] = [.signInFailed(cancelled: false), .signInFailed(cancelled: true),
-                                         .appSessionUnknown]
+        let losses: [TmuxControlLoss] = [.signInFailed(cancelled: false), .signInFailed(cancelled: true)]
         for loss in losses {
             var policy = TmuxControlRestartPolicy()
             _ = policy.noteLoss(loss)
@@ -284,7 +277,7 @@ final class TmuxControlRecoveryTests: XCTestCase {
     /// A second foreground right after the first is a blip: nothing more to start over.
     func testSecondForegroundAfterStartingOverDoesNothing() {
         var policy = TmuxControlRestartPolicy()
-        _ = policy.noteLoss(.appSessionUnknown)
+        _ = policy.noteLoss(.signInFailed(cancelled: true))
         XCTAssertTrue(policy.noteForeground())
         _ = policy.beginAttempt()
         XCTAssertFalse(policy.noteForeground())
@@ -351,7 +344,6 @@ final class TmuxControlRecoveryTests: XCTestCase {
         let losses: [(TmuxControlLoss, TmuxControlUnavailableReason)] = [
             (.signInFailed(cancelled: false), .signInFailed),
             (.signInFailed(cancelled: true), .signInFailed),
-            (.appSessionUnknown, .appSessionUnknown),
             (.closed(exitStatus: 1, stderrTail: tooOldTail), .tmuxTooOld),
         ]
         for (loss, reason) in losses {
@@ -375,14 +367,13 @@ final class TmuxControlRecoveryTests: XCTestCase {
         XCTAssertTrue(policy.beginGestureAttempt(now: 130))
     }
 
-    /// A forced attempt whose sign-in is refused or cancelled, or that finds the app
-    /// session unknown or tmux too old, ends the forced attempts (no notice: `.ignore`),
-    /// so a refused credential or a cancelled prompt is never tried again every 30 s.
+    /// A forced attempt whose sign-in is refused or cancelled, or that finds tmux too
+    /// old, ends the forced attempts (no notice: `.ignore`), so a refused credential or a
+    /// cancelled prompt is never tried again every 30 s.
     func testForcedAttemptUnrecoverableLossEndsForcedAttempts() {
         let losses: [(TmuxControlLoss, TmuxControlUnavailableReason)] = [
             (.signInFailed(cancelled: false), .signInFailed),
             (.signInFailed(cancelled: true), .signInFailed),
-            (.appSessionUnknown, .appSessionUnknown),
             (.closed(exitStatus: 1, stderrTail: tooOldTail), .tmuxTooOld),
         ]
         for (loss, reason) in losses {
@@ -427,8 +418,6 @@ final class TmuxControlRecoveryTests: XCTestCase {
                        "Can't reach tmux, so gestures are off for now.")
         XCTAssertEqual(tmuxGesturesUnavailableNotice(.signInFailed),
                        "Couldn't sign in for tmux gestures, so they're off for now.")
-        XCTAssertEqual(tmuxGesturesUnavailableNotice(.appSessionUnknown),
-                       "Couldn't tell which tmux session is this app's, so gestures are off.")
         XCTAssertEqual(tmuxGesturesUnavailableNotice(.tmuxTooOld),
                        "Gestures need tmux 3.2 or newer on this host.")
     }

@@ -128,7 +128,7 @@ final class LearningPauseTests: XCTestCase {
         XCTAssertEqual(LearningPause.altScreen.logKind, "altScreen")
         XCTAssertNil(LearningPause.altScreen.command)
     }
-    // MARK: window id prefix (grouped app session)
+    // MARK: window id prefix
 
     func testWindowIDIsReadFromTheTitlePrefix() {
         XCTAssertEqual(tmuxWindowID(fromTitle: "@14 vim"), "@14")

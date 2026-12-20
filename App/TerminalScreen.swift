@@ -626,8 +626,8 @@ struct TerminalScreen: UIViewRepresentable {
         func scrolled(source: TerminalView, position: Double) {}
         func setTerminalTitle(source: TerminalView, title: String) {
             // Under plain tmux the title is our `tmuxTitlesFormat`: the VM reads the
-            // learning pause (privacy P-M6) and the window on screen from it. Every title
-            // counts, even one too malformed to display.
+            // learning pause (privacy P-M6) from it. Every title counts, even one too
+            // malformed to display.
             let vm = self.vm
             MainActor.assumeIsolated {
                 vm?.noteTerminalTitle(title)

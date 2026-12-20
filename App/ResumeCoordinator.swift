@@ -29,12 +29,10 @@ final class ResumeCoordinator {
     /// before its server has answered (`ResumableSession.keptAfterUnansweredResume`).
     func captureConnected(sessionID: UUID, host: Host, transport: Transport,
                           endpoint: (host: String, port: Int), secret: Data?,
-                          tmuxSessionName: String?, tmuxMobileSessionName: String? = nil,
-                          keptAfterUnansweredResume: Bool = false) {
+                          tmuxSessionName: String?, keptAfterUnansweredResume: Bool = false) {
         let record = ResumableSession(
             sessionID: sessionID, hostID: host.id, transport: transport,
-            host: endpoint.host, port: endpoint.port,
-            tmuxSessionName: tmuxSessionName, tmuxMobileSessionName: tmuxMobileSessionName,
+            host: endpoint.host, port: endpoint.port, tmuxSessionName: tmuxSessionName,
             lastConnectedAt: Date(), keptAfterUnansweredResume: keptAfterUnansweredResume)
         do {
             try store.upsert(record, secret: secret)
@@ -46,11 +44,11 @@ final class ResumeCoordinator {
         }
     }
 
-    /// Rewrite `sessionID`'s record without its tmux session names, keeping its secret
+    /// Rewrite `sessionID`'s record without its tmux session name, keeping its secret
     /// and saved Mosh state: tmux turned out to be missing on the host (the gesture
     /// layer was dropped), so a resume must bring back the plain shell instead of
     /// reinstalling gestures and a control channel. Metadata only; no-op without a
-    /// record or when it has no tmux names. Reads only this session's record, so another
+    /// record or when it has no tmux name. Reads only this session's record, so another
     /// record that can't be read never blocks it. Logs outcome only.
     func dropTmux(sessionID: UUID) {
         let read = store.record(sessionID: sessionID)
@@ -59,10 +57,10 @@ final class ResumeCoordinator {
             DebugLog.shared.log(.connect, "resume:dropTmux skipped record=\(read.label)")
             return
         }
-        guard record.tmuxSessionName != nil || record.tmuxMobileSessionName != nil else { return }
+        guard record.tmuxSessionName != nil else { return }
         let plain = ResumableSession(
             sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
-            host: record.host, port: record.port, tmuxSessionName: nil, tmuxMobileSessionName: nil,
+            host: record.host, port: record.port, tmuxSessionName: nil,
             lastConnectedAt: record.lastConnectedAt,
             keptAfterUnansweredResume: record.keptAfterUnansweredResume)
         do {
@@ -82,7 +80,6 @@ final class ResumeCoordinator {
         let marked = ResumableSession(
             sessionID: record.sessionID, hostID: record.hostID, transport: record.transport,
             host: record.host, port: record.port, tmuxSessionName: record.tmuxSessionName,
-            tmuxMobileSessionName: record.tmuxMobileSessionName,
             lastConnectedAt: record.lastConnectedAt, keptAfterUnansweredResume: true)
         do {
             try store.upsert(marked, secret: nil)
