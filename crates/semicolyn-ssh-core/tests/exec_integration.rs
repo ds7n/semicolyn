@@ -205,6 +205,50 @@ async fn raw_exec_discards_stderr() {
     assert_eq!(col.exit().unwrap().exit_status, Some(3));
 }
 
+/// The discarded stderr is still reported, apart from stdout, as the close's tail (the
+/// control channel logs why `tmux -C attach` exited); a PTY exec reports none.
+#[tokio::test]
+async fn raw_exec_reports_stderr_tail_on_close_not_in_stdout() {
+    let Some(addr) = sshd_addr() else {
+        eprintln!("skipping: set SEMICOLYN_TEST_SSHD");
+        return;
+    };
+    let conn = connect_and_auth(addr).await;
+    let col = Collector::new();
+    let _session = conn
+        .open_exec_raw(
+            "sh -c 'echo out; echo usage: attach-session 1>&2; exit 1'".into(),
+            Arc::new(col.clone()),
+        )
+        .await
+        .expect("open raw exec");
+    assert!(
+        wait_until(|| col.exit().is_some()).await,
+        "raw exec did not close"
+    );
+    assert_eq!(col.text(), "out\n");
+    let exit = col.exit().unwrap();
+    assert_eq!(exit.stderr_tail.as_deref(), Some("usage: attach-session\n"));
+    assert_eq!(exit.exit_status, Some(1));
+
+    let pty = Collector::new();
+    let _pty_session = conn
+        .open_exec(
+            "sh -c 'echo err 1>&2'".into(),
+            "xterm".into(),
+            80,
+            24,
+            Arc::new(pty.clone()),
+        )
+        .await
+        .expect("open exec");
+    assert!(
+        wait_until(|| pty.exit().is_some()).await,
+        "exec did not close"
+    );
+    assert_eq!(pty.exit().unwrap().stderr_tail, None);
+}
+
 #[tokio::test]
 async fn raw_exec_stdin_round_trips_without_echo() {
     let Some(addr) = sshd_addr() else {

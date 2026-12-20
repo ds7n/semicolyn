@@ -33,10 +33,11 @@ final class PlainTmuxController {
 
     // MARK: - Gesture entry points
 
-    /// Single routing chokepoint for the fixed actions.
+    /// Single routing chokepoint for the fixed actions. A session name the Kit builder
+    /// refuses yields no command (the channel only holds valid app session names).
     private func run(_ action: TmuxAction) {
         perform(TmuxControlRequest(label: "\(action)") { [action] session in
-            [action.controlCommand(session: session)]
+            action.controlCommand(session: session).map { [$0] } ?? []
         })
     }
 
@@ -50,7 +51,7 @@ final class PlainTmuxController {
     /// tap on a border, the status line, or a pane that is already active does nothing.
     func onTapPane(col: Int, row: Int) {
         var request = TmuxControlRequest(label: "tapPane") { session in
-            [tmuxPaneLayoutQuery(session: session)]
+            tmuxPaneLayoutQuery(session: session).map { [$0] } ?? []
         }
         request.reply = { [weak self] reply in
             self?.selectPane(at: col, row: row, layoutReply: reply)

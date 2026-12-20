@@ -99,6 +99,34 @@ final class TmuxControlClientTests: XCTestCase {
         XCTAssertEqual(c.send("cmd").map { $0.line }, .failure(.notReady))
     }
 
+    /// A reply block dropped for size completes the OLDEST in-flight command with an
+    /// empty error reply, so the next reply still goes to its own command.
+    func testOversizedReplyCompletesItsCommandAsErrorAndKeepsOrder() throws {
+        var c = readyClient()
+        let layout = try c.send("list-panes").get()
+        let sessionID = try c.send("display-message").get()
+        let huge = "%begin 1 60 1\n" + String(repeating: "x\n", count: TmuxControlParser.maxBlockLines + 1)
+        let out = c.feed(Array((huge + "%end 1 60 1\n%begin 1 61 1\n$3\n%end 1 61 1\n").utf8))
+        XCTAssertEqual(out.completions, [
+            TmuxControlCompletion(id: layout.id, command: "list-panes",
+                                  reply: TmuxControlReply(number: 60, isError: true, lines: [])),
+            TmuxControlCompletion(id: sessionID.id, command: "display-message",
+                                  reply: TmuxControlReply(number: 61, isError: false, lines: ["$3"])),
+        ])
+        XCTAssertEqual(c.phase, .ready)
+    }
+
+    /// Before ready (or with nothing in flight) a dropped block completes nothing.
+    func testOversizedBlockWithNothingInFlightCompletesNothing() {
+        var c = readyClient()
+        let huge = "%begin 1 62 1\n" + String(repeating: "x\n", count: TmuxControlParser.maxBlockLines + 1)
+        XCTAssertEqual(c.feed(Array(huge.utf8)).completions, [])
+        var attaching = TmuxControlClient()
+        _ = attaching.channelOpened()
+        XCTAssertEqual(attaching.feed(Array(huge.utf8)).completions, [])
+        XCTAssertEqual(attaching.phase, .attaching)
+    }
+
     func testCloseDropsInFlightSoLateReplyIsNotMisattributed() throws {
         var c = readyClient()
         _ = try c.send("old").get()
@@ -109,5 +137,134 @@ final class TmuxControlClientTests: XCTestCase {
         let out = c.feed(Array("%begin 1 50 1\n%end 1 50 1\n".utf8))
         XCTAssertEqual(out.completions.map(\.id), [fresh.id])
         XCTAssertEqual(out.completions.map(\.command), ["new"])
+    }
+
+    // MARK: - blocks that are not one line's own reply
+
+    private let scrollUp = ##"if-shell -F -t =m: "#{?alternate_on,#{pane_in_mode},1}" "copy-mode -e -t =m: ; send-keys -X -N 5 -t =m: scroll-up""##
+
+    private func block(_ number: Int, flags: Int, _ lines: [String] = [], error: Bool = false) -> String {
+        let head = "%begin 1 \(number) \(flags)\n"
+        let body = lines.map { $0 + "\n" }.joined()
+        return head + body + "%\(error ? "error" : "end") 1 \(number) \(flags)\n"
+    }
+
+    private func fence(_ id: Int) -> String { "\(TmuxControlClient.fenceTokenPrefix)\(id)" }
+
+    func testNeedsFenceOnlyForIfShell() {
+        XCTAssertTrue(TmuxControlClient.needsFence(scrollUp))
+        XCTAssertTrue(TmuxControlClient.needsFence("if -F 1 next-window"))
+        XCTAssertFalse(TmuxControlClient.needsFence("list-panes -t =m:"))
+        XCTAssertFalse(TmuxControlClient.needsFence("if-shellx -F 1 next-window"))
+        XCTAssertFalse(TmuxControlClient.needsFence("display-message -p if-shell"))
+        XCTAssertFalse(TmuxControlClient.needsFence(""))
+    }
+
+    func testFencedLineIsFollowedByItsFence() throws {
+        var c = readyClient()
+        let sent = try c.send(scrollUp).get()
+        XCTAssertEqual(sent.line, scrollUp + "\ndisplay-message -p semicolyn-ctl-fence-\(sent.id)\n")
+    }
+
+    /// The scroll's `if-shell` runs two commands, each answering with a flags-1 block of
+    /// its own: they must not be taken for the next command's reply.
+    func testIfShellChildBlocksDoNotShiftTheNextReply() throws {
+        var c = readyClient()
+        let scroll = try c.send(scrollUp).get()
+        let layout = try c.send("list-panes -t =m:").get()
+        let wire = block(70, flags: 1) + block(71, flags: 1) + block(72, flags: 1)
+            + block(73, flags: 1, [fence(scroll.id)]) + block(74, flags: 1, ["%1 0 0 80 24 1 0 on bottom"])
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions, [
+            TmuxControlCompletion(id: scroll.id, command: scrollUp,
+                                  reply: TmuxControlReply(number: 70, isError: false, lines: [])),
+            TmuxControlCompletion(id: layout.id, command: "list-panes -t =m:",
+                                  reply: TmuxControlReply(number: 74, isError: false,
+                                                          lines: ["%1 0 0 80 24 1 0 on bottom"])),
+        ])
+    }
+
+    /// The condition false and no else: the `if-shell` block alone, then the fence.
+    func testIfShellWithNoChildBlocksStillMatches() throws {
+        var c = readyClient()
+        let scroll = try c.send(scrollUp).get()
+        let next = try c.send("next-window -t =m").get()
+        let wire = block(80, flags: 1) + block(81, flags: 1, [fence(scroll.id)]) + block(82, flags: 1, ["x"])
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions.map(\.id), [scroll.id, next.id])
+        XCTAssertEqual(out.completions.map(\.reply.number), [80, 82])
+    }
+
+    /// A user's `after-*` hook runs on this client's queue with flags 0: skipped.
+    func testFlagsZeroHookBlockIsSkipped() throws {
+        var c = readyClient()
+        let split = try c.send("split-window -h -t =m:").get()
+        let layout = try c.send("list-panes -t =m:").get()
+        let wire = block(90, flags: 1) + block(91, flags: 0, ["hook output"]) + block(92, flags: 1, ["%2"])
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions.map(\.id), [split.id, layout.id])
+        XCTAssertEqual(out.completions.map(\.reply.lines), [[], ["%2"]])
+    }
+
+    /// A block whose flags field cannot be read still answers (never lost to a format change).
+    func testUnreadableFlagsStillAnswers() throws {
+        var c = readyClient()
+        let sent = try c.send("next-window -t =m").get()
+        let out = c.feed(Array("%begin 1 93\n%end 1 93\n".utf8))
+        XCTAssertEqual(out.completions.map(\.id), [sent.id])
+        XCTAssertEqual(out.completions.first?.reply.flags, -1)
+    }
+
+    /// The fence arrives but the fenced line's own reply never did: the line completes
+    /// once, as an error, and the next line still gets its own reply.
+    func testFenceWithoutReplyCompletesTheLineAsError() throws {
+        var c = readyClient()
+        let scroll = try c.send(scrollUp).get()
+        let next = try c.send("next-window -t =m").get()
+        let wire = block(100, flags: 1, [fence(scroll.id)]) + block(101, flags: 1)
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions, [
+            TmuxControlCompletion(id: scroll.id, command: scrollUp,
+                                  reply: TmuxControlReply(number: 100, isError: true, lines: [])),
+            TmuxControlCompletion(id: next.id, command: "next-window -t =m",
+                                  reply: TmuxControlReply(number: 101, isError: false, lines: [])),
+        ])
+    }
+
+    /// Two scroll steps: each line's children are dropped up to its own fence.
+    func testTwoFencedLinesInARow() throws {
+        var c = readyClient()
+        let first = try c.send(scrollUp).get()
+        let second = try c.send(scrollUp).get()
+        let wire = block(110, flags: 1) + block(111, flags: 1) + block(112, flags: 1, [fence(first.id)])
+            + block(113, flags: 1) + block(114, flags: 1) + block(115, flags: 1, [fence(second.id)])
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions.map(\.id), [first.id, second.id])
+        XCTAssertEqual(out.completions.map(\.reply.number), [110, 113])
+        XCTAssertEqual(c.feed(Array(block(116, flags: 1).utf8)).completions, [])
+    }
+
+    /// A fence naming no line in flight is neither a reply nor a reason to drop one:
+    /// it is ignored, and the next block answers the waiting line.
+    func testUnknownFenceIsIgnored() throws {
+        var c = readyClient()
+        let sent = try c.send("next-window -t =m").get()
+        let out = c.feed(Array((block(120, flags: 1, [fence(999)]) + block(121, flags: 1)).utf8))
+        XCTAssertEqual(out.completions.map(\.id), [sent.id])
+        XCTAssertEqual(out.completions.map(\.reply.number), [121])
+    }
+
+    /// A child block dropped for size is not the next line's reply either.
+    func testOversizedChildBlockOfFencedLineIsDropped() throws {
+        var c = readyClient()
+        let scroll = try c.send(scrollUp).get()
+        let next = try c.send("next-window -t =m").get()
+        let huge = "%begin 1 131 1\n" + String(repeating: "x\n", count: TmuxControlParser.maxBlockLines + 1)
+        let wire = block(130, flags: 1) + huge + "%end 1 131 1\n" + block(132, flags: 1, [fence(scroll.id)])
+            + block(133, flags: 1)
+        let out = c.feed(Array(wire.utf8))
+        XCTAssertEqual(out.completions.map(\.id), [scroll.id, next.id])
+        XCTAssertEqual(out.completions.map(\.reply.number), [130, 133])
+        XCTAssertEqual(out.completions.map(\.reply.isError), [false, false])
     }
 }

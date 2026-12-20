@@ -33,8 +33,8 @@ final class TmuxScrollTests: XCTestCase {
 
     // MARK: tmuxScrollCommands
 
-    private let up = TmuxAction.scrollUp.controlCommand(session: "s-mobile-1")
-    private let down = TmuxAction.scrollDown.controlCommand(session: "s-mobile-1")
+    private let up = TmuxAction.scrollUp.controlCommand(session: "s-mobile-1")!
+    private let down = TmuxAction.scrollDown.controlCommand(session: "s-mobile-1")!
 
     func testZeroLinesSendsNothing() {
         XCTAssertEqual(tmuxScrollCommands(lines: 0, session: "s-mobile-1"), [])
@@ -60,5 +60,20 @@ final class TmuxScrollTests: XCTestCase {
         XCTAssertEqual(tmuxScrollCommands(lines: -40, session: "s-mobile-1"), [down, down])
         XCTAssertEqual(tmuxScrollCommands(lines: .max, session: "s-mobile-1"), [up, up])
         XCTAssertEqual(tmuxScrollCommands(lines: .min, session: "s-mobile-1"), [down, down])
+    }
+
+    /// A session name `controlCommand` refuses sends nothing (it used to trap), in both
+    /// directions; the longest app session name (29-character base + 16-character id)
+    /// still scrolls.
+    func testRefusedSessionSendsNothingAndLongestAppSessionScrolls() throws {
+        let idTooLong = String(repeating: "b", count: 29) + "-mobile-" + String(repeating: "9", count: 17)
+        for bad in ["", "s mobile", "s;kill-server", " s-mobile-1", idTooLong] {
+            XCTAssertEqual(tmuxScrollCommands(lines: 1, session: bad), [], bad)
+            XCTAssertEqual(tmuxScrollCommands(lines: -1, session: bad), [], bad)
+        }
+        let longest = String(repeating: "b", count: 29) + "-mobile-" + String(repeating: "9", count: 16)
+        let command = try XCTUnwrap(TmuxAction.scrollDown.controlCommand(session: longest))
+        XCTAssertEqual(command, ##"if-shell -F -t =\##(longest): "#{pane_in_mode}" "send-keys -X -N 5 -t =\##(longest): scroll-down""##)
+        XCTAssertEqual(tmuxScrollCommands(lines: -2, session: longest), [command, command])
     }
 }

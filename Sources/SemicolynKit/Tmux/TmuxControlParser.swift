@@ -11,12 +11,23 @@ public struct TmuxControlReply: Equatable, Sendable {
     public let isError: Bool
     /// The payload lines, without line terminators.
     public let lines: [String]
+    /// The `%begin` line's flags field: tmux writes 1 for a command that came from a
+    /// line this control client wrote (and for commands such a line runs, as
+    /// `if-shell` does), 0 for one tmux ran on this client's queue on its own: the
+    /// attach command line, a user's `after-*` hook (tmux `cmdq_guard`, flag
+    /// `CMDQ_STATE_CONTROL`). -1 when the field is missing or not a number.
+    public let flags: Int
 
-    public init(number: Int, isError: Bool, lines: [String]) {
+    public init(number: Int, isError: Bool, lines: [String], flags: Int = 1) {
         self.number = number
         self.isError = isError
         self.lines = lines
+        self.flags = flags
     }
+
+    /// Whether the block can answer a line this client wrote: every flags value but
+    /// 0 (an unreadable field counts, so a reply is never lost to a format change).
+    public var answersClientLine: Bool { flags != 0 }
 }
 
 /// The control-mode notifications the app acts on. Anything else is `.other`.
@@ -41,6 +52,11 @@ public enum TmuxControlEvent: Equatable, Sendable {
     case notification(TmuxNotification)
     /// A line longer than `TmuxControlParser.maxLineBytes` was dropped.
     case overflow
+    /// The reply block `%begin`-numbered `number` grew past
+    /// `TmuxControlParser.maxBlockLines` lines or `maxBlockBytes` bytes before its end:
+    /// its payload was dropped and the parser went back to reading top-level lines, so
+    /// an unterminated `%begin` cannot hold the rest of the stream.
+    case blockOverflow(number: Int)
 }
 
 /// Incremental parser for `tmux -C` output (no PTY: lines end in LF; a trailing
@@ -48,17 +64,52 @@ public enum TmuxControlEvent: Equatable, Sendable {
 ///
 /// A block ends only at a `%end`/`%error` line whose time, number and flags
 /// equal its `%begin`, so payload text that happens to start with `%end` cannot
-/// end a block early.
+/// end a block early. A tmux notification line (`%window-add @3`, one of
+/// `notificationNames`) inside a block is not part of the reply and is dropped:
+/// tmux before 3.8 could write one between a waiting command's `%begin` and `%end`,
+/// where it would otherwise pass for the reply's first line. A pane id (`%12 ...`) is
+/// not a notification name, so `list-panes` payload stays.
 public struct TmuxControlParser: Sendable {
     /// The longest line kept, in bytes. Longer lines are dropped (`.overflow`)
     /// so a runaway stream cannot grow memory without bound.
     public static let maxLineBytes = 1 << 20
+    /// The most payload lines one reply block keeps; one more ends it as
+    /// `.blockOverflow`. The app's own replies are a few lines (one per pane or session).
+    public static let maxBlockLines = 10_000
+    /// The most payload bytes (UTF-8, terminators excluded) one reply block keeps; more
+    /// ends it as `.blockOverflow`. At least `maxLineBytes`, so one longest line fits.
+    public static let maxBlockBytes = 4 << 20
 
+    /// Every notification tmux writes in control mode (tmux(1), CONTROL MODE), by name.
+    static let notificationNames: Set<String> = [
+        "client-detached", "client-session-changed", "config-error", "continue", "exit",
+        "extended-output", "layout-change", "message", "output", "pane-mode-changed",
+        "paste-buffer-changed", "paste-buffer-deleted", "pause", "session-changed",
+        "session-renamed", "session-window-changed", "sessions-changed",
+        "subscription-changed", "unlinked-window-add", "unlinked-window-close",
+        "unlinked-window-renamed", "window-add", "window-close", "window-pane-changed",
+        "window-renamed",
+    ]
+
+    private let blockLineLimit: Int
+    private let blockByteLimit: Int
     private var pending: [UInt8] = []
     private var discarding = false
-    private var block: (guardSuffix: String, number: Int, lines: [String])?
+    /// The open reply block's `%begin` suffix, number and flags; its payload is kept
+    /// apart in `blockLines` so appending a line never copies the whole array.
+    private var block: (guardSuffix: String, number: Int, flags: Int)?
+    private var blockLines: [String] = []
+    private var blockBytes = 0
 
-    public init() {}
+    public init() {
+        self.init(maxBlockLines: Self.maxBlockLines, maxBlockBytes: Self.maxBlockBytes)
+    }
+
+    /// A parser with its own block limits (tests use small ones).
+    init(maxBlockLines: Int, maxBlockBytes: Int) {
+        blockLineLimit = maxBlockLines
+        blockByteLimit = maxBlockBytes
+    }
 
     /// Consumes `bytes` and returns the events completed by them, in order.
     public mutating func feed(_ bytes: [UInt8]) -> [TmuxControlEvent] {
@@ -91,24 +142,47 @@ public struct TmuxControlParser: Sendable {
     }
 
     private mutating func handle(line: String) -> TmuxControlEvent? {
-        if var open = block {
+        if let open = block {
             if let end = Self.blockEnd(line), end.suffix == open.guardSuffix {
-                block = nil
-                return .reply(TmuxControlReply(number: open.number, isError: end.isError, lines: open.lines))
+                let lines = blockLines
+                closeBlock()
+                return .reply(TmuxControlReply(number: open.number, isError: end.isError, lines: lines,
+                                               flags: open.flags))
             }
-            open.lines.append(line)
-            block = open
+            if Self.isNotification(line) { return nil }
+            let bytes = line.utf8.count
+            guard blockLines.count < blockLineLimit, bytes <= blockByteLimit - blockBytes else {
+                closeBlock()
+                return .blockOverflow(number: open.number)
+            }
+            blockLines.append(line)
+            blockBytes += bytes
             return nil
         }
         if line.hasPrefix("%begin ") {
             let suffix = String(line.dropFirst("%begin ".count))
             let fields = suffix.split(separator: " ")
             let number = fields.count >= 2 ? Int(fields[1]) ?? -1 : -1
-            block = (suffix, number, [])
+            let flags = fields.count >= 3 ? Int(fields[2]) ?? -1 : -1
+            block = (suffix, number, flags)
             return nil
         }
         guard line.hasPrefix("%") else { return nil }
         return .notification(Self.notification(line))
+    }
+
+    private mutating func closeBlock() {
+        block = nil
+        blockLines = []
+        blockBytes = 0
+    }
+
+    /// Whether `line` is a tmux notification: `%` then one of `notificationNames`, then
+    /// a space or the end.
+    private static func isNotification(_ line: String) -> Bool {
+        guard line.hasPrefix("%") else { return false }
+        let name = line.dropFirst().prefix { $0 != " " }
+        return notificationNames.contains(String(name))
     }
 
     /// `%end <suffix>` or `%error <suffix>` -> (isError, suffix).

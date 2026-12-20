@@ -415,12 +415,14 @@ struct SessionView: View {
             // Mosh's state is captured (device 2026-12-19: two resumes with no saved
             // state). The switcher opening makes the app `.inactive` first, which leaves
             // time to finish. Cost: Control Center / Notification Center / a call also
-            // pass through `.inactive`, and the session re-homes when they close.
+            // pass through `.inactive`, and the session re-homes when they close. A Face ID
+            // prompt the app raised itself, or a Mosh session with no first frame yet, does
+            // not suspend (`moshPhaseAction`).
             // Suspend is idempotent (no live Mosh session → no-op).
             let didFlush = phase == .background || (phase == .inactive && oldPhase == .active)
             if didFlush {
                 vm.flushPredictor()
-                vm.suspendMoshForBackground()
+                vm.suspendMoshForBackground(from: appScenePhase(oldPhase), to: appScenePhase(phase))
             }
             if phase == .active {
                 // Warm foreground: re-home the mosh session suspended on background.
@@ -431,15 +433,32 @@ struct SessionView: View {
                 // The password form and the raw "Reconnect?" prompt sit on `.idle` while they
                 // wait for the user (a password manager or Face ID autofill briefly takes the
                 // app out of the foreground): neither is a finished session to dismiss.
+                // While this screen presents another (a nested session from an ssh:// link
+                // or the host picker, Settings), dismissing would take that one down with
+                // it: wait until it closes (`onChange(of: presentsNestedScreen)` below).
                 let reHomed = vm.resumeMoshOnForegroundIfNeeded(isAwaitingPassword: needsPasswordEntry)
                 if !reHomed, case .idle = vm.state, vm.resumeFailure == nil,
-                   !needsPasswordEntry, vm.resumeRawPrompt == nil {
+                   !needsPasswordEntry, vm.resumeRawPrompt == nil, !presentsNestedScreen {
                     dismiss()
                 }
             }
             DebugLog.shared.log(.lifecycle,
                 "app scenePhase: \(phaseLabel(oldPhase)) → \(phaseLabel(phase)) flushedPredictor=\(didFlush)")
         }
+        // The screen this one presented closed. If the foreground re-home found nothing to
+        // bring back while it was up, the dismiss it held off happens now.
+        .onChange(of: presentsNestedScreen) { _, presenting in
+            guard !presenting, case .idle = vm.state, vm.resumeFailure == nil, !needsPasswordEntry,
+                  vm.resumeRawPrompt == nil, !vm.moshSuspendedForResume else { return }
+            dismiss()
+        }
+    }
+
+    /// True while this screen presents another on top: a nested session (an ssh:// link's
+    /// cover) or one of the session sheets (the host picker, which can open a session of
+    /// its own, Settings, the launcher, tips).
+    private var presentsNestedScreen: Bool {
+        quickConnectHost != nil || vm.presentedSheet != nil
     }
 
     /// The modal a Cmd-shortcut asked for (Phase 4e).
@@ -475,6 +494,17 @@ struct SessionView: View {
         case .inactive: "inactive"
         case .background: "background"
         @unknown default: "unknown(\(String(describing: phase)))"
+        }
+    }
+
+    /// The Kit phase for a `ScenePhase` (`moshPhaseAction`). An unknown future phase
+    /// counts as active: it never suspends a session.
+    private func appScenePhase(_ phase: ScenePhase) -> AppScenePhase {
+        switch phase {
+        case .active: .active
+        case .inactive: .inactive
+        case .background: .background
+        @unknown default: .active
         }
     }
 

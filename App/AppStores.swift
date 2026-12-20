@@ -140,8 +140,15 @@ final class AppStores: ObservableObject {
             records: encryptedRecords,
             secrets: resumeSecrets,
             hostExists: { hostID in
-                MainActor.assumeIsolated {
-                    ((try? AppStores.shared.hosts.host(id: hostID)) ?? nil) != nil
+                MainActor.assumeIsolated { () -> Bool in
+                    // A host that can't be read now is not a deleted host: keep its resume
+                    // record (reconcile deletes on "false").
+                    do {
+                        return try AppStores.shared.hosts.host(id: hostID) != nil
+                    } catch {
+                        DebugLog.shared.log(.connect, "resume:reconcile host unreadable (\(error)), record kept")
+                        return true
+                    }
                 }
             })
 

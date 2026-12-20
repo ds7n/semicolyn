@@ -91,26 +91,52 @@ public func isValidTmuxWindowID(_ id: String) -> Bool {
 /// channel).
 public let tmuxMobileSessionInfix = "-mobile-"
 
-/// The app session's name for a direct launch: `<base>-mobile-<nonce>`.
-/// - Precondition: `base` passed `isValidTmuxSessionName`, `nonce` passed
-///   `isValidMoshLaunchNonce`.
-public func tmuxMobileSessionName(base: String, nonce: String) -> String {
-    precondition(isValidTmuxSessionName(base), "tmuxMobileSessionName: invalid base")
-    precondition(isValidMoshLaunchNonce(nonce), "tmuxMobileSessionName: invalid nonce")
+/// The app session's name for a direct launch: `<base>-mobile-<nonce>`, or nil when
+/// `base` fails `isValidTmuxSessionName` or `nonce` fails `isValidMoshLaunchNonce` (so
+/// a bad input is refused, never trapped on). Every name it returns passes
+/// `isValidTmuxMobileSessionName`.
+public func tmuxMobileSessionName(base: String, nonce: String) -> String? {
+    guard isValidTmuxSessionName(base), isValidMoshLaunchNonce(nonce) else { return nil }
     return base + tmuxMobileSessionInfix + nonce
+}
+
+/// The base session of an app session name (`work` for `work-mobile-Ab12`), or nil
+/// when `name` is not one. An app session name is a valid base
+/// (`isValidTmuxSessionName`, at most `maxTmuxSessionNameLength`), then
+/// `tmuxMobileSessionInfix`, then a valid id (`isValidMoshLaunchNonce`: 1 to 16 ASCII
+/// letters and digits; the direct launch's nonce or the typed launch's shell PID). So
+/// it can be up to 16 characters longer than a base, and it is checked by this rule,
+/// never by the base rule. The id has no hyphen and the infix ends in one, so the id is
+/// everything after the last hyphen; a base may itself contain the infix.
+public func tmuxMobileSessionBase(_ name: String) -> String? {
+    guard let lastHyphen = name.lastIndex(of: "-") else { return nil }
+    let head = name[...lastHyphen]
+    let id = String(name[name.index(after: lastHyphen)...])
+    guard head.hasSuffix(tmuxMobileSessionInfix), isValidMoshLaunchNonce(id) else { return nil }
+    let base = String(head.dropLast(tmuxMobileSessionInfix.count))
+    return isValidTmuxSessionName(base) ? base : nil
+}
+
+/// Whether `name` is an app session name (`<base>-mobile-<id>`, see
+/// `tmuxMobileSessionBase`): only such a name is ever put into a control command, so a
+/// validated one is safe to interpolate unquoted (letters, digits, `-`, `_`).
+public func isValidTmuxMobileSessionName(_ name: String) -> Bool {
+    tmuxMobileSessionBase(name) != nil
 }
 
 /// The one attached app session of `base` in a `list-sessions -F
 /// '#{session_name} #{session_attached}'` listing, or nil when there is none or more
 /// than one (ambiguous: another device is attached too). For a cold resume, where
-/// the launch nonce is no longer known.
+/// the launch nonce is no longer known. Only names that pass
+/// `isValidTmuxMobileSessionName` with exactly this base count, so a discovered name is
+/// always safe to put into a command, and another base's app session (`work-mobile-a`'s
+/// own `work-mobile-a-mobile-b`) never matches `work`.
 public func attachedMobileSession(in listing: [String], base: String) -> String? {
-    let prefix = base + tmuxMobileSessionInfix
     let matches = listing.compactMap { line -> String? in
         let parts = line.split(separator: " ")
         guard parts.count == 2, let attached = Int(parts[1]), attached > 0 else { return nil }
         let name = String(parts[0])
-        guard name.hasPrefix(prefix), name.count > prefix.count else { return nil }
+        guard tmuxMobileSessionBase(name) == base else { return nil }
         return name
     }
     return matches.count == 1 ? matches[0] : nil
@@ -122,15 +148,11 @@ public func attachedMobileSession(in listing: [String], base: String) -> String?
 /// its launch shell, then mosh-server; only a process named `mosh-server` is
 /// killed), then kills the session itself, since `destroy-unattached` was seen not
 /// to fire reliably (device 2026-12-19). Prints `SEMICOLYN_CLEANUP <pids|none>`.
-/// Nil for a name that is not an app session (`<base>-mobile-<nonce>`), so it can
-/// never target the user's own sessions. Wrapped in `sh -c` with no inner single
-/// quote, so the login shell's flavour does not matter.
+/// Nil for a name that is not an app session (`isValidTmuxMobileSessionName`:
+/// `<base>-mobile-<nonce>`), so it can never target the user's own sessions. Wrapped in
+/// `sh -c` with no inner single quote, so the login shell's flavour does not matter.
 public func staleMobileSessionCleanupCommand(mobileSession: String) -> String? {
-    guard isValidTmuxSessionName(mobileSession),
-          let range = mobileSession.range(of: tmuxMobileSessionInfix),
-          range.lowerBound > mobileSession.startIndex,
-          isValidMoshLaunchNonce(String(mobileSession[range.upperBound...]))
-    else { return nil }
+    guard isValidTmuxMobileSessionName(mobileSession) else { return nil }
     return "sh -c 'M=\(mobileSession);K=;for p in $(tmux list-clients -t \"=$M\" -F \"#{client_pid}\" 2>/dev/null);do "
         + "s=$(ps -o ppid= -p \"$p\" 2>/dev/null);m=$(ps -o ppid= -p $s 2>/dev/null);"
         + "[ \"$(ps -o comm= -p $m 2>/dev/null)\" = mosh-server ]&&kill $m&&K=\"$K $m\";done;"

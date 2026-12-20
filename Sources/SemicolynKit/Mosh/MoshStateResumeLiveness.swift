@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: 2026 True Positive LLC
+// SPDX-License-Identifier: GPL-3.0-only
+import Foundation
+
+/// Timing for the state-resume liveness check: after a Mosh state-resume re-homes,
+/// the server must answer the forced repaint (output past a small byte floor) within a
+/// window, or the session is replaced by a fresh connect.
+public enum MoshStateResumeLiveness {
+    /// One window, from the first frame (or from the network coming back).
+    public static let windowSeconds: Double = 4
+    /// How many more windows a session that showed some sign of life may get.
+    public static let maxExtensions = 1
+}
+
+/// The verdict at the end of a liveness window with no repaint yet.
+public enum MoshLivenessVerdict: Equatable, Sendable {
+    /// Wait one more window.
+    case extend
+    /// Treat the server as unreachable: replace the session with a fresh connect.
+    case dead
+}
+
+/// Decide what to do when a liveness window ends without the repaint.
+///
+/// A window that saw some sign of life gets one more (`MoshStateResumeLiveness.maxExtensions`):
+/// later output that stayed under the floor (the server is answering, slowly), or a
+/// network that changed or had to be waited for (Wi-Fi joining, a VPN coming up at
+/// wake). Silence on a steady network, or a window already extended, is `dead`, so a
+/// dead server is still replaced within a bounded time.
+/// - Parameters:
+///   - laterOutputChunks: output chunks after the first one since the first frame (the
+///     first is mosh's own restore output, not the server's).
+///   - networkChanged: the network path changed, or the check had to wait for one.
+///   - extensionsUsed: windows already added.
+public func moshStateResumeLivenessVerdict(laterOutputChunks: Int, networkChanged: Bool,
+                                           extensionsUsed: Int) -> MoshLivenessVerdict {
+    guard extensionsUsed < MoshStateResumeLiveness.maxExtensions else { return .dead }
+    return laterOutputChunks > 0 || networkChanged ? .extend : .dead
+}

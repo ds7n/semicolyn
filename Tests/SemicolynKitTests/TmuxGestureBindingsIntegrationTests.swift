@@ -137,7 +137,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try launchInner()
         try send(.splitHorizontal)
         try waitUntil("two panes") { try self.paneCount() == 2 }
-        let out = try control([tmuxPaneLayoutQuery(session: appSession())])
+        let out = try control([try XCTUnwrap(tmuxPaneLayoutQuery(session: try appSession()))])
         let lines = out.split(separator: "\n").map(String.init).filter { isValidTmuxPaneID(String($0.prefix { $0 != " " })) }
         let layout = try XCTUnwrap(parseTmuxPaneLayout(lines), out)
         XCTAssertEqual(layout.panes.count, 2)
@@ -149,6 +149,35 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertTrue(right.active)   // the split's new pane
         try control([try XCTUnwrap(tmuxSelectPaneCommand(paneID: left.id))])
         try waitUntil("left pane active") { try self.inner("#{pane_id}") == left.id }
+    }
+
+    /// Real tmux output through the app's reply matching (`TmuxControlClient`): the attach
+    /// command's block, the scroll's `if-shell` children and a user's `after-*` hook all
+    /// add blocks that answer no line of the app's, and each command still gets its own
+    /// reply. Plain in-order matching would hand the query a hook's or child's block.
+    func testRealRepliesMatchTheirCommandsPastIfShellChildrenAndHooks() throws {
+        try launchInner()
+        let app = try appSession()
+        try sh("tmux set-hook -g after-split-window 'display-message -p hooked'")
+        var client = TmuxControlClient()
+        _ = client.channelOpened()
+        _ = client.feed(Array("%begin 1 1 1\n\(TmuxControlClient.readyToken)\n%end 1 1 1\n".utf8))
+        let scroll = try XCTUnwrap(TmuxAction.scrollUp.controlCommand(session: app))
+        let split = try XCTUnwrap(TmuxAction.splitHorizontal.controlCommand(session: app))
+        let query = "display-message -p -t =\(app): \"#{session_name}\""
+        var lines: [String] = []
+        for command in [scroll, split, query] {
+            lines += try client.send(command).get().line.split(separator: "\n").map(String.init)
+        }
+        XCTAssertEqual(lines.count, 4)   // the scroll's line, its fence, the split, the query
+
+        let out = try control(lines)
+        let begins = out.split(separator: "\n").filter { $0.hasPrefix("%begin ") }.count
+        XCTAssertGreaterThan(begins, lines.count + 1, "extra blocks expected:\n\(out)")
+        let done = client.feed(Array((out + "\n").utf8)).completions
+        XCTAssertEqual(done.map(\.command), [scroll, split, query], out)
+        XCTAssertEqual(done.map(\.reply.isError), [false, false, false], out)
+        XCTAssertEqual(done.last?.reply.lines, [app], out)
     }
 
     /// The control client never resizes the app's window (`ignore-size`) and never moves
@@ -583,7 +612,7 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
     /// client attached to the BASE session with the app's flags (as the app's control
     /// connection is), aimed at the app's session.
     private func send(_ action: TmuxAction, times: Int = 1) throws {
-        let command = action.controlCommand(session: try appSession())
+        let command = try XCTUnwrap(action.controlCommand(session: try appSession()))
         try control(Array(repeating: command, count: times))
     }
 

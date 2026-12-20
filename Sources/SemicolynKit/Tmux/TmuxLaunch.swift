@@ -27,17 +27,23 @@ public func parseTmuxVersion(_ probeOutput: String) -> TmuxVersion? {
     return nil
 }
 
-/// The minimum tmux Semicolyn launches on SSH: 3.0 (the floor carried over from the
-/// control-mode era; the gesture layer's bindings are exercised against 3.x).
+/// The oldest tmux Semicolyn launches: 3.2. Every gesture runs over the control
+/// channel's `tmux -C attach -f no-output,ignore-size`, and `attach -f` with those flags
+/// arrived in tmux 3.2: on 3.0 or 3.1 the attach fails with a usage error, so tmux there
+/// would draw windows the app can never drive. Below it the user gets a plain terminal
+/// (`DegradeReason.tooOld`).
+public let minimumTmuxVersion = TmuxVersion(major: 3, minor: 2)
+
+/// Whether `v` is at least `minimumTmuxVersion`.
 public func tmuxMeetsMinimumVersion(_ v: TmuxVersion) -> Bool {
-    v >= TmuxVersion(major: 3, minor: 0)
+    v >= minimumTmuxVersion
 }
 
 /// Why Semicolyn fell back to a raw shell instead of launching tmux.
 public enum DegradeReason: Equatable, Sendable {
     case optedOut                 // host's semicolyn.tmux.useTmux == false
     case tmuxNotFound             // probe empty / unparseable
-    case tooOld(TmuxVersion)      // tmux < 3.0
+    case tooOld(TmuxVersion)      // tmux below minimumTmuxVersion (3.2)
     case couldNotStart            // the tmux launch command couldn't be built (e.g. an
                                   // invalid resolved session name), so tmux never launched
 }
@@ -53,5 +59,19 @@ public enum TmuxLaunchDecision: Equatable, Sendable {
 public func tmuxLaunchDecision(useTmux: Bool, versionProbe: String?) -> TmuxLaunchDecision {
     guard useTmux else { return .degrade(.optedOut) }
     guard let probe = versionProbe, let v = parseTmuxVersion(probe) else { return .degrade(.tmuxNotFound) }
+    return tmuxMeetsMinimumVersion(v) ? .attach : .degrade(.tooOld(v))
+}
+
+/// The same decision for a Mosh connection, which launches tmux without probing first
+/// (the direct launch handles a missing tmux itself: `plainTmuxNoTmuxMarker`). So no
+/// probe, or output with no version in it (tmux not on the bootstrap's `PATH`), leaves
+/// the launch as it is (`.attach`); only a version that was read and is below
+/// `minimumTmuxVersion` gives a plain terminal (`.tooOld`).
+/// - Parameter versionProbe: the `tmux -V` output alone (not the rest of the bootstrap's
+///   output, where another `<int>.<int>` could be mistaken for it), or nil when none was
+///   captured.
+public func moshTmuxLaunchDecision(useTmux: Bool, versionProbe: String?) -> TmuxLaunchDecision {
+    guard useTmux else { return .degrade(.optedOut) }
+    guard let probe = versionProbe, let v = parseTmuxVersion(probe) else { return .attach }
     return tmuxMeetsMinimumVersion(v) ? .attach : .degrade(.tooOld(v))
 }

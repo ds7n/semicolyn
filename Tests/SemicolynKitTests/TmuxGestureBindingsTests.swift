@@ -363,6 +363,84 @@ final class TmuxGestureBindingsTests: XCTestCase {
     func testAttachedMobileSessionDoesNotMatchLongerBase() {
         XCTAssertNil(attachedMobileSession(in: ["work2-mobile-a 1"], base: "work"))
     }
+
+    // MARK: - App session name rule (base + infix + 1...16-character id)
+
+    /// The C1 crash input: a valid 14-character base gives a 30-character app session,
+    /// past the base cap. It builds (no trap) and passes the app session rule only.
+    func testMobileSessionNameForBaseOfFourteenBuildsThirtyCharacters() throws {
+        let name = try XCTUnwrap(tmuxMobileSessionName(base: "my-project-dev", nonce: "abcd1234"))
+        XCTAssertEqual(name, "my-project-dev-mobile-abcd1234")
+        XCTAssertEqual(name.count, 30)
+        XCTAssertFalse(isValidTmuxSessionName(name))
+        XCTAssertTrue(isValidTmuxMobileSessionName(name))
+    }
+
+    /// Bad inputs are refused with nil instead of trapping: a base or nonce that fails
+    /// its own rule (one past each cap, injection, surrounding space).
+    func testMobileSessionNameRefusesInvalidInputs() {
+        XCTAssertNil(tmuxMobileSessionName(base: String(repeating: "a", count: 30), nonce: "Ab12"))  // base max + 1
+        XCTAssertNil(tmuxMobileSessionName(base: "", nonce: "Ab12"))
+        XCTAssertNil(tmuxMobileSessionName(base: "w;x", nonce: "Ab12"))
+        XCTAssertNil(tmuxMobileSessionName(base: " work", nonce: "Ab12"))
+        XCTAssertNil(tmuxMobileSessionName(base: "work", nonce: String(repeating: "Z", count: 17)))  // nonce max + 1
+        XCTAssertNil(tmuxMobileSessionName(base: "work", nonce: ""))
+        XCTAssertNil(tmuxMobileSessionName(base: "work", nonce: "a-b"))
+        XCTAssertEqual(tmuxMobileSessionName(base: String(repeating: "a", count: 29), nonce: String(repeating: "Z", count: 16)),
+                       String(repeating: "a", count: 29) + "-mobile-" + String(repeating: "Z", count: 16))   // both at max
+    }
+
+    /// The rule, by partition and at each boundary, with the base it recovers.
+    func testMobileSessionBaseByPartition() {
+        let base29 = String(repeating: "b", count: 29)
+        XCTAssertEqual(tmuxMobileSessionBase("work-mobile-Ab12"), "work")
+        XCTAssertEqual(tmuxMobileSessionBase("s-mobile-Q"), "s")                                         // shortest
+        XCTAssertEqual(tmuxMobileSessionBase(base29 + "-mobile-" + String(repeating: "9", count: 16)), base29)  // longest
+        XCTAssertEqual(tmuxMobileSessionBase("abcdefghijklmno-mobile-1234567"), "abcdefghijklmno")       // typed launch PID
+        XCTAssertEqual(tmuxMobileSessionBase("a-mobile-b-mobile-1"), "a-mobile-b")                       // base holds the infix
+        XCTAssertEqual(tmuxMobileSessionBase("a-mobile-mobile-1"), "a-mobile")
+        XCTAssertEqual(tmuxMobileSessionBase("my_dev-mobile-x"), "my_dev")
+        XCTAssertNil(tmuxMobileSessionBase(base29 + "b-mobile-1"))                                      // base max + 1
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-" + String(repeating: "9", count: 17)))          // id max + 1
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-"))                                             // id min - 1
+        XCTAssertNil(tmuxMobileSessionBase("-mobile-Ab12"))                                             // base min - 1
+        XCTAssertNil(tmuxMobileSessionBase("work"))                                                     // a plain name
+        XCTAssertNil(tmuxMobileSessionBase("work-Ab12"))                                                // no infix
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-a_b"))                                          // id not alnum
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-a-b"))                                          // id with a hyphen
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-Ab;kill"))
+        XCTAssertNil(tmuxMobileSessionBase("wo rk-mobile-Ab12"))
+        XCTAssertNil(tmuxMobileSessionBase(" work-mobile-Ab12"))
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-Ab12 "))
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-Ab12\n"))
+        XCTAssertNil(tmuxMobileSessionBase("work-mobile-é"))
+        XCTAssertNil(tmuxMobileSessionBase(""))
+    }
+
+    func testIsValidMobileSessionNameAgreesWithTheBaseLookup() {
+        XCTAssertTrue(isValidTmuxMobileSessionName("work-mobile-Ab12"))
+        XCTAssertFalse(isValidTmuxMobileSessionName("work"))
+        XCTAssertFalse(isValidTmuxMobileSessionName("work-mobile-"))
+    }
+
+    /// Discovery finds an app session whose name is past the base cap (a 15-character
+    /// base with a 7-digit PID: 30 characters).
+    func testAttachedMobileSessionFindsAppSessionPastTheBaseCap() {
+        let listing = ["abcdefghijklmno 1", "abcdefghijklmno-mobile-1234567 1"]
+        XCTAssertEqual(attachedMobileSession(in: listing, base: "abcdefghijklmno"), "abcdefghijklmno-mobile-1234567")
+    }
+
+    /// Discovered names are validated: an invalid one is never returned, and it does not
+    /// count toward the "exactly one" rule; another base's app session that starts with
+    /// this base's prefix never matches.
+    func testAttachedMobileSessionSkipsInvalidAndForeignNames() {
+        XCTAssertNil(attachedMobileSession(in: ["work-mobile-Ab;kill 1"], base: "work"))
+        XCTAssertNil(attachedMobileSession(in: ["work-mobile-" + String(repeating: "9", count: 17) + " 1"], base: "work"))
+        XCTAssertNil(attachedMobileSession(in: ["work-mobile-a-mobile-b 1"], base: "work"))
+        XCTAssertEqual(attachedMobileSession(in: ["work-mobile-a-mobile-b 1"], base: "work-mobile-a"), "work-mobile-a-mobile-b")
+        XCTAssertEqual(attachedMobileSession(in: ["work-mobile-Ab;kill 1", "work-mobile-Ab12 1"], base: "work"),
+                       "work-mobile-Ab12")
+    }
 }
 
 final class StaleMobileSessionCleanupTests: XCTestCase {
@@ -380,6 +458,17 @@ final class StaleMobileSessionCleanupTests: XCTestCase {
         XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "work-mobile-a'b")) // would break the quoting
         XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: ""))
         XCTAssertNotNil(staleMobileSessionCleanupCommand(mobileSession: "s-mobile-Q"))     // shortest valid
+    }
+
+    /// An app session past the base cap (30 characters) is still retired (it used to
+    /// return nil), and so is one whose base contains the infix.
+    func testAppSessionsPastTheBaseCapAreRetired() throws {
+        let long = try XCTUnwrap(staleMobileSessionCleanupCommand(mobileSession: "my-project-dev-mobile-abcd1234"))
+        XCTAssertTrue(long.hasPrefix("sh -c 'M=my-project-dev-mobile-abcd1234;K=;"), long)
+        let nested = try XCTUnwrap(staleMobileSessionCleanupCommand(mobileSession: "a-mobile-b-mobile-Q"))
+        XCTAssertTrue(nested.hasPrefix("sh -c 'M=a-mobile-b-mobile-Q;K=;"), nested)
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: "work-mobile-" + String(repeating: "9", count: 17)))
+        XCTAssertNil(staleMobileSessionCleanupCommand(mobileSession: " work-mobile-Xy7Qk2Ma"))
     }
 
     func testNameRoundTripsThroughTheResumeRecord() throws {
