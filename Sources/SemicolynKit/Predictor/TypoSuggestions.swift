@@ -21,10 +21,8 @@ enum FuzzyPrefix {
     /// The search runs only when fewer than this many ordinary completions were found.
     static let triggerBelow = 3
     /// Hard cap on the one-edit prefixes examined per keystroke. Variants are taken
-    /// likeliest first (transposes, touching-key replacements, deletes, inserts, then
-    /// other replacements), so a word of up to 7 letters keeps every one of the first
-    /// four groups (at most 230 variants) and a longer one loses its last inserts
-    /// first.
+    /// likeliest first (highest factor, then transposes, replacements, deletes, inserts),
+    /// so a longer word loses its least plausible edits first.
     static let maxVariants = 256
     /// Shortest variant that is probed (a 2-letter prefix matches too much).
     static let minVariantLength = 3
@@ -38,30 +36,21 @@ enum FuzzyPrefix {
     /// Letters substituted and inserted.
     static let alphabet: [Character] = Array("abcdefghijklmnopqrstuvwxyz")
 
-    /// Priority of an edit kind: likeliest slips first, so a cap drops the least likely.
-    private static func rank(_ kind: EditKind) -> Int {
-        switch kind {
-        case .transposition: return 0
-        case .substitution(adjacent: true): return 1
-        case .deletion: return 2
-        case .insertion: return 3
-        case .substitution(adjacent: false): return 4
-        }
-    }
-
-    /// The one-edit prefixes of `typed` to probe: likeliest edits first, at most
-    /// ``maxVariants``, each at least ``minVariantLength`` long, never `typed` itself
+    /// The one-edit prefixes of `typed` to probe: likeliest edits first (factor desc,
+    /// learned key slips included, then ``EditKind/order``, then generation order), at
+    /// most ``maxVariants``, each at least ``minVariantLength`` long, never `typed` itself
     /// and never `typed` plus appended letters (an ordinary completion already covers
     /// those). Empty when `typed` is shorter than ``minTypedLength``.
-    static func variants(of typed: String) -> [EditVariant] {
+    static func variants(of typed: String, keySlips: KeySlips = .none) -> [EditVariant] {
         guard typed.count >= minTypedLength else { return [] }
         let lower = Array(typed.lowercased())
-        let all = editDistanceOneVariants(of: Array(typed), alphabet: alphabet)
+        let all = editDistanceOneVariants(of: Array(typed), alphabet: alphabet, keySlips: keySlips)
         let kept = all.enumerated().filter { _, variant in
             variant.text.count >= minVariantLength && !Array(variant.text.lowercased()).starts(with: lower)
         }
         let ordered = kept.sorted { a, b in
-            let (ra, rb) = (rank(a.element.kind), rank(b.element.kind))
+            if a.element.factor != b.element.factor { return a.element.factor > b.element.factor }
+            let (ra, rb) = (a.element.kind.order, b.element.kind.order)
             return ra != rb ? ra < rb : a.offset < b.offset
         }
         return ordered.prefix(maxVariants).map(\.element)
@@ -91,7 +80,7 @@ func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources,
             for variant in editDistanceOneVariants(of: Array(base), alphabet: tokenAlphabet) {
                 cost.variantsProbed += 1
                 guard let score = commands.toolScore(named: variant.text) else { continue }
-                offer(variant.text, w.correction * Double(score) / 255 * variant.kind.factor)
+                offer(variant.text, w.correction * Double(score) / 255 * variant.factor)
             }
         }
     }
@@ -103,7 +92,7 @@ func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources,
             let count = roundedUpCount(unigram.estimate(variant.text))
             guard count > 0 else { continue }
             offer(variant.text,
-                  w.correction * learnedTerm(count: count, saturation: w.learnedSaturation) * variant.kind.factor)
+                  w.correction * learnedTerm(count: count, saturation: w.learnedSaturation) * variant.factor)
         }
     }
     return out
@@ -132,7 +121,7 @@ func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSour
         let folded = text.lowercased()
         guard text != typed, !takenFolded.contains(folded), !folded.hasPrefix(lowerTyped),
               !sources.filter.excludes(text) else { return false }
-        best[text] = max(best[text] ?? 0, w.fuzzyPrefix * variant.kind.factor * term)
+        best[text] = max(best[text] ?? 0, w.fuzzyPrefix * variant.factor * term)
         return true
     }
     let learnedSource = sources.learned.unigram.learnedSource()

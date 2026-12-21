@@ -81,14 +81,14 @@ final class TypoSuggestionTests: XCTestCase {
     }
 
     func testToolTypoKeyboardWeighting() throws {
-        // `gtk` (i -> k touch) and `gui` (t -> u do not touch) are both one replacement away.
+        // `gtk` (i -> k touch) and `gui` (t -> u, 2.0 keys apart) are both one replacement away.
         let e = try engine(tools: [("git", 255), ("gtk", 200), ("gui", 100)])
         let s = chips(e, "gti")
         XCTAssertEqual(s.map(\.text), ["git", "gtk", "gui"])
         XCTAssertEqual(s[1].score, 0.7 * 200 / 255, accuracy: 1e-9)
         // `gui` is no whole-word correction here (the top two are `git` and `gtk`); it is
-        // the fuzzy-prefix chip: 0.35 * 0.8 (distant replacement) * 100/255.
-        XCTAssertEqual(s[2].score, 0.35 * 0.8 * 100 / 255, accuracy: 1e-9)
+        // the fuzzy-prefix chip: 0.35 * 0.4 (replacement 2.0 keys away) * 100/255.
+        XCTAssertEqual(s[2].score, 0.35 * 0.4 * 100 / 255, accuracy: 1e-9)
     }
 
     func testToolCorrectionPassesTheReadTimeFilter() throws {
@@ -118,10 +118,11 @@ final class TypoSuggestionTests: XCTestCase {
 
     func testLearnedCorrectionIsWeightedByCount() throws {
         let e = try engine(learned: [("rate", 2), ("cate", 2)])
-        // `tate`: r touches t, c does not.
+        // `tate`: r touches t, c is 2.06 keys away (factor 0.357).
         let s = chips(e, "tate")
         XCTAssertEqual(s.first { $0.text == "rate" }?.score ?? -1, 0.7 * learnedTerm(2), accuracy: 1e-9)
-        XCTAssertEqual(s.first { $0.text == "cate" }?.score ?? -1, 0.7 * learnedTerm(2) * 0.8, accuracy: 1e-9)
+        XCTAssertEqual(s.first { $0.text == "cate" }?.score ?? -1,
+                       0.7 * learnedTerm(2) * pow(0.4, 2 * (4.25.squareRoot() - 1.5)), accuracy: 1e-9)
     }
 
     func testAlreadyLearnedWordIsNotCorrected() throws {
@@ -201,8 +202,10 @@ final class FuzzyPrefixTests: XCTestCase {
     func testMissingAndExtraLettersAreFound() throws {
         let e = try engine(words: programs)
         XCTAssertEqual(e.suggestions(line: "prgra", lineOptedOut: false).first?.text, "program", "missing o")
-        XCTAssertEqual(e.suggestions(line: "prxgra", lineOptedOut: false).first?.text, "program",
-                       "o replaced by x (not touching: discounted but found)")
+        XCTAssertEqual(e.suggestions(line: "prjgra", lineOptedOut: false).first?.text, "program",
+                       "o replaced by j (1.8 keys away, not touching: discounted but found)")
+        XCTAssertEqual(e.suggestions(line: "prxgra", lineOptedOut: false), [],
+                       "o replaced by x (5.9 keys away, the 0.05 floor): sorted last and cut by the variant cap")
         XCTAssertEqual(e.suggestions(line: "proogra", lineOptedOut: false).first?.text, "program", "extra o")
     }
 
@@ -218,7 +221,8 @@ final class FuzzyPrefixTests: XCTestCase {
         let s = e.suggestions(line: "tat", lineOptedOut: false)
         XCTAssertEqual(s.map(\.text), ["rates", "cates"], "alphabetical order would put cates first")
         XCTAssertEqual(s[0].score, 0.35 * 100 / 255, accuracy: 1e-9)
-        XCTAssertEqual(s[1].score, 0.35 * 0.8 * 100 / 255, accuracy: 1e-9)
+        // t -> c: 2.06 keys apart, factor 0.4^(2 x 0.56).
+        XCTAssertEqual(s[1].score, 0.35 * pow(0.4, 2 * (4.25.squareRoot() - 1.5)) * 100 / 255, accuracy: 1e-9)
     }
 
     func testLearnedWordsAreFuzzyCompleted() throws {
@@ -284,12 +288,39 @@ final class FuzzyPrefixTests: XCTestCase {
         let kinds = variants.map(\.kind)
         // Transpositions first, all six of them.
         XCTAssertEqual(Array(kinds.prefix(6)), Array(repeating: EditKind.transposition, count: 6))
-        // No distant-key replacement before any insertion or deletion.
-        let firstDistant = kinds.firstIndex(of: .substitution(adjacent: false)) ?? kinds.count
-        let lastInsertion = kinds.lastIndex(of: .insertion) ?? -1
-        let lastDeletion = kinds.lastIndex(of: .deletion) ?? -1
-        XCTAssertGreaterThan(firstDistant, lastInsertion)
-        XCTAssertGreaterThan(firstDistant, lastDeletion)
+        // Factor never rises; among equal factors the kind order never goes back.
+        for (a, b) in zip(variants, variants.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(a.factor, b.factor, "\(a.text) before \(b.text)")
+            if a.factor == b.factor {
+                XCTAssertLessThanOrEqual(a.kind.order, b.kind.order, "\(a.text) before \(b.text)")
+            }
+        }
+        // No far edit before any near one.
+        let firstFar = kinds.firstIndex { !$0.isNear } ?? kinds.count
+        let lastNear = kinds.lastIndex { $0.isNear } ?? -1
+        XCTAssertGreaterThan(firstFar, lastNear)
+    }
+
+    func testFarExtraKeyRepairsSortBelowNearInsertions() throws {
+        // `abcd` (207 variants, under the cap): deleting `b` (neighbours a and c, nearest
+        // c at 2.0) is far (0.4).
+        let variants = FuzzyPrefix.variants(of: "abcd")
+        XCTAssertEqual(variants.count, 207)
+        let farDeletion = try XCTUnwrap(variants.firstIndex { $0.text == "acd" })
+        XCTAssertEqual(variants[farDeletion].kind, .deletion(factor: 0.4))
+        let lastInsertion = try XCTUnwrap(variants.lastIndex { $0.kind == .insertion })
+        XCTAssertGreaterThan(farDeletion, lastInsertion)
+    }
+
+    func testLearnedKeySlipMovesItsVariantFirst() throws {
+        let plain = FuzzyPrefix.variants(of: "dhat")
+        XCTAssertEqual(plain.first, EditVariant(text: "hdat", kind: .transposition), "control")
+        let slips = KeySlips(terms: [("w", "d", 1.0)])
+        let lifted = FuzzyPrefix.variants(of: "dhat", keySlips: slips)
+        let first = try XCTUnwrap(lifted.first)
+        XCTAssertEqual(first.text, "what")
+        XCTAssertEqual(first.factor, 1.25, accuracy: 1e-12)
+        XCTAssertEqual(Set(lifted.map(\.text)), Set(plain.map(\.text)), "reordered, never widened")
     }
 
     func testVariantsRespectLengthAndShapeRules() {

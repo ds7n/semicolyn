@@ -116,10 +116,13 @@ private struct Measurement {
 /// Search-cost instrumentation (Core): it must count exactly what the ranker looks up and
 /// scans, and it must never change a ranking.
 final class SearchCostBudgetTests: XCTestCase {
-    /// Captured from the ranker before `SearchCost` existed (base 848b830), on the same
-    /// lines, engine and learned store.
-    private static let preInstrumentationDigest: UInt64 = 0xe51a_2769_c2c0_cd03
-    private static let preInstrumentationChips = 13_253
+    /// The ranking on these lines, engine and learned store. First captured from the ranker
+    /// before `SearchCost` existed (base 848b830: `0xe51a_2769_c2c0_cd03`, 13,253 chips) and
+    /// matched by the instrumented ranker; re-pinned deliberately with the graded keyboard
+    /// factors (typo-model step 2), which change correction and fuzzy scores and the
+    /// fuzzy variant order. Any other change to it is a ranking change.
+    private static let goldenDigest: UInt64 = 0x77bb_c52d_a165_c60a
+    private static let goldenChips = 13_247
 
     /// Scenarios whose measured maximum is over the ceiling on the step-1 ranker (every
     /// probe count is under it): recorded in the implementation log, asserted from the
@@ -134,11 +137,11 @@ final class SearchCostBudgetTests: XCTestCase {
         "I asdfghjklasd",
     ]
 
-    func testInstrumentedRankerRanksExactlyAsBefore() throws {
+    func testRankingMatchesTheGoldenDigest() throws {
         let m = try Measurement.shared.get()
-        XCTAssertEqual(m.chips, Self.preInstrumentationChips)
-        XCTAssertEqual(m.digest, Self.preInstrumentationDigest,
-                       "a chip's text, kind or score differs from the uninstrumented ranker")
+        XCTAssertEqual(m.chips, Self.goldenChips)
+        XCTAssertEqual(m.digest, Self.goldenDigest,
+                       "a chip's text, kind or score differs from the pinned ranking")
     }
 
     func testScenariosWithinTheCeilingStayWithinIt() throws {

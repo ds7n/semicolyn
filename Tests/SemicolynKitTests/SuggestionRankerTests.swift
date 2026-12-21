@@ -108,10 +108,11 @@ final class SuggestionRankerTests: XCTestCase {
         for prev in ["a", "b", "c"] { e.record("GitHub", after: prev) }
         let s = e.suggestions(line: "gith", lineOptedOut: false)
         XCTAssertEqual(s.filter { $0.kind == .completion }.map(\.text), ["GitHub"])
-        // "git" is also the tool one deletion away from "gith": a correction at 0.7 * 255/255.
+        // "git" is also the tool one deletion away from "gith": the extra `h` sits beside `t`,
+        // 1.8 keys away (factor 0.574), so a correction at 0.7 * 255/255 * 0.574.
         XCTAssertEqual(s.map(\.text), ["git", "GitHub"])
         XCTAssertEqual(s[0].kind, .correction)
-        XCTAssertEqual(s[0].score, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(s[0].score, 0.7 * pow(0.4, 2 * (3.25.squareRoot() - 1.5)), accuracy: 1e-9)
         XCTAssertEqual(s[1].score, 2 / saturationLog, accuracy: 1e-9)
     }
 
