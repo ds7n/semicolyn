@@ -6,7 +6,7 @@ import XCTest
 final class ResumeCopyTests: XCTestCase {
     func testEveryFailureCauseGivesItsOwnReasonAndNamesTheHost() {
         let causes: [ResumeFailureCause] = [.noStoredSecret, .keyAccessRefused, .cannotResolveHost,
-                                            .serverSessionEnded(reason: nil)]
+                                            .serverSessionEnded(reason: nil), .savedStateUnreadable]
         var messages = Set<String>()
         for cause in causes {
             let card = resumeFailureCard(hostLabel: "prod", cause: cause, hadTmux: false)
@@ -38,6 +38,19 @@ final class ResumeCopyTests: XCTestCase {
         XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .serverSessionEnded(reason: "  "),
                                          hadTmux: false).message,
                        "The session on the server is no longer running.")
+        XCTAssertEqual(resumeFailureCard(hostLabel: "h", cause: .savedStateUnreadable, hadTmux: false).message,
+                       "Semicolyn couldn't read this session's saved details just now. It's still saved, so try again.")
+    }
+
+    // Causes that say nothing about the server keep the saved record, key and state, so
+    // Try Again can still state-resume; a server verdict or a missing key discards them.
+    func testOnlyServerVerdictsAndMissingKeysDiscardSavedState() {
+        XCTAssertTrue(resumeFailureKeepsSavedState(.keyAccessRefused))
+        XCTAssertTrue(resumeFailureKeepsSavedState(.cannotResolveHost))
+        XCTAssertTrue(resumeFailureKeepsSavedState(.savedStateUnreadable))
+        XCTAssertFalse(resumeFailureKeepsSavedState(.noStoredSecret))
+        XCTAssertFalse(resumeFailureKeepsSavedState(.serverSessionEnded(reason: nil)))
+        XCTAssertFalse(resumeFailureKeepsSavedState(.serverSessionEnded(reason: "Network exception: fake failure")))
     }
 
     func testStartFreshButtonIsHonestAboutTmux() {

@@ -14,7 +14,7 @@ semicolyn is an **iOS / iPadOS SSH + mosh terminal client built for touch**: ter
 ```
 ┌─ Swift (SemicolynKit) ─ platform-agnostic, Linux-tested ─┐   ┌─ Apple-only (macOS-gated) ─┐
 │  model · resolution · storage stack · tmux launch       │   │  SwiftUI · SwiftTerm        │
-│  gesture engine · tmux bindings · predictor engine      │   │  Keychain                   │
+│  gesture engine · tmux control · predictor engine       │   │  Keychain                   │
 └───────────────────────────┬─────────────────────────────┘   └──────────────┬─────────────┘
                             UniFFI XCFramework bridge ────────────────────────┘
 ┌───────────────────────────┴──────────────────────────┐
@@ -44,7 +44,7 @@ Every v1 subsystem has a locked internal design spec (not published in this repo
 
 **Connection & SSH**, `ssh-algorithms` (4-tier allowlist, PQC `mlkem768x25519` in Tier 1) · `host-key-trust` (TOFU + mismatch) · `ssh-cert-auth` · `chain-auth` (ProxyJump) · `pty-shell-channel` · `mosh-transport` (vendored `blinksh/mosh` → `Mosh.xcframework`, russh bootstrap → `MoshSession` bridge → SwiftTerm; M1-M4 shipped, on TestFlight; device feel-pass pending).
 
-**Terminal & tmux**: `terminal-emulator-scope` (`xterm-256color`, OSC policy, mouse modes) · `terminal-ux-additions` (font zoom, URL tap, cursor, scrollback, resize) · `terminal-feedback` (bell halo + haptic, never sound) · `degraded-mode` (tmux ≥3.0, raw-PTY fallback) · `context-detection` · `tmux-session` · `phase-3c-terminal-ux-integration`. tmux is plain tmux driven by gestures (`single-gesture-engine`, `tmux-private-gesture-bindings`); the earlier `tmux-control-*` control-mode (`-CC`) family is superseded (see the 2026-10-18 entry in [brainstorming-decisions.md](brainstorming-decisions.md)).
+**Terminal & tmux**: `terminal-emulator-scope` (`xterm-256color`, OSC policy, mouse modes) · `terminal-ux-additions` (font zoom, URL tap, cursor, scrollback, resize) · `terminal-feedback` (bell halo + haptic, never sound) · `degraded-mode` (tmux ≥3.2, raw-PTY fallback) · `context-detection` · `tmux-session` · `phase-3c-terminal-ux-integration`. tmux is plain tmux driven by gestures (`single-gesture-engine`): the app attaches straight to the named session, the same one a desktop uses, so both show the same current window, and every gesture is a tmux command sent over a separate `tmux -C attach -f no-output,ignore-size` control channel aimed at that session (see the 2026-12-20 entry in [brainstorming-decisions.md](brainstorming-decisions.md)). The earlier `tmux-control-*` control-mode (`-CC`) family is superseded (see the 2026-10-18 entry there).
 
 **Input, keybar & keyboard**, `keybar-customization` (layout / gesture ownership) · `function-keys` (Fn / caps-lock SM) · `external-keyboard`.
 

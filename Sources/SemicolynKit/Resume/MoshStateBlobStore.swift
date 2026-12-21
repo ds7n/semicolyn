@@ -26,6 +26,14 @@ public struct MoshStateBlobStore {
         try records.get(.moshState, id: sessionID, as: Data.self)
     }
 
+    /// The stored blob for a session, classified: `absent` (none saved), `corrupt` (saved
+    /// but can never be opened, so no resume can use it) or `unreadable` (saved, but the
+    /// read failed this time: the session may still be resumable, so it must not be
+    /// treated as having no saved state).
+    public func load(sessionID: UUID) -> SavedRead<Data> {
+        records.read(.moshState, id: sessionID, as: Data.self)
+    }
+
     /// Remove a session's blob (call after a successful resume: it is now stale).
     public func clear(sessionID: UUID) throws {
         try records.delete(.moshState, id: sessionID)

@@ -92,3 +92,49 @@ final class ResumeTmuxSessionNameTests: XCTestCase {
         XCTAssertNil(resumeTmuxSessionName("bad name;rm", controllerInstalled: true, installPending: false))
     }
 }
+
+/// A warm foreground re-homes only the screen's own session, by id.
+final class ForegroundResumeDecisionTests: XCTestCase {
+    private func rec(_ t: Transport, id: UUID = UUID()) -> ResumableSession {
+        ResumableSession(sessionID: id, hostID: UUID(), transport: t, host: "h", port: 1,
+                         tmuxSessionName: nil, lastConnectedAt: Date(timeIntervalSince1970: 0))
+    }
+
+    func testOwnMoshRecordWithSecretReattaches() {
+        let own = UUID()
+        let r = rec(.mosh, id: own)
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: own, record: r, secretPresent: true), .coldReattach(r))
+    }
+
+    // Adversarial: another screen's (or a newer) record is refused even with its secret.
+    func testAnotherSessionsRecordIsRefused() {
+        let r = rec(.mosh, id: UUID())
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: UUID(), record: r, secretPresent: true), .none)
+    }
+
+    func testNoRecordIsNone() {
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: UUID(), record: nil, secretPresent: true), .none)
+    }
+
+    func testOwnMoshRecordWithoutSecretIsNone() {
+        let own = UUID()
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: own, record: rec(.mosh, id: own), secretPresent: false),
+                       .none)
+    }
+
+    // A raw SSH record never re-homes on a foreground (it resumes by prompting at launch).
+    func testOwnRawRecordIsNone() {
+        let own = UUID()
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: own, record: rec(.ssh, id: own), secretPresent: true),
+                       .none)
+    }
+
+    func testOwnRetiredRecordIsNone() throws {
+        let own = UUID()
+        let json = String(decoding: try JSONEncoder().encode(rec(.mosh, id: own)), as: UTF8.self)
+            .replacingOccurrences(of: #""transport":"mosh""#, with: #""transport":"et""#)
+        let retired = try JSONDecoder().decode(ResumableSession.self, from: Data(json.utf8))
+        XCTAssertTrue(retired.isRetired)
+        XCTAssertEqual(foregroundResumeDecision(ownSessionID: own, record: retired, secretPresent: true), .none)
+    }
+}

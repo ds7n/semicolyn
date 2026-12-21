@@ -25,8 +25,14 @@ final class TmuxSessionNameTests: XCTestCase {
     func testRejectsControlChar() { XCTAssertFalse(isValidTmuxSessionName("a\u{0007}b")) }
     func testRejectsSlash() { XCTAssertFalse(isValidTmuxSessionName("a/b")) }
     func testRejectsLeadingTrailingSpaceButValidCore() {
-        // "  work  " trims to a valid "work" → valid (editor trims on save).
-        XCTAssertTrue(isValidTmuxSessionName("  work  "))
+        // The validator no longer trims: what passes is exactly what a builder
+        // interpolates (`S= reboot;...` must be impossible). The editor and resolution
+        // trim before validating (see the override and normalize tests below).
+        XCTAssertFalse(isValidTmuxSessionName("  work  "))
+        XCTAssertFalse(isValidTmuxSessionName(" reboot"))    // leading only
+        XCTAssertFalse(isValidTmuxSessionName("work "))      // trailing only
+        XCTAssertFalse(isValidTmuxSessionName("\twork"))     // a tab
+        XCTAssertTrue(isValidTmuxSessionName("work"))        // the same core, untrimmed
     }
 
     // Length cap (BVA around maxTmuxSessionNameLength = 29)
@@ -35,9 +41,13 @@ final class TmuxSessionNameTests: XCTestCase {
     func testAcceptsTwentyNineCharacters() { XCTAssertTrue(isValidTmuxSessionName(String(repeating: "a", count: 29))) }
     func testRejectsThirtyCharacters() { XCTAssertFalse(isValidTmuxSessionName(String(repeating: "a", count: 30))) }
     func testRejectsVeryLongName() { XCTAssertFalse(isValidTmuxSessionName(String(repeating: "a", count: 500))) }
-    func testCapCountsTrimmedName() {
-        // Surrounding spaces are trimmed before the cap: 29 characters padded is valid.
-        XCTAssertTrue(isValidTmuxSessionName("  " + String(repeating: "a", count: 29) + "  "))
+    func testPaddedNameIsRejectedButItsTrimmedFormCountsForTheCap() {
+        // No trimming in the validator: padded is invalid even when the core fits; the
+        // normalized (trimmed) form is what the cap is checked against.
+        let padded = "  " + String(repeating: "a", count: 29) + "  "
+        XCTAssertFalse(isValidTmuxSessionName(padded))
+        XCTAssertEqual(normalizedTmuxSessionName(padded).map(isValidTmuxSessionName), true)
+        XCTAssertEqual(normalizedTmuxSessionName("  " + String(repeating: "a", count: 30) + "  ").map(isValidTmuxSessionName), false)
     }
 
     // Editor override check: unset/blank inherits (no error); set-but-invalid is an error.
@@ -55,6 +65,25 @@ final class TmuxSessionNameTests: XCTestCase {
         XCTAssertTrue(isInvalidTmuxSessionNameOverride("a.b"))
         XCTAssertTrue(isInvalidTmuxSessionNameOverride("a b"))
         XCTAssertTrue(isInvalidTmuxSessionNameOverride("a;rm -rf"))
+    }
+
+    // The editor trims what the user typed before judging it (resolution trims too), so
+    // surrounding spaces stay harmless there even though the validator rejects them.
+    func testOverrideWithSurroundingSpacesIsNotInvalid() {
+        XCTAssertFalse(isInvalidTmuxSessionNameOverride("  work  "))
+        XCTAssertFalse(isInvalidTmuxSessionNameOverride(" reboot"))
+        XCTAssertFalse(isInvalidTmuxSessionNameOverride("  " + String(repeating: "a", count: 29) + "  "))  // core at max
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride("  " + String(repeating: "a", count: 30) + "  "))   // core max + 1
+        XCTAssertTrue(isInvalidTmuxSessionNameOverride("  a.b  "))                                         // bad core
+    }
+
+    func testResolvedNameFromAPaddedOverrideIsTrimmedAndValid() {
+        // Qualified: Foundation's `Host` is in scope transitively on Linux.
+        var h = SemicolynKit.Host(id: UUID(), label: "l", hostName: "h")
+        h.semicolyn = .explicit(SemicolynConfig(tmux: TmuxConfig(sessionName: "  work  ")))
+        let resolved = resolveTmuxSessionName(host: h, defaults: Defaults())
+        XCTAssertEqual(resolved, "work")
+        XCTAssertTrue(isValidTmuxSessionName(resolved))
     }
 
     func testBuiltinDefaultIsSemicolyn() { XCTAssertEqual(builtInTmuxSessionName, "semicolyn") }

@@ -86,24 +86,23 @@ final class MoshStateCleanupTests: XCTestCase {
         XCTAssertEqual(try records.ids(.moshState), [])
     }
 
-    // Adversarial: a session record that can't be opened makes pruning fail, but the
-    // sweep still runs: the orphan goes, that session's own snapshot stays, and the
-    // pruning error still surfaces.
-    func testSweepRunsWhenPruningFails() throws {
+    // Adversarial: a session record that can't be opened (another key) no longer makes
+    // pruning fail: it is pruned with its own snapshot, the orphan is swept, and nothing
+    // throws. (The sweep-despite-a-failed-prune case: ResumeSavedReadTests.)
+    func testUnopenableSessionIsPrunedWithItsSnapshot() throws {
         let backend = InMemoryBlobStore()
         records = EncryptedRecordStore(backend: backend, key: SymmetricKey(size: .bits256))
         mosh = MoshStateBlobStore(records: records)
         let foreign = EncryptedRecordStore(backend: backend, key: SymmetricKey(size: .bits256))
-        let unreadable = session(host: liveHost)
-        try foreign.put(unreadable, type: .resumableSession, id: unreadable.sessionID)
-        try mosh.put(Data([0x1]), sessionID: unreadable.sessionID)
+        let unopenable = session(host: liveHost)
+        try foreign.put(unopenable, type: .resumableSession, id: unopenable.sessionID)
+        try mosh.put(Data([0x1]), sessionID: unopenable.sessionID)
         let orphan = UUID()
         try mosh.put(Data([0x2]), sessionID: orphan)
 
-        XCTAssertThrowsError(try makeStore().reconcile()) { error in
-            XCTAssertEqual(error as? RecordEnvelopeError, .decryptionFailed)
-        }
-        XCTAssertEqual(try records.ids(.moshState), [unreadable.sessionID])
+        XCTAssertEqual(try makeStore().reconcile(), [unopenable.sessionID])
+        XCTAssertEqual(try records.ids(.moshState), [])
+        XCTAssertEqual(try records.ids(.resumableSession), [])
     }
 
     // Excluding a type creates its directory (so files written later land inside it)

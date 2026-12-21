@@ -644,6 +644,20 @@ The rows above are kept as written (this log is locked). This entry overrides th
 | Launch length | The typed (Mosh) launch stays under the 1024-byte MAX_CANON line: the bindings use tmux's short command aliases (`splitw`, `next`, `prev`, ...), and the printf format is stored once (`F`). When the full attach does not fit it steps down: the restore alone (a window closed since then opens on the lowest window), then the current window alone, then neither (names over 24 characters). SSH runs the launch as its exec command and always uses the full attach. |
 | Side effects | Accepted: `tmux ls` on the desktop shows the app's session while it is attached; a bare `tmux attach` or an abbreviated `tmux a -t <prefix>` may pick it; the app's status line shows its session's name; session hooks fire for it; and a remembered window that is gone shows tmux's brief "can't find window" message. |
 
+### One shared tmux session (2026-12-20)
+
+The grouped app session entry above and the "Minimum tmux" rows (3.0) are kept as written (this log is locked). This entry overrides them.
+
+| Topic | Decision |
+|---|---|
+| Attach | The app attaches to the named session itself (`new -A -s <session>`: attach to it, or create it and attach), the same session a desktop uses. The phone and the desktop show the same current window: switching windows on either moves the other. `-A` looks the name up exactly, so `work` never lands on `work2`. No session of its own, no session group. |
+| Gestures | Every gesture is a tmux command on the control channel (`tmux -C attach -f no-output,ignore-size -t =<session>` on its own SSH exec channel), aimed at the session by exact name (`=<session>:`). The channel is ready once its probe and the session's id have answered. |
+| Titles | `set-titles` and the compact `@14 zsh` / `@14+vim` format go on the named session (`set -t =<session>:`, never `-g`), so the learning pause works as before. A desktop attached to that session gets the same titles. |
+| Removed | The app's own grouped session (`<session>-mobile-<id>`), returning to the last window shown, the status-bar name rewrite, finding the app's session after a cold resume, and retiring app sessions (and their mosh-servers) left behind. Sessions named `<session>-mobile-<id>` from earlier builds stay on the host until removed by hand (`tmux kill-session -t =<name>`). |
+| Resume records | Records saved by those builds still load; the app session name in them is ignored. A Mosh resume of one rejoins its mosh-server, whose tmux client is still on the old app session, while gestures drive the named session; the next fresh connect attaches to the named session. |
+| Minimum tmux | **3.2** (was 3.0): the control channel's `attach -f` arrived in 3.2. Below it the app gives a plain terminal. |
+| Launch length | One tmux client spawn. The typed (Mosh) launch is 236 bytes plus the session name, far under the 1024-byte MAX_CANON line. |
+
 ---
 
 ## Deferred / for future conversation

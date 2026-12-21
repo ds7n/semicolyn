@@ -48,14 +48,14 @@ final class KeyboardTmuxActionTests: XCTestCase {
         XCTAssertEqual(TmuxAction.splitVertical.controlCommand(session: "s"), "split-window -v -t =s:")
     }
 
-    /// The exact command each mapped shortcut sends (aimed at the app's session).
+    /// The exact command each mapped shortcut sends (aimed at the app's tmux session).
     func testMappedShortcutsSendExactCommands() {
-        XCTAssertEqual(action("t")?.controlCommand(session: "w-mobile-1"), "new-window -t =w-mobile-1:")
-        XCTAssertEqual(action("]", shift: true)?.controlCommand(session: "w-mobile-1"), "next-window -t =w-mobile-1")
-        XCTAssertEqual(action("[", shift: true)?.controlCommand(session: "w-mobile-1"), "previous-window -t =w-mobile-1")
-        XCTAssertEqual(action("]")?.controlCommand(session: "w-mobile-1"), "select-pane -t =w-mobile-1:.+")
-        XCTAssertEqual(action("d")?.controlCommand(session: "w-mobile-1"), "split-window -h -t =w-mobile-1:")
-        XCTAssertEqual(action("-")?.controlCommand(session: "w-mobile-1"), "split-window -v -t =w-mobile-1:")
+        XCTAssertEqual(action("t")?.controlCommand(session: "work"), "new-window -t =work:")
+        XCTAssertEqual(action("]", shift: true)?.controlCommand(session: "work"), "next-window -t =work")
+        XCTAssertEqual(action("[", shift: true)?.controlCommand(session: "work"), "previous-window -t =work")
+        XCTAssertEqual(action("]")?.controlCommand(session: "work"), "select-pane -t =work:.+")
+        XCTAssertEqual(action("d")?.controlCommand(session: "work"), "split-window -h -t =work:")
+        XCTAssertEqual(action("-")?.controlCommand(session: "work"), "split-window -v -t =work:")
     }
 
     // MARK: - Every tmux shortcut in the catalog has an action

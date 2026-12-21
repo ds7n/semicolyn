@@ -56,10 +56,11 @@ public struct EncryptedRecordStore {
         try backend.deleteBlob(type: type.rawValue, id: id)
     }
 
-    /// The ids of every record of `type`, without decrypting them, so a cleanup can
-    /// find (and delete) records even when one can't be opened.
+    /// The ids of every record of `type`, without reading or decrypting them, so a
+    /// cleanup can find (and delete) records even when one can't be opened, and never
+    /// mistakes one that can't be read right now for missing.
     public func ids(_ type: RecordType) throws -> [UUID] {
-        try backend.listBlobs(type: type.rawValue).map(\.id)
+        try backend.listIDs(type: type.rawValue)
     }
 
     /// Every decrypted record of `type`. **Fail-closed:** if any one blob cannot

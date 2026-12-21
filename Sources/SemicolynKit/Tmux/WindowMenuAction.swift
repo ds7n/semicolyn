@@ -3,7 +3,7 @@
 
 /// A pane/window action from the keybar dpad long-press menu. The App
 /// (`PlainTmuxController.onWindowAction`) maps each case to a `TmuxAction` and sends its
-/// control command, which acts on the app session's active pane.
+/// control command, which acts on the tmux session's active pane.
 public enum WindowMenuAction: CaseIterable, Sendable {
     case splitHorizontal   // pane to the right
     case splitVertical     // pane below

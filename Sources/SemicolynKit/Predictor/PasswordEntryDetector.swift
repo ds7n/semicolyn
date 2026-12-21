@@ -324,6 +324,40 @@ public struct PasswordEntryDetector: Sendable {
         return CommitVerdict(learn: learn, reason: .bytes)
     }
 
+    /// Why keystroke logging must redact the line being typed now (the
+    /// `reason=password-line` marker), or nil when nothing suggests a secret.
+    public enum RedactionReason: String, Equatable, Sendable {
+        /// A password, passphrase, PIN or code prompt preceded the line or arrived
+        /// while it was typed (the same prompt rule the learn gate uses).
+        case prompt
+        /// The keystrokes already checked against the screen were mostly not echoed
+        /// (hidden, or replaced by a mask such as `*`).
+        case hiddenEcho
+    }
+
+    /// Whether the line being typed looks like a secret entry, for keystroke-content
+    /// logging only. Separate from the learn gate on purpose: learning fails closed
+    /// (an unconfirmed line is not learned, which includes every line on the alternate
+    /// screen, so every line under tmux or Mosh), and "not confirmed" says nothing about
+    /// whether a line is a password. Redaction needs positive evidence instead:
+    /// - `.prompt`: the prompt rule (`committedLineVerdict` `.prompt`), and
+    /// - `.hiddenEcho`: with the screen oracle, at least one keystroke of this line was
+    ///   checked and no strict majority of them showed up as typed; without an oracle,
+    ///   at least two typed characters have not come back in output (one may still be
+    ///   in flight).
+    /// A line with no evidence yet (its first keystroke, nothing checked so far) is not
+    /// redacted. Reading this before a keystroke's own `noteInput` is fine: neither
+    /// signal depends on the keystroke being logged (it can't have echoed yet), and an
+    /// Enter is judged with the line it ends.
+    public func currentLineRedaction() -> RedactionReason? {
+        if promptSuppressedThisLine || tailLooksLikePasswordPrompt() { return .prompt }
+        if oracle != nil {
+            guard oracleClassifiedThisLine > 0 else { return nil }
+            return oracleEchoedThisLine * 2 > oracleClassifiedThisLine ? nil : .hiddenEcho
+        }
+        return echoedThisLine + 1 < typedThisLine ? .hiddenEcho : nil
+    }
+
     /// Reset per-line state after a commit (Enter) or a context break (ESC /
     /// control that clears the line). Re-evaluates whether the CURRENT output tail
     /// looks like a password prompt, so the next line inherits that suppression.
