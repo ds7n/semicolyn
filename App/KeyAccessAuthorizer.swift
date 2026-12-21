@@ -19,6 +19,13 @@ final class KeyAccessAuthorizer {
     private var gate = KeyAccessGate()
     private var observers: [NSObjectProtocol] = []
     private var backgroundedAt: Date?
+    /// The Face ID / passcode prompts this class has on screen (`verifyOwner`).
+    private var raisedPrompts = AppRaisedPromptCounter()
+
+    /// True while a Face ID / Touch ID / passcode prompt this app raised is on screen.
+    /// iOS makes the app `.inactive` for it; that is not the user leaving, so a live Mosh
+    /// session is not suspended for it (`moshPhaseAction`).
+    var isPromptActive: Bool { raisedPrompts.isActive }
 
     private init() {
         let center = NotificationCenter.default
@@ -85,7 +92,9 @@ final class KeyAccessAuthorizer {
             throw code == .passcodeNotSet ? KeyAccessError.unavailable(identityName: identityName)
                                           : KeyAccessError.failed(identityName: identityName)
         }
+        raisedPrompts.begin()
         let result = await Self.evaluate(context, reason: reason, identityName: identityName)
+        raisedPrompts.end()
         DebugLog.shared.log(.connect, "keyAccess: prompt -> \(result)")
         try result.get()
     }

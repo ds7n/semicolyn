@@ -155,7 +155,19 @@ pub struct ShellExit {
     pub signal: Option<String>,
     /// Transport/protocol error message, when the channel failed.
     pub error: Option<String>,
+    /// The last `STDERR_TAIL_BYTES` bytes the remote command wrote to stderr (lossy
+    /// UTF-8), for a raw exec only (`Connection::open_exec_raw`); `None` when it wrote
+    /// none, and always `None` for PTY channels, whose output already carries stderr.
+    /// Kept apart from `on_output` so a line protocol on stdout is never corrupted; for
+    /// the close log (e.g. why `tmux -C attach` exited). Server text: untrusted.
+    pub stderr_tail: Option<String>,
 }
+
+/// How many trailing stderr bytes a raw exec keeps for `ShellExit::stderr_tail`.
+pub const STDERR_TAIL_BYTES: usize = 2048;
+
+/// `ShellExit::error` when the server refused a raw exec's command request.
+pub const EXEC_REFUSED: &str = "exec request refused by the server";
 
 /// The most keyboard-interactive rounds one attempt may run.
 const KEYBOARD_INTERACTIVE_MAX_ROUNDS: usize = 10;
@@ -901,9 +913,13 @@ impl Connection {
     /// `output`. For machine-read protocols such as `tmux -C` control mode, where
     /// a PTY would echo input and rewrite line endings.
     ///
-    /// stderr is discarded (never mixed into stdout, which would corrupt a
-    /// line protocol); the exit status still arrives via `on_closed`.
-    /// `ShellSession::resize` has no PTY to resize and is ignored by the server.
+    /// stderr never reaches `on_output` (mixed into stdout it would corrupt a line
+    /// protocol): its last `STDERR_TAIL_BYTES` bytes come back in
+    /// `ShellExit::stderr_tail` with the exit status, via `on_closed`. A server that
+    /// refuses the command request ends the session at once (`on_closed` with
+    /// `error` = `EXEC_REFUSED`) instead of leaving an open channel that never
+    /// answers. `ShellSession::resize` has no PTY to resize and is ignored by the
+    /// server.
     pub async fn open_exec_raw(
         &self,
         command: String,
@@ -915,7 +931,7 @@ impl Connection {
         };
         channel.exec(true, command.into_bytes()).await?;
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
-        tokio::spawn(pump_with(channel, cmd_rx, output, StderrPolicy::Discard));
+        tokio::spawn(pump_with(channel, cmd_rx, output, ChannelKind::RawExec));
         Ok(Arc::new(ShellSession { cmd_tx }))
     }
 
@@ -1046,46 +1062,119 @@ async fn pump(
     cmd_rx: tokio::sync::mpsc::Receiver<ShellCommand>,
     output: Arc<dyn ShellOutput>,
 ) {
-    pump_with(channel, cmd_rx, output, StderrPolicy::Merge).await;
+    pump_with(channel, cmd_rx, output, ChannelKind::Pty).await;
 }
 
-/// What the pump does with the channel's extended (stderr) data.
+/// The kind of channel a pump drives: it decides what happens to stderr and to a
+/// refused request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum StderrPolicy {
-    /// Deliver stderr through `on_output` with stdout (PTY sessions: the PTY
-    /// merges them anyway).
-    Merge,
-    /// Drop stderr (raw exec carrying a line protocol on stdout).
-    Discard,
+enum ChannelKind {
+    /// A PTY shell or exec: stderr goes through `on_output` with stdout (the PTY
+    /// merges them anyway), and request replies are not acted on.
+    Pty,
+    /// A raw exec carrying a line protocol on stdout: stderr is kept apart as a
+    /// bounded tail (`ShellExit::stderr_tail`), and a `Failure` reply, which can
+    /// only answer the channel's one want-reply request (the exec), ends it.
+    RawExec,
 }
 
-/// `pump` with an explicit stderr policy.
+/// What the pump does with one channel message.
+#[derive(Debug, PartialEq, Eq)]
+enum MsgAction {
+    /// Deliver through `on_output`.
+    Output(Vec<u8>),
+    /// Append to the stderr tail; never `on_output`.
+    StderrTail(Vec<u8>),
+    ExitStatus(u32),
+    ExitSignal(String),
+    /// The channel ended (EOF or close).
+    End,
+    /// The server refused the raw exec's command request: nothing will run.
+    ExecRefused,
+    /// Nothing to do (window adjusts, request successes, ...).
+    Ignore,
+}
+
+/// What `msg` means on a `kind` channel.
+fn classify_msg(kind: ChannelKind, msg: russh::ChannelMsg) -> MsgAction {
+    use russh::ChannelMsg as M;
+    match msg {
+        M::Data { data } => MsgAction::Output(data.to_vec()),
+        M::ExtendedData { data, .. } => match kind {
+            ChannelKind::Pty => MsgAction::Output(data.to_vec()),
+            ChannelKind::RawExec => MsgAction::StderrTail(data.to_vec()),
+        },
+        M::ExitStatus { exit_status } => MsgAction::ExitStatus(exit_status),
+        M::ExitSignal { signal_name, .. } => MsgAction::ExitSignal(format!("{signal_name:?}")),
+        M::Eof | M::Close => MsgAction::End,
+        M::Failure if kind == ChannelKind::RawExec => MsgAction::ExecRefused,
+        _ => MsgAction::Ignore,
+    }
+}
+
+/// How the channel is ending, as the pump learns it.
+#[derive(Default)]
+struct PumpState {
+    exit: ShellExit,
+    stderr_tail: Vec<u8>,
+}
+
+impl PumpState {
+    /// Applies one message's action; true when it ends the channel (`End`).
+    /// `ExecRefused` is the caller's to act on (it must close the channel), so it is
+    /// ignored here, as it is while draining a channel that is already ending.
+    fn apply(&mut self, action: MsgAction, output: &dyn ShellOutput) -> bool {
+        match action {
+            MsgAction::Output(data) => output.on_output(data),
+            MsgAction::StderrTail(data) => {
+                push_tail(&mut self.stderr_tail, &data, STDERR_TAIL_BYTES)
+            }
+            MsgAction::ExitStatus(status) => self.exit.exit_status = Some(status),
+            MsgAction::ExitSignal(signal) => self.exit.signal = Some(signal),
+            MsgAction::End => return true,
+            MsgAction::ExecRefused | MsgAction::Ignore => {}
+        }
+        false
+    }
+
+    /// The `ShellExit` to report, with the stderr tail as (lossy) text.
+    fn finish(mut self) -> ShellExit {
+        if !self.stderr_tail.is_empty() {
+            self.exit.stderr_tail = Some(String::from_utf8_lossy(&self.stderr_tail).into_owned());
+        }
+        self.exit
+    }
+}
+
+/// Appends `data` to `tail`, keeping only its last `cap` bytes.
+fn push_tail(tail: &mut Vec<u8>, data: &[u8], cap: usize) {
+    if data.len() >= cap {
+        tail.clear();
+        tail.extend_from_slice(&data[data.len() - cap..]);
+        return;
+    }
+    tail.extend_from_slice(data);
+    if tail.len() > cap {
+        let excess = tail.len() - cap;
+        tail.drain(..excess);
+    }
+}
+
+/// `pump` for a channel of `kind`.
 async fn pump_with(
     mut channel: russh::Channel<russh::client::Msg>,
     mut cmd_rx: tokio::sync::mpsc::Receiver<ShellCommand>,
     output: Arc<dyn ShellOutput>,
-    stderr: StderrPolicy,
+    kind: ChannelKind,
 ) {
-    use russh::ChannelMsg as M;
-    let deliver_ext = stderr == StderrPolicy::Merge;
-    let mut exit = ShellExit::default();
+    let mut state = PumpState::default();
     loop {
         tokio::select! {
             // `wait()` is cancel-safe (it awaits an mpsc recv): if the cmd arm
             // wins this select, dropping this future loses no buffered message,
             // the next `wait()` re-reads it.
-            msg = channel.wait() => match msg {
-                Some(M::Data { data }) => output.on_output(data.to_vec()),
-                Some(M::ExtendedData { data, .. }) => {
-                    if deliver_ext {
-                        output.on_output(data.to_vec());
-                    }
-                }
-                Some(M::ExitStatus { exit_status }) => exit.exit_status = Some(exit_status),
-                Some(M::ExitSignal { signal_name, .. }) => {
-                    exit.signal = Some(format!("{signal_name:?}"));
-                }
-                Some(M::Eof) | Some(M::Close) | None => {
+            msg = channel.wait() => match msg.map_or(MsgAction::End, |m| classify_msg(kind, m)) {
+                MsgAction::End => {
                     // Drain any messages already buffered alongside or just
                     // before the terminator (e.g. ExitStatus). Safe to loop
                     // without a timeout: we already observed a terminating
@@ -1093,37 +1182,34 @@ async fn pump_with(
                     // messages and then another Eof/Close/None, guaranteeing
                     // termination.
                     while let Some(msg) = channel.wait().await {
-                        match msg {
-                            M::ExitStatus { exit_status } => {
-                                exit.exit_status = Some(exit_status);
-                            }
-                            M::ExitSignal { signal_name, .. } => {
-                                exit.signal = Some(format!("{signal_name:?}"));
-                            }
-                            M::Data { data } => output.on_output(data.to_vec()),
-                            M::ExtendedData { data, .. } => {
-                                if deliver_ext {
-                                    output.on_output(data.to_vec());
-                                }
-                            }
-                            M::Eof | M::Close => break,
-                            _ => {}
+                        if state.apply(classify_msg(kind, msg), &*output) {
+                            break;
                         }
                     }
                     break;
                 }
-                Some(_) => {} // WindowAdjusted / Success / Failure / etc.
+                MsgAction::ExecRefused => {
+                    // The command never started, so nothing would ever answer or
+                    // close this channel: end it now.
+                    state.exit.error = Some(EXEC_REFUSED.into());
+                    let _ = channel.eof().await;
+                    let _ = channel.close().await;
+                    break;
+                }
+                action => {
+                    state.apply(action, &*output);
+                }
             },
             cmd = cmd_rx.recv() => match cmd {
                 Some(ShellCommand::Write(bytes)) => {
                     if let Err(e) = channel.data_bytes(bytes).await {
-                        exit.error = Some(e.to_string());
+                        state.exit.error = Some(e.to_string());
                         break;
                     }
                 }
                 Some(ShellCommand::Resize(cols, rows)) => {
                     if let Err(e) = channel.window_change(cols, rows, 0, 0).await {
-                        exit.error = Some(e.to_string());
+                        state.exit.error = Some(e.to_string());
                         break;
                     }
                 }
@@ -1137,19 +1223,8 @@ async fn pump_with(
                     while let Ok(Some(msg)) =
                         tokio::time::timeout(CLOSE_DRAIN, channel.wait()).await
                     {
-                        match msg {
-                            M::Data { data } => output.on_output(data.to_vec()),
-                            M::ExtendedData { data, .. } => {
-                                if deliver_ext {
-                                    output.on_output(data.to_vec());
-                                }
-                            }
-                            M::ExitStatus { exit_status } => exit.exit_status = Some(exit_status),
-                            M::ExitSignal { signal_name, .. } => {
-                                exit.signal = Some(format!("{signal_name:?}"));
-                            }
-                            M::Eof | M::Close => break,
-                            _ => {}
+                        if state.apply(classify_msg(kind, msg), &*output) {
+                            break;
                         }
                     }
                     break;
@@ -1157,7 +1232,7 @@ async fn pump_with(
             },
         }
     }
-    output.on_closed(exit);
+    output.on_closed(state.finish());
 }
 
 /// The pieces `prepare` hands back: the client config and event handler, plus
@@ -2287,5 +2362,176 @@ mod tests {
     #[test]
     fn fit_answers_truncates_a_long_list() {
         assert_eq!(fit_answers(vec!["a".into(), "b".into()], 1), vec!["a"]);
+    }
+
+    // --- push_tail: the raw exec's bounded stderr tail (BVA on the cap) ---------
+
+    #[test]
+    fn push_tail_below_the_cap_keeps_everything_in_order() {
+        let mut tail = Vec::new();
+        push_tail(&mut tail, b"ab", 4);
+        push_tail(&mut tail, b"c", 4);
+        assert_eq!(tail, b"abc");
+    }
+
+    #[test]
+    fn push_tail_exactly_at_the_cap_keeps_everything() {
+        let mut tail = b"ab".to_vec();
+        push_tail(&mut tail, b"cd", 4);
+        assert_eq!(tail, b"abcd");
+    }
+
+    #[test]
+    fn push_tail_one_past_the_cap_drops_the_oldest_byte() {
+        let mut tail = b"abcd".to_vec();
+        push_tail(&mut tail, b"e", 4);
+        assert_eq!(tail, b"bcde");
+    }
+
+    #[test]
+    fn push_tail_chunk_of_exactly_the_cap_replaces_the_tail() {
+        let mut tail = b"xy".to_vec();
+        push_tail(&mut tail, b"abcd", 4);
+        assert_eq!(tail, b"abcd");
+    }
+
+    #[test]
+    fn push_tail_chunk_longer_than_the_cap_keeps_its_last_bytes() {
+        let mut tail = b"xy".to_vec();
+        push_tail(&mut tail, b"abcdef", 4);
+        assert_eq!(tail, b"cdef");
+    }
+
+    // --- classify_msg: stderr apart and a refused exec on raw channels ---------
+
+    #[test]
+    fn raw_exec_stderr_goes_to_the_tail_not_the_output() {
+        let msg = russh::ChannelMsg::ExtendedData {
+            data: b"usage: attach-session".to_vec().into(),
+            ext: 1,
+        };
+        assert_eq!(
+            classify_msg(ChannelKind::RawExec, msg),
+            MsgAction::StderrTail(b"usage: attach-session".to_vec())
+        );
+    }
+
+    #[test]
+    fn pty_stderr_is_still_output() {
+        let msg = russh::ChannelMsg::ExtendedData {
+            data: b"err".to_vec().into(),
+            ext: 1,
+        };
+        assert_eq!(
+            classify_msg(ChannelKind::Pty, msg),
+            MsgAction::Output(b"err".to_vec())
+        );
+    }
+
+    #[test]
+    fn stdout_is_output_on_both_kinds() {
+        for kind in [ChannelKind::Pty, ChannelKind::RawExec] {
+            let msg = russh::ChannelMsg::Data {
+                data: b"%begin 1 2 1".to_vec().into(),
+            };
+            assert_eq!(
+                classify_msg(kind, msg),
+                MsgAction::Output(b"%begin 1 2 1".to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn a_failure_reply_on_a_raw_exec_means_the_exec_was_refused() {
+        assert_eq!(
+            classify_msg(ChannelKind::RawExec, russh::ChannelMsg::Failure),
+            MsgAction::ExecRefused
+        );
+    }
+
+    #[test]
+    fn a_failure_reply_on_a_pty_channel_is_not_acted_on() {
+        // A PTY channel sends two want-reply requests (pty-req, then shell/exec), so a
+        // Failure there does not say the command never started.
+        assert_eq!(
+            classify_msg(ChannelKind::Pty, russh::ChannelMsg::Failure),
+            MsgAction::Ignore
+        );
+    }
+
+    #[test]
+    fn a_success_reply_on_a_raw_exec_is_ignored() {
+        assert_eq!(
+            classify_msg(ChannelKind::RawExec, russh::ChannelMsg::Success),
+            MsgAction::Ignore
+        );
+    }
+
+    #[test]
+    fn eof_close_and_exit_status_classify_the_same_on_both_kinds() {
+        for kind in [ChannelKind::Pty, ChannelKind::RawExec] {
+            assert_eq!(classify_msg(kind, russh::ChannelMsg::Eof), MsgAction::End);
+            assert_eq!(classify_msg(kind, russh::ChannelMsg::Close), MsgAction::End);
+            assert_eq!(
+                classify_msg(kind, russh::ChannelMsg::ExitStatus { exit_status: 1 }),
+                MsgAction::ExitStatus(1)
+            );
+        }
+    }
+
+    // --- PumpState: what `on_closed` reports ---------------------------------
+
+    /// Records `on_output` chunks so a test can prove stderr never reaches it.
+    #[derive(Default)]
+    struct OutputLog(std::sync::Mutex<Vec<Vec<u8>>>);
+    impl ShellOutput for OutputLog {
+        fn on_output(&self, data: Vec<u8>) {
+            self.0.lock().unwrap().push(data);
+        }
+        fn on_closed(&self, _exit: ShellExit) {}
+    }
+
+    #[test]
+    fn stderr_tail_is_reported_apart_from_the_output() {
+        let out = OutputLog::default();
+        let mut state = PumpState::default();
+        assert!(!state.apply(MsgAction::Output(b"out\n".to_vec()), &out));
+        assert!(!state.apply(MsgAction::StderrTail(b"usage: ".to_vec()), &out));
+        assert!(!state.apply(MsgAction::StderrTail(b"attach-session\n".to_vec()), &out));
+        assert!(!state.apply(MsgAction::ExitStatus(1), &out));
+        let exit = state.finish();
+        assert_eq!(*out.0.lock().unwrap(), vec![b"out\n".to_vec()]);
+        assert_eq!(exit.stderr_tail.as_deref(), Some("usage: attach-session\n"));
+        assert_eq!(exit.exit_status, Some(1));
+        assert_eq!(exit.error, None);
+    }
+
+    #[test]
+    fn no_stderr_reports_no_tail() {
+        let out = OutputLog::default();
+        let mut state = PumpState::default();
+        state.apply(MsgAction::Output(b"x".to_vec()), &out);
+        assert_eq!(state.finish().stderr_tail, None);
+    }
+
+    #[test]
+    fn stderr_tail_keeps_only_the_last_cap_bytes() {
+        let out = OutputLog::default();
+        let mut state = PumpState::default();
+        let mut long = vec![b'a'; STDERR_TAIL_BYTES];
+        long.extend_from_slice(b"END");
+        state.apply(MsgAction::StderrTail(long), &out);
+        let tail = state.finish().stderr_tail.expect("a tail");
+        assert_eq!(tail.len(), STDERR_TAIL_BYTES);
+        assert!(tail.ends_with("aaEND"), "{tail}");
+    }
+
+    #[test]
+    fn end_ends_the_channel_and_refused_is_left_to_the_caller() {
+        let out = OutputLog::default();
+        let mut state = PumpState::default();
+        assert!(state.apply(MsgAction::End, &out));
+        assert!(!state.apply(MsgAction::ExecRefused, &out));
+        assert_eq!(state.finish().error, None);
     }
 }

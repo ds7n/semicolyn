@@ -17,6 +17,18 @@ public protocol BlobStore {
     func deleteBlob(type: String, id: UUID) throws
     /// Every `(id, data)` pair stored under `type`, in unspecified order.
     func listBlobs(type: String) throws -> [(id: UUID, data: Data)]
+    /// The ids of every blob stored under `type`, in unspecified order, WITHOUT reading
+    /// the blobs: one that exists but can't be read right now is still listed, so a
+    /// cleanup never mistakes it for missing.
+    func listIDs(type: String) throws -> [UUID]
+}
+
+extension BlobStore {
+    /// Default: the ids `listBlobs` returns. Right for a backend whose reads can't fail
+    /// per item; `FileBlobStore` lists file names instead.
+    public func listIDs(type: String) throws -> [UUID] {
+        try listBlobs(type: type).map(\.id)
+    }
 }
 
 /// In-memory `BlobStore` for tests and previews. Not thread-safe; intended for
@@ -111,5 +123,18 @@ public struct FileBlobStore: BlobStore {
             out.append((id: id, data: data))
         }
         return out
+    }
+
+    /// The ids of the `<uuid>.rec` entries under `type`, from the file names alone: a
+    /// record that exists but can't be read now (a locked device, an I/O error) is still
+    /// listed, unlike in `listBlobs`. Empty when the type's directory doesn't exist;
+    /// throws when it exists but can't be listed.
+    public func listIDs(type: String) throws -> [UUID] {
+        let dir = typeDir(type)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: dir.path).compactMap { name in
+            guard name.hasSuffix(".rec") else { return nil }
+            return UUID(uuidString: String(name.dropLast(4)))   // strip ".rec"; skip unparseable
+        }
     }
 }

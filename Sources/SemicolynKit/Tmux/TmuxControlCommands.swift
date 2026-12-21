@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 /// The tmux commands the app sends over the control connection (`tmux -C`). Every one
-/// names the app's own grouped session (`=<session>:` = that session's current window
-/// and active pane), never relying on the control client's own session: the control
-/// client attaches to the base session, and a bare command would act on the desktop's
-/// window instead of the phone's. Verified against tmux 3.4 (window and pane moves stay
-/// in the named session; the base session's current window is untouched).
+/// names the session the app attaches to (`=<session>:` = that session's current window
+/// and active pane, matched exactly), never relying on the control client's own idea of
+/// the current session. The app and a desktop share that session, so a window or pane
+/// move shows on both.
 public extension TmuxAction {
-    /// This action as one control-mode command line (no newline) aimed at `session`.
-    /// - Precondition: `session` passed `isValidTmuxSessionName`.
-    func controlCommand(session: String) -> String {
-        precondition(isValidTmuxSessionName(session), "controlCommand: invalid session name")
+    /// This action as one control-mode command line (no newline) aimed at `session`, or
+    /// nil when `session` is not safe to interpolate (`isValidTmuxSessionName`), so a bad
+    /// name is refused, never trapped on.
+    func controlCommand(session: String) -> String? {
+        guard isValidTmuxSessionName(session) else { return nil }
         let current = "=\(session):"
         switch self {
         case .splitHorizontal: return "split-window -h -t \(current)"
@@ -38,10 +38,11 @@ public extension TmuxAction {
 /// The control commands for one scroll-gesture step: positive `lines` (finger down) =
 /// older history = `scrollUp`; negative = `scrollDown`; zero = none. One command per
 /// five-line step, at most two per step as before (same feel as the old binding path).
+/// None for a `session` that `controlCommand(session:)` refuses.
 public func tmuxScrollCommands(lines: Int, session: String) -> [String] {
-    guard lines != 0 else { return [] }
     let action: TmuxAction = lines > 0 ? .scrollUp : .scrollDown
-    return Array(repeating: action.controlCommand(session: session), count: Int(min(lines.magnitude, 2)))
+    guard lines != 0, let command = action.controlCommand(session: session) else { return [] }
+    return Array(repeating: command, count: Int(min(lines.magnitude, 2)))
 }
 
 /// Select one pane by id (`%12`). Nil for anything that is not a pane id.
@@ -57,11 +58,17 @@ public func isValidTmuxPaneID(_ id: String) -> Bool {
 }
 
 /// The `list-panes` query for tap-to-pane: every pane of `session`'s current window with
-/// its geometry, plus whether the window is zoomed and where the status line is.
-public func tmuxPaneLayoutQuery(session: String) -> String {
-    precondition(isValidTmuxSessionName(session), "tmuxPaneLayoutQuery: invalid session name")
+/// its geometry, plus whether the window is zoomed and where the status line is. Nil
+/// when `session` is not safe to interpolate (`isValidTmuxSessionName`).
+public func tmuxPaneLayoutQuery(session: String) -> String? {
+    guard isValidTmuxSessionName(session) else { return nil }
     return ##"list-panes -t =\##(session): -F "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_active} #{window_zoomed_flag} #{status} #{status-position}""##
 }
+
+/// The largest window tmux allows, in cells per side (tmux's `WINDOW_MAXIMUM`). No pane
+/// offset or size in a `tmuxPaneLayoutQuery` reply can exceed it, so a larger value is a
+/// malformed reply, and capping there keeps the hit test's arithmetic far from overflow.
+public let maxTmuxWindowCells = 10_000
 
 /// One pane's place in its window, in cells from the window's top-left (0-based).
 public struct TmuxPaneGeometry: Equatable, Sendable {
@@ -98,22 +105,38 @@ public struct TmuxPaneLayout: Equatable, Sendable {
     /// The pane under a tapped cell (1-based screen `col`/`row`), or nil on a border, the
     /// status line or outside every pane. A zoomed window shows only its active pane (the
     /// others keep reporting their unzoomed places), so the answer is that pane.
+    /// Overflow-safe for any values (it never forms `left + width`), so neither a reply
+    /// nor a caller can make it trap.
     public func pane(atCol col: Int, row: Int) -> TmuxPaneGeometry? {
         if zoomed { return panes.first { $0.active } }
-        let x = col - 1
-        let y = row - 1 - rowsAbove
+        let (x, xOverflow) = col.subtractingReportingOverflow(1)
+        let (screenY, rowOverflow) = row.subtractingReportingOverflow(1)
+        let (y, yOverflow) = screenY.subtractingReportingOverflow(rowsAbove)
+        guard !xOverflow, !rowOverflow, !yOverflow else { return nil }
         return panes.first { p in
-            x >= p.left && x < p.left + p.width && y >= p.top && y < p.top + p.height
+            Self.span(from: p.left, length: p.width, contains: x)
+                && Self.span(from: p.top, length: p.height, contains: y)
         }
+    }
+
+    /// Whether `value` is in `start ..< start + length`, compared as an offset from
+    /// `start` so the end is never computed (an offset too large for `Int` is past it).
+    private static func span(from start: Int, length: Int, contains value: Int) -> Bool {
+        guard value >= start else { return false }
+        let (offset, overflow) = value.subtractingReportingOverflow(start)
+        return !overflow && offset < length
     }
 }
 
 /// Parses the reply lines of `tmuxPaneLayoutQuery`. Nil when any line is malformed or
 /// there are no panes, so a garbled reply never selects a wrong pane.
 ///
-/// `#{status}` is `off`, `on` (one line) or `2` to `5` lines; `#{status-position}` is
-/// `top` or `bottom`.
+/// Offsets are `0...maxTmuxWindowCells` and sizes `1...maxTmuxWindowCells`; anything
+/// larger is malformed. `#{status}` is `off`, `on` (one line) or `2` to `5` lines;
+/// `#{status-position}` is `top` or `bottom`.
 public func parseTmuxPaneLayout(_ lines: [String]) -> TmuxPaneLayout? {
+    let offsets = 0...maxTmuxWindowCells
+    let sizes = 1...maxTmuxWindowCells
     var panes: [TmuxPaneGeometry] = []
     var zoomed = false
     var rowsAbove = 0
@@ -121,7 +144,7 @@ public func parseTmuxPaneLayout(_ lines: [String]) -> TmuxPaneLayout? {
         let f = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard f.count == 9, isValidTmuxPaneID(f[0]),
               let left = Int(f[1]), let top = Int(f[2]), let width = Int(f[3]), let height = Int(f[4]),
-              left >= 0, top >= 0, width > 0, height > 0,
+              offsets.contains(left), offsets.contains(top), sizes.contains(width), sizes.contains(height),
               f[5] == "0" || f[5] == "1", f[6] == "0" || f[6] == "1",
               let statusRows = tmuxStatusRows(f[7]), f[8] == "top" || f[8] == "bottom"
         else { return nil }

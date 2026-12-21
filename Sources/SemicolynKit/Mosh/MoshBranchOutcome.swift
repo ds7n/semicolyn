@@ -48,6 +48,12 @@ public let moshServerUnreadableReason =
     "mosh-server replied in a way Semicolyn couldn't read. "
     + "Check that mosh is installed correctly on the server."
 
+/// The SSH exec that starts mosh-server could not be opened, or did not open within
+/// `MoshBootstrapLimits.openSeconds`: mosh-server never ran, so nothing is known about it.
+public let moshBootstrapNotRunReason =
+    "Semicolyn couldn't run mosh-server on this host over SSH. "
+    + "Check your network, then try again."
+
 /// No numeric address to start the UDP session against.
 public func moshUnresolvedReason(hostName: String) -> String {
     "Semicolyn couldn't find an address for \(hostName) to start Mosh. Check the host name."

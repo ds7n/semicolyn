@@ -94,13 +94,14 @@ public func sessionEndedBanner(_ kind: SessionEndKind) -> SessionBanner {
 /// banners carry a fix, so they stay until dismissed.
 public func degradeBanner(_ reason: DegradeReason) -> SessionBanner? {
     let text: String
+    let minimum = "\(minimumTmuxVersion.major).\(minimumTmuxVersion.minor)"
     switch reason {
     case .optedOut:
         return nil
     case .tmuxNotFound:
-        text = "tmux isn't installed on this host, so you're in a plain shell. Install tmux 3.0 or newer to get windows and panes."
+        text = "tmux isn't installed on this host, so you're in a plain shell. Install tmux \(minimum) or newer to get windows and panes."
     case .tooOld(let v):
-        text = "tmux \(v.major).\(v.minor) is too old (3.0 or newer is needed), so you're in a plain shell."
+        text = "tmux \(v.major).\(v.minor) is too old (\(minimum) or newer is needed), so you're in a plain shell."
     case .couldNotStart:
         text = "Couldn't start tmux. Check the session name in this host's settings. You're in a plain shell."
     }

@@ -140,8 +140,15 @@ final class AppStores: ObservableObject {
             records: encryptedRecords,
             secrets: resumeSecrets,
             hostExists: { hostID in
-                MainActor.assumeIsolated {
-                    ((try? AppStores.shared.hosts.host(id: hostID)) ?? nil) != nil
+                MainActor.assumeIsolated { () -> Bool in
+                    // A host that can't be read now is not a deleted host: keep its resume
+                    // record (reconcile deletes on "false").
+                    do {
+                        return try AppStores.shared.hosts.host(id: hostID) != nil
+                    } catch {
+                        DebugLog.shared.log(.connect, "resume:reconcile host unreadable (\(error)), record kept")
+                        return true
+                    }
                 }
             })
 
@@ -149,7 +156,14 @@ final class AppStores: ObservableObject {
         // bundle (`englishDictionary()` / `commandTree()`), so the copies the old seeds
         // installed under Application Support are dead weight: delete them.
         removeLegacySeedInstalls()
+        // Builds that attached through a tmux session of their own remembered the last
+        // window per host and tmux session here; nothing reads it now.
+        UserDefaults.standard.removeObject(forKey: Self.retiredTmuxWindowMemoryKey)
     }
+
+    /// The UserDefaults key of the retired per-host last-window memory (window ids by
+    /// `"<host UUID>/<session name>"`), removed at launch.
+    private static let retiredTmuxWindowMemoryKey = "tmuxLastWindow"
 
     // MARK: - Locations
 
@@ -177,10 +191,6 @@ final class AppStores: ObservableObject {
     func deleteHost(id: UUID) throws {
         try deleteHostAndSecrets(id: id, hosts: hosts, secrets: secrets)
         resume.clear(hostID: id)
-        var windows = TmuxWindowMemory(stored: UserDefaults.standard.object(forKey: TmuxWindowMemory.defaultsKey))
-        if windows.forget(hostID: id) {
-            UserDefaults.standard.set(windows.entries, forKey: TmuxWindowMemory.defaultsKey)
-        }
     }
 
     // MARK: - Erase All Data

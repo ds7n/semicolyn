@@ -138,13 +138,20 @@ final class DegradeBannerTests: XCTestCase {
     func testNotFoundNamesTheFix() {
         let b = degradeBanner(.tmuxNotFound)
         XCTAssertEqual(b?.text, "tmux isn't installed on this host, so you're in a plain shell. "
-                       + "Install tmux 3.0 or newer to get windows and panes.")
+                       + "Install tmux 3.2 or newer to get windows and panes.")
         XCTAssertEqual(b?.severity, .warning)
     }
 
     func testTooOldNamesTheVersion() {
         XCTAssertEqual(degradeBanner(.tooOld(TmuxVersion(major: 2, minor: 9)))?.text,
-                       "tmux 2.9 is too old (3.0 or newer is needed), so you're in a plain shell.")
+                       "tmux 2.9 is too old (3.2 or newer is needed), so you're in a plain shell.")
+    }
+
+    /// Just below the 3.2 floor (Debian 11's 3.1c): the banner names that version and
+    /// the floor.
+    func testTooOldJustBelowTheFloorNamesBoth() {
+        XCTAssertEqual(degradeBanner(.tooOld(TmuxVersion(major: 3, minor: 1)))?.text,
+                       "tmux 3.1 is too old (3.2 or newer is needed), so you're in a plain shell.")
     }
 
     func testCouldNotStartPointsAtTheSessionName() {

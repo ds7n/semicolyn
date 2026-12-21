@@ -31,6 +31,23 @@ public func resumeDecision(record: ResumableSession?, isWarm: Bool, secretPresen
     }
 }
 
+/// Decide whether a warm foreground re-homes a suspended Mosh session.
+///
+/// Only the session this screen owns may come back on it: `record` is the record saved
+/// under `ownSessionID`, and one for any other session (another screen's, a newer one
+/// in the store) is refused, so two screens never rejoin the same Mosh session.
+/// - Returns: `.coldReattach(record)` for this session's own Mosh record when its
+///   reconnect secret is present (or exists but could not be read: the reattach then
+///   says so); `.none` otherwise (no record, another session's, a raw SSH or retired
+///   record, no secret).
+public func foregroundResumeDecision(ownSessionID: UUID, record: ResumableSession?,
+                                     secretPresent: Bool) -> ResumeAction {
+    guard let record, record.sessionID == ownSessionID else { return .none }
+    guard case .coldReattach(let own) = resumeDecision(record: record, isWarm: false,
+                                                        secretPresent: secretPresent) else { return .none }
+    return .coldReattach(own)
+}
+
 /// The tmux session name a resume record carries, or nil for a session without tmux.
 ///
 /// A session counts as tmux once the launch has chosen tmux: the gesture controller is

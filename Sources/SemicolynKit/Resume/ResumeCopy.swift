@@ -12,6 +12,20 @@ public enum ResumeFailureCause: Equatable, Sendable {
     case cannotResolveHost
     /// The session on the server ended or never answered; `reason` is Mosh's message if any.
     case serverSessionEnded(reason: String?)
+    /// The session's saved key or saved state exists but could not be read this time.
+    case savedStateUnreadable
+}
+
+/// Whether a failed resume keeps the session's saved record, key and Mosh state, so
+/// "Try Again" (now, or after a relaunch) can still resume it. Only a verdict about the
+/// server (`serverSessionEnded`) or a session with nothing left to resume with
+/// (`noStoredSecret`) discards them. A refused or interrupted key check, an address
+/// that didn't resolve and a read that failed say nothing about the server.
+public func resumeFailureKeepsSavedState(_ cause: ResumeFailureCause) -> Bool {
+    switch cause {
+    case .keyAccessRefused, .cannotResolveHost, .savedStateUnreadable: return true
+    case .noStoredSecret, .serverSessionEnded: return false
+    }
 }
 
 /// What the "couldn't resume" card says: shown centered on the screen, with the host and
@@ -40,6 +54,8 @@ public func resumeFailureCard(hostLabel: String, cause: ResumeFailureCause, hadT
     case .serverSessionEnded(let reason):
         message = normalizeMoshReason(reason).map { "The session on the server is no longer running (\($0))." }
             ?? "The session on the server is no longer running."
+    case .savedStateUnreadable:
+        message = "Semicolyn couldn't read this session's saved details just now. It's still saved, so try again."
     }
     return ResumeFailureCard(
         title: "Couldn't resume \(hostLabel)",
