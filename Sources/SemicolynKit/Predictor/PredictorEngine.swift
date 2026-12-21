@@ -291,9 +291,19 @@ public struct PredictorEngine: Sendable {
     /// `lineOptedOut` suppresses every next-word chip; completions stay allowed on an
     /// opted-out line.
     public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12) -> [Suggestion] {
+        suggestionsWithCost(line: line, lineOptedOut: lineOptedOut, limit: limit).suggestions
+    }
+
+    /// ``suggestions(line:lineOptedOut:limit:)`` plus the pass's deterministic search cost
+    /// (``SearchCost``), for the replay harness and the per-keystroke budget tests.
+    package func suggestionsWithCost(line: String, lineOptedOut: Bool,
+                                     limit: Int = 12) -> (suggestions: [Suggestion], cost: SearchCost) {
         let sources = RankingSources(
             english: english, englishTrigrams: englishTrigrams, commands: commands, learned: learned,
             screen: output, filter: filter, weights: weights)
-        return rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit)
+        var cost = SearchCost()
+        let ranked = rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit,
+                                     cost: &cost)
+        return (ranked, cost)
     }
 }
