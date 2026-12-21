@@ -156,7 +156,7 @@ final class TmuxGestureBindingsTests: XCTestCase {
     func testDirectAttachIsNotExecAndIsFollowedByLoginShell() {
         let cmd = plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: nonce)
         XCTAssertTrue(cmd.contains(#"-l;};tmux new -A -s $S "#))
-        XCTAssertTrue(cmd.hasSuffix(##"#{pane_current_command}";printf $F END;exec "${SHELL:-sh}" -l'"##), cmd)
+        XCTAssertTrue(cmd.hasSuffix(##"#{?alternate_on, (full screen),}";printf $F END;exec "${SHELL:-sh}" -l'"##), cmd)
         XCTAssertFalse(cmd.contains("exec tmux"))
     }
 
