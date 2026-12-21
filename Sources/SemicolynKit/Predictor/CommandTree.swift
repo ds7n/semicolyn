@@ -57,14 +57,28 @@ public struct CommandTree: Sendable {
     /// Context-aware candidates for `typed`, given the words already in the current
     /// command segment. Results are case-matched, best `limit` first.
     public func candidates(segmentWords: [String], typed: String, afterPipe: Bool, limit: Int) -> [ScoredWord] {
+        var scanned = 0
+        return candidates(segmentWords: segmentWords, typed: typed, afterPipe: afterPipe, limit: limit,
+                          scanned: &scanned)
+    }
+
+    /// ``candidates(segmentWords:typed:afterPipe:limit:)``, adding to `scanned` every tool
+    /// name compared while finding the head tool, every child compared while walking a
+    /// later word, and every candidate (tool, pipe target, child or flag) case-matched.
+    func candidates(segmentWords: [String], typed: String, afterPipe: Bool, limit: Int,
+                    scanned: inout Int) -> [ScoredWord] {
         guard limit > 0 else { return [] }
         let raw: [ScoredWord]
         if segmentWords.isEmpty {
             raw = topLevel(afterPipe: afterPipe)
         } else {
-            guard let tool = tools.first(where: { $0.name == segmentWords[0] }) else { return [] }
-            raw = contextual(from: tool, later: segmentWords.dropFirst(), typed: typed)
+            let headIndex = tools.firstIndex(where: { $0.name == segmentWords[0] })
+            scanned += headIndex.map { $0 + 1 } ?? tools.count
+            guard let headIndex else { return [] }
+            raw = contextual(from: tools[headIndex], later: segmentWords.dropFirst(), typed: typed,
+                             scanned: &scanned)
         }
+        scanned += raw.count
         var matched: [ScoredWord] = []
         for item in raw {
             guard let display = caseMatchedForm(typed: typed, candidate: item.text) else { continue }
@@ -83,12 +97,15 @@ public struct CommandTree: Sendable {
         }
     }
 
-    private func contextual(from tool: CommandNode, later: ArraySlice<String>, typed: String) -> [ScoredWord] {
+    private func contextual(from tool: CommandNode, later: ArraySlice<String>, typed: String,
+                            scanned: inout Int) -> [ScoredWord] {
         var node = tool
         var positional = false
         for word in later {
-            if let child = node.children.first(where: { $0.name == word }) {
-                node = child
+            let childIndex = node.children.firstIndex(where: { $0.name == word })
+            scanned += childIndex.map { $0 + 1 } ?? node.children.count
+            if let childIndex {
+                node = node.children[childIndex]
             } else if word.hasPrefix("-") {
                 continue
             } else {

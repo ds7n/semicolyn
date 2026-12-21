@@ -103,6 +103,13 @@ public struct WordDictionary: Sendable {
     /// Case-matched completions of `typed`, best `limit` first. Entries that differ
     /// only by case and display identically keep the higher score.
     public func completions(typed: String, limit: Int) -> [ScoredWord] {
+        var scanned = 0
+        return completions(typed: typed, limit: limit, scanned: &scanned)
+    }
+
+    /// ``completions(typed:limit:)``, adding to `scanned` every entry of the matching run
+    /// visited (the whole run: the best `limit` are kept while scanning).
+    func completions(typed: String, limit: Int, scanned: inout Int) -> [ScoredWord] {
         guard limit > 0 else { return [] }
         let prefix = Array(typed.lowercased().utf8)
         var best: [ScoredWord] = []
@@ -111,6 +118,7 @@ public struct WordDictionary: Sendable {
             // Same-fold entries are contiguous; displays can only collide within a group.
             var groupEnd = i + 1
             while groupEnd < words.count, folded[groupEnd] == folded[i] { groupEnd += 1 }
+            scanned += groupEnd - i
             var group: [ScoredWord] = []
             for j in i..<groupEnd {
                 guard let display = caseMatchedForm(typed: typed, candidate: words[j].text) else { continue }

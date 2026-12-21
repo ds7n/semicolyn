@@ -74,8 +74,10 @@ enum FuzzyPrefix {
 /// source term times the edit plausibility factor. `[]` when the token is not typo
 /// searchable or is already a finished word. The read-time privacy filter is applied
 /// to every offered text; the secret-value gate is the caller's.
-func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources) -> [String: Double] {
-    guard isTypoSearchable(typed), !isFinishedWord(typed, sources: sources) else { return [:] }
+/// Every tool-name and learned-literal lookup is charged one probe to `cost`.
+func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources,
+                      cost: inout SearchCost) -> [String: Double] {
+    guard isTypoSearchable(typed), !isFinishedWord(typed, sources: sources, cost: &cost) else { return [:] }
     let folded = typed.lowercased()
     let bases = folded == typed ? [typed] : [typed, folded]
     let w = sources.weights
@@ -87,6 +89,7 @@ func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources) 
     if ctx.segmentWords.isEmpty, !ctx.inQuotes, let commands = sources.commands {
         for base in bases {
             for variant in editDistanceOneVariants(of: Array(base), alphabet: tokenAlphabet) {
+                cost.variantsProbed += 1
                 guard let score = commands.toolScore(named: variant.text) else { continue }
                 offer(variant.text, w.correction * Double(score) / 255 * variant.kind.factor)
             }
@@ -94,8 +97,9 @@ func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources) 
     }
     let unigram = sources.learned.unigram
     for base in bases {
-        for variant in editDistanceOneVariants(of: Array(base), alphabet: tokenAlphabet)
-        where unigram.containsLiteral(variant.text) {
+        for variant in editDistanceOneVariants(of: Array(base), alphabet: tokenAlphabet) {
+            cost.variantsProbed += 1
+            guard unigram.containsLiteral(variant.text) else { continue }
             let count = roundedUpCount(unigram.estimate(variant.text))
             guard count > 0 else { continue }
             offer(variant.text,
@@ -116,7 +120,7 @@ func extraCorrections(typed: String, ctx: LineContext, sources: RankingSources) 
 /// every offered text; the secret-value gate is the caller's. The chips are corrections (accepting one replaces
 /// the typed token).
 func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSources,
-                           taken: Set<String>) -> [(text: String, score: Double)] {
+                           taken: Set<String>, cost: inout SearchCost) -> [(text: String, score: Double)] {
     guard isTypoSearchable(typed) else { return [] }
     let w = sources.weights
     let lowerTyped = typed.lowercased()
@@ -133,10 +137,12 @@ func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSour
     }
     let learnedSource = sources.learned.unigram.learnedSource()
     for variant in FuzzyPrefix.variants(of: typed) {
-        if let english = sources.english, english.hasWord(withFoldedPrefix: variant.text) {
+        if let english = sources.english, probe(&cost, english.hasWord(withFoldedPrefix: variant.text)) {
             let weight = ctx.kind == .command ? w.englishInCommand : w.english
             var kept = 0
-            for word in english.completions(typed: variant.text, limit: FuzzyPrefix.probeScan) {
+            cost.variantsProbed += 1
+            for word in english.completions(typed: variant.text, limit: FuzzyPrefix.probeScan,
+                                            scanned: &cost.entriesScanned) {
                 guard kept < FuzzyPrefix.probeLimit else { break }
                 if offer(word.text, term: Double(word.score) / 255 * weight, variant) { kept += 1 }
             }
@@ -144,7 +150,7 @@ func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSour
         if ctx.kind != .prose, let commands = sources.commands {
             let found = commands.candidates(
                 segmentWords: ctx.segmentWords, typed: variant.text, afterPipe: ctx.afterPipe,
-                limit: FuzzyPrefix.probeScan)
+                limit: FuzzyPrefix.probeScan, scanned: &cost.entriesScanned)
             // Plain `score / 255`: the command weight (3.0) would push a one-edit-away
             // prefix above a whole-word correction, the opposite of "lower weight".
             var kept = 0
@@ -153,7 +159,10 @@ func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSour
                 if offer(word.text, term: Double(word.score) / 255, variant) { kept += 1 }
             }
         }
-        let learned = learnedSource.candidates(forPrefix: variant.text)
+        let learnedRun = learnedSource.candidates(forPrefix: variant.text)
+        cost.variantsProbed += 1
+        cost.entriesScanned += learnedRun.count
+        let learned = learnedRun
             .filter { $0.count > 0 }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.token.utf8.lexicographicallyPrecedes($1.token.utf8) }
         var keptLearned = 0
@@ -167,4 +176,10 @@ func fuzzyPrefixCandidates(typed: String, ctx: LineContext, sources: RankingSour
         a.value != b.value ? a.value > b.value : a.key.utf8.lexicographicallyPrecedes(b.key.utf8)
     }
     return ranked.prefix(FuzzyPrefix.maxResults).map { (text: $0.key, score: $0.value) }
+}
+
+/// Charges one probe to `cost` and passes `found` through, for a lookup inside a condition.
+private func probe(_ cost: inout SearchCost, _ found: Bool) -> Bool {
+    cost.variantsProbed += 1
+    return found
 }

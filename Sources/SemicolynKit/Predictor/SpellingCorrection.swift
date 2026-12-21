@@ -89,14 +89,24 @@ func editDistanceOneVariants(of word: [Character], alphabet: [Character]) -> [Ed
 /// dictionary score (rounded, at least 1), so it ranks below an equally common word
 /// reached by a touching key, a transposition, a deletion or an insertion.
 public func spellingCorrections(for typed: String, in dictionary: WordDictionary, limit: Int) -> [ScoredWord] {
+    var cost = SearchCost()
+    return spellingCorrections(for: typed, in: dictionary, limit: limit, cost: &cost)
+}
+
+/// ``spellingCorrections(for:in:limit:)``, charging one probe to `cost` for the
+/// dictionary-word guard and one per variant looked up.
+func spellingCorrections(for typed: String, in dictionary: WordDictionary, limit: Int,
+                         cost: inout SearchCost) -> [ScoredWord] {
     guard limit > 0, typed.count >= 3 else { return [] }
     guard typed.allSatisfy({ $0.isLetter || $0 == "'" }) else { return [] }
     let folded = typed.lowercased()
+    cost.variantsProbed += 1
     guard !dictionary.containsFolded(folded) else { return [] }
     let capitalize = typed.first?.isUppercase ?? false
 
     var found: [ScoredWord] = []
     for variant in editDistanceOneVariants(of: Array(folded), alphabet: spellingAlphabet) {
+        cost.variantsProbed += 1
         guard var word = dictionary.bestStoredForm(ofFolded: variant.text) else { continue }
         if capitalize, let first = word.text.first {
             word = ScoredWord(text: first.uppercased() + word.text.dropFirst(), score: word.score)
