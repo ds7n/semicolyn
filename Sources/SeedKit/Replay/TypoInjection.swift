@@ -33,31 +33,19 @@ public struct SplitMix64: Sendable {
     }
 }
 
-/// QWERTY key geometry for the harness's typo model: key centres in key-width units, as on
-/// the iPhone keyboard (row 0 `qwertyuiop` at x = col + 0.5, row 1 `asdfghjkl` at
-/// x = col + 1.0, row 2 `zxcvbnm` at x = col + 2.0, rows 1.0 apart). Two keys touch when
-/// their centres are at most ``touchRadius`` apart.
+/// QWERTY key geometry for the harness's typo model, read from the predictor's own
+/// ``KeyboardGeometry`` (iPhone key centres in key-width units). Two keys touch when their
+/// centres are at most ``touchRadius`` apart.
 public enum HarnessKeyboard {
     /// Centre distance up to which two keys count as touching.
-    public static let touchRadius = 1.5
-
-    private static let centres: [Character: (x: Double, y: Double)] = {
-        var out: [Character: (x: Double, y: Double)] = [:]
-        for (row, keys, offset) in [(0, "qwertyuiop", 0.5), (1, "asdfghjkl", 1.0), (2, "zxcvbnm", 2.0)] {
-            for (col, key) in keys.enumerated() { out[key] = (Double(col) + offset, Double(row)) }
-        }
-        return out
-    }()
+    public static let touchRadius = KeyboardGeometry.touchRadius
 
     /// Lowercase ASCII letters in alphabetical order.
     public static let letters: [Character] = Array("abcdefghijklmnopqrstuvwxyz")
 
     /// Centre distance between two letter keys (case-insensitive), nil for a non-letter.
     public static func distance(_ a: Character, _ b: Character) -> Double? {
-        guard let p = centres[Character(a.lowercased())], let q = centres[Character(b.lowercased())] else {
-            return nil
-        }
-        return ((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)).squareRoot()
+        KeyboardGeometry.keyDistance(a, b)
     }
 
     /// The other letters whose keys touch `key`, alphabetical; empty for a non-letter.
