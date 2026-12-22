@@ -88,8 +88,9 @@ func learnedTerm(count: UInt32, saturation: UInt32) -> Double {
 ///
 /// With no word being typed this is next-word mode (``nextWordSuggestions``). With a
 /// word typed it is completion mode, plus next-word candidates for that word at the
-/// lower `nextWordAfterWord` weight when it is a finished word (an English word, a
-/// known tool or a learned literal) that is not itself a secret value. `lineOptedOut`
+/// lower `nextWordAfterWord` weight when its ``WordVerdict`` is `.word` or `.weak` (a
+/// known tool, a learned literal, an English word no fix dominates) and it is not itself
+/// a secret value. `lineOptedOut`
 /// suppresses every next-word candidate; completions stay allowed. All kinds sort
 /// together by score.
 func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, limit: Int) -> [Suggestion] {
@@ -120,9 +121,10 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
         // Never predict past a secret value: the typed token follows a secret flag or
         // header, or embeds one (`--password=value`, `user:pass@host`).
         let typedIsSecret = isSecretValueToken(ctx.currentToken, precededBy: ctx.previousWord)
-        ranked = completionSuggestions(typed: typed, ctx: ctx, sources: sources, typedIsSecret: typedIsSecret,
-                                       cost: &cost)
-        if !lineOptedOut, !typedIsSecret, isFinishedWord(typed, sources: sources, cost: &cost) {
+        let completion = completionSuggestions(typed: typed, ctx: ctx, sources: sources,
+                                               typedIsSecret: typedIsSecret, cost: &cost)
+        ranked = completion.suggestions
+        if !lineOptedOut, !typedIsSecret, completion.verdict.isRealWord {
             // The context the next word would be typed in: the same line after a space.
             let nextCtx = lineContext(line: line + " ", isKnownTool: isKnownTool)
             let taken = Set(ranked.map(\.text))
@@ -136,25 +138,6 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
         a.score != b.score ? a.score > b.score : a.text.utf8.lexicographicallyPrecedes(b.text.utf8)
     }
     return Array(ranked.prefix(limit))
-}
-
-/// True when `typed` is a whole word worth predicting a successor for: an English
-/// word (any stored case), a known tool, or a learned literal (as typed or lowercased).
-/// Each store consulted is charged one probe to `cost`.
-func isFinishedWord(_ typed: String, sources: RankingSources, cost: inout SearchCost) -> Bool {
-    if let english = sources.english {
-        cost.variantsProbed += 1
-        if english.bestStoredForm(ofFolded: typed) != nil { return true }
-    }
-    if let commands = sources.commands {
-        cost.variantsProbed += 1
-        if commands.isKnownTool(typed) { return true }
-    }
-    let unigram = sources.learned.unigram
-    cost.variantsProbed += 1
-    if unigram.containsLiteral(typed) { return true }
-    cost.variantsProbed += 1
-    return unigram.containsLiteral(typed.lowercased())
 }
 
 /// Next-word candidates for the empty token after `ctx`, scored with `weight` in
@@ -174,9 +157,8 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
     var scores: [String: Double] = [:]
 
     if ctx.kind != .prose, let commands = sources.commands {
-        let found = commands.candidates(
-            segmentWords: ctx.segmentWords, typed: "", afterPipe: ctx.afterPipe, limit: 20,
-            scanned: &cost.entriesScanned)
+        let found = commands.scope(segmentWords: ctx.segmentWords, afterPipe: ctx.afterPipe, cost: &cost)
+            .candidates(typed: "", limit: 20, scanned: &cost.entriesScanned)
         for word in found {
             scores[word.text, default: 0] += weight * (Double(word.score) / 255)
         }
@@ -210,53 +192,64 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
     }
 }
 
-/// Completion-mode chips for `typed`: summed completion terms (minus the exact typed
-/// word), then the best 2 whole-word corrections (English spelling, tool names in
-/// command position, learned literals), then, when fewer than
-/// ``FuzzyPrefix/triggerBelow`` completions were found and the typed token is not itself
-/// a finished word, fuzzy-prefix completions;
-/// read-time filtered, unsorted. A secret value being typed gets English spelling
-/// fixes only: tool, learned and fuzzy sources never look near it.
+/// Completion-mode chips for `typed` and the typed token's ``WordVerdict``: summed
+/// completion terms (minus the exact typed word), then the typo search (``TypoSearch``),
+/// read-time filtered, unsorted.
+///
+/// The typo search runs on every keystroke from 3 characters (D4) for a token whose
+/// verdict is not `.word`, widening step by step until a plausible candidate is found
+/// (D10); a settled token in command position that is not a known tool still gets near
+/// tool-name fixes (`gti` -> `git`). A secret value being typed (``isSecretValueToken``, or
+/// in secret reach on raw words: the credential after `Authorization: Bearer`) gets
+/// English near spelling fixes (and the verdict's own correction) only: tool, learned,
+/// fuzzy, two-slip and far sources never look near it.
 private func completionSuggestions(typed: String, ctx: LineContext, sources: RankingSources,
-                                   typedIsSecret: Bool, cost: inout SearchCost) -> [Suggestion] {
-    var scores = completionScores(typed: typed, ctx: ctx, sources: sources, cost: &cost)
+                                   typedIsSecret: Bool,
+                                   cost: inout SearchCost) -> (suggestions: [Suggestion], verdict: WordVerdict) {
+    var scope: CommandScope?
+    if ctx.kind != .prose, let commands = sources.commands {
+        scope = commands.scope(segmentWords: ctx.segmentWords, afterPipe: ctx.afterPipe, cost: &cost)
+    }
+    var plausibleTexts = Set<String>()
+    var scores = completionScores(typed: typed, ctx: ctx, sources: sources, scope: scope,
+                                  plausible: &plausibleTexts, cost: &cost)
     scores[typed] = nil
     var ranked: [Suggestion] = scores.compactMap { text, score in
         sources.filter.excludes(text) ? nil : Suggestion(text: text, kind: .completion, score: score)
     }
-    let completionCount = ranked.count
-    var fixes: [String: Double] = [:]
-    if let english = sources.english {
-        for fix in spellingCorrections(for: typed, in: english, limit: 2, cost: &cost) {
-            fixes[fix.text] = sources.weights.correction * Double(fix.score) / 255
-        }
+    let commandPosition = ctx.segmentWords.isEmpty && !ctx.inQuotes
+    let (verdict, englishFixes) = wordVerdictAndFixes(typed, commandPosition: commandPosition,
+                                                      proseLine: ctx.kind == .prose, sources: sources, cost: &cost)
+    let secret = typedIsSecret || isInSecretReach(ctx, back: 0)
+    var isTool = false
+    if commandPosition, let commands = sources.commands {
+        cost.variantsProbed += 1
+        isTool = commands.isKnownTool(typed)
     }
-    if !typedIsSecret {
-        for (text, score) in extraCorrections(typed: typed, ctx: ctx, sources: sources, cost: &cost) {
-            fixes[text] = max(fixes[text] ?? 0, score)
-        }
+    let search = TypoSearch(
+        typed: typed, ctx: ctx, sources: sources, scope: scope,
+        completionsFolded: Set(ranked.map { $0.text.lowercased() }), commandPosition: commandPosition,
+        toolFixes: commandPosition && !isTool && !secret)
+    let pool: TypoCandidates
+    if secret {
+        pool = search.secretValueFixes(verdict: verdict, englishFixes: englishFixes)
+    } else if verdict != .word {
+        let plausibleCompletion = ranked.contains { plausibleTexts.contains($0.text) }
+        pool = search.ladder(verdict: verdict, englishFixes: englishFixes, plausibleCompletion: plausibleCompletion,
+                             cost: &cost)
+    } else {
+        pool = search.nearToolFixes(cost: &cost)
     }
-    let topFixes = fixes
-        .filter { scores[$0.key] == nil && $0.key != typed && !sources.filter.excludes($0.key) }
-        .sorted { a, b in
-            a.value != b.value ? a.value > b.value : a.key.utf8.lexicographicallyPrecedes(b.key.utf8)
-        }
-        .prefix(2)
-    for (text, score) in topFixes { ranked.append(Suggestion(text: text, kind: .correction, score: score)) }
-    if !typedIsSecret, completionCount < FuzzyPrefix.triggerBelow,
-       !isFinishedWord(typed, sources: sources, cost: &cost) {
-        let taken = Set(ranked.map(\.text))
-        for fuzzy in fuzzyPrefixCandidates(typed: typed, ctx: ctx, sources: sources, taken: taken, cost: &cost)
-        where !sources.filter.excludes(fuzzy.text) {
-            ranked.append(Suggestion(text: fuzzy.text, kind: .correction, score: fuzzy.score))
-        }
-    }
-    return ranked
+    ranked += typoChips(pool, search: search, verdict: verdict, completionTexts: Set(scores.keys))
+    return (ranked, verdict)
 }
 
 /// Summed completion terms per display text, before the exact-typed drop and filter.
-private func completionScores(typed: String, ctx: LineContext, sources: RankingSources,
-                              cost: inout SearchCost) -> [String: Double] {
+/// Texts with settled standing (an English completion scored at least
+/// ``WordVerdict/realWordFloor``, a command-tree candidate, a learned literal) are added to
+/// `plausible`.
+private func completionScores(typed: String, ctx: LineContext, sources: RankingSources, scope: CommandScope?,
+                              plausible: inout Set<String>, cost: inout SearchCost) -> [String: Double] {
     let w = sources.weights
     var scores: [String: Double] = [:]
 
@@ -265,19 +258,19 @@ private func completionScores(typed: String, ctx: LineContext, sources: RankingS
         cost.variantsProbed += 1
         for word in english.completions(typed: typed, limit: 40, scanned: &cost.entriesScanned) {
             scores[word.text, default: 0] += Double(word.score) / 255 * weight
+            if word.score >= WordVerdict.realWordFloor { plausible.insert(word.text) }
         }
     }
-    if ctx.kind != .prose, let commands = sources.commands {
-        let found = commands.candidates(
-            segmentWords: ctx.segmentWords, typed: typed, afterPipe: ctx.afterPipe, limit: 20,
-            scanned: &cost.entriesScanned)
-        for word in found {
+    if let scope {
+        for word in scope.candidates(typed: typed, limit: 20, scanned: &cost.entriesScanned) {
             scores[word.text, default: 0] += Double(word.score) / 255 * w.commands
+            plausible.insert(word.text)
         }
     }
     let learnedSource = sources.learned.unigram.learnedSource()
     for (text, count) in learnedMatches(typed: typed, source: learnedSource, cost: &cost) {
         scores[text, default: 0] += learnedTerm(count: count, saturation: w.learnedSaturation)
+        plausible.insert(text)
     }
     for (text, term) in screenTerms(typed: typed, pool: sources.screen, weight: w.screen, cost: &cost) {
         scores[text, default: 0] += term

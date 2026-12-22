@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: 2026 True Positive LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
+/// Real word or likely typo, for one whole token (its lookup form). Replaces "is it a
+/// dictionary entry" wherever the predictor asks whether a token is spelled as meant: the
+/// shipped dictionary holds junk entries (`TGE`, `Teh`, `ADN`) that would otherwise settle
+/// a typo. Dictionary scores are log-frequency bytes, so a score difference is a
+/// frequency ratio.
+enum WordVerdict: Equatable, Sendable {
+    /// Settled: a known tool, a learned literal, or an English entry common enough
+    /// (score >= ``realWordFloor``) to need no typo search. On a prose line a confident
+    /// dictionary typo overrides a learned literal, and a known tool outside command
+    /// position.
+    case word
+    /// A rare English entry (score < ``realWordFloor``) that no fix dominates: a junk
+    /// acronym (`EWR`, `ADT`, `GTI`) or a rare real word (`kube`). Still gets the typo
+    /// search while typed.
+    case weak
+    /// A likely typo with a confident correction (the stored form of the best fix).
+    case typo(correction: String)
+    /// No real word and no confident correction; `nearest` is the best one-edit English
+    /// word, if any.
+    case unknown(nearest: String?)
+
+    /// Dictionary score at and above which an English entry is settled.
+    static let realWordFloor: UInt8 = 55
+    /// How far the best fix's weighted score must beat the token's own score (or, for a
+    /// token that is no entry, how high it must be) to call the token a typo.
+    static let typoMargin = 120
+
+    /// True for `.word` and `.weak`: an English word, a tool or a learned literal, which
+    /// keeps its own next-word context.
+    var isRealWord: Bool {
+        switch self {
+        case .word, .weak: return true
+        case .typo, .unknown: return false
+        }
+    }
+}
+
+/// The verdict on `token` from the English dictionary alone, given its one-slip fixes
+/// (``englishOneSlipFixes(for:in:keySlips:cost:)``, empty for a token they do not apply
+/// to). `best` is the fix with the highest static weighted score (ties: UTF-8 text order):
+/// - shorter than 3, or not letters only (`'` allowed): `.word` for an entry, else
+///   `.unknown(nearest: nil)`;
+/// - an entry of score `s`: `.word` when `s >= realWordFloor`, `.typo(best)` when
+///   `weighted(best) - s >= typoMargin`, else `.weak`;
+/// - no entry: `.typo(best)` when `weighted(best) >= typoMargin`, else `.unknown(nearest: best)`.
+/// Charges one probe for the entry lookup.
+func englishVerdict(_ token: String, english: WordDictionary?, fixes: [OneSlipFix],
+                    cost: inout SearchCost) -> WordVerdict {
+    var own: UInt8?
+    if let english {
+        cost.variantsProbed += 1
+        own = english.score(ofFolded: token)
+    }
+    guard token.count >= 3, token.allSatisfy({ $0.isLetter || $0 == "'" }) else {
+        return own == nil ? .unknown(nearest: nil) : .word
+    }
+    if let own, own >= WordVerdict.realWordFloor { return .word }
+    let best = fixes.min { a, b in
+        a.staticScore != b.staticScore
+            ? a.staticScore > b.staticScore : a.stored.text.utf8.lexicographicallyPrecedes(b.stored.text.utf8)
+    }
+    let bestScore = best.map { Int($0.staticScore) } ?? 0
+    if let own {
+        guard let best, bestScore - Int(own) >= WordVerdict.typoMargin else { return .weak }
+        return .typo(correction: best.stored.text)
+    }
+    guard let best else { return .unknown(nearest: nil) }
+    return bestScore >= WordVerdict.typoMargin ? .typo(correction: best.stored.text)
+        : .unknown(nearest: best.stored.text)
+}
+
+/// The verdict on `token` (a lookup form) on a line of kind `proseLine ? .prose : other`.
+/// On command and undecided lines a known tool or a learned literal (as typed or
+/// lowercased) is `.word` in every position (`git init`, `man sed`, a learned alias). On a
+/// prose line a confident English typo wins first, even for a learned literal and for a
+/// known tool outside `commandPosition` (`I think tye` reads `the`); otherwise a tool or a
+/// learned literal is `.word`. Everything else is ``englishVerdict(_:english:fixes:cost:)``.
+/// `commandPosition`: the token stands where a tool name goes (empty segment words, not in
+/// quotes). Charges one probe per store consulted, plus the one-slip search when the
+/// English reading is needed; returns the fixes it computed (empty when it did not need them).
+func wordVerdictAndFixes(_ token: String, commandPosition: Bool, proseLine: Bool, sources: RankingSources,
+                         cost: inout SearchCost) -> (verdict: WordVerdict, fixes: [OneSlipFix]) {
+    var isTool = false
+    if let commands = sources.commands {
+        cost.variantsProbed += 1
+        isTool = commands.isKnownTool(token)
+    }
+    let unigram = sources.learned.unigram
+    cost.variantsProbed += 1
+    var isLearned = unigram.containsLiteral(token)
+    let lower = token.lowercased()
+    if !isLearned, lower != token {
+        cost.variantsProbed += 1
+        isLearned = unigram.containsLiteral(lower)
+    }
+    if !proseLine, isTool || isLearned { return (.word, []) }
+    var fixes: [OneSlipFix] = []
+    if let english = sources.english {
+        fixes = englishOneSlipFixes(for: token, in: english, keySlips: .none, cost: &cost)
+    }
+    let verdict = englishVerdict(token, english: sources.english, fixes: fixes, cost: &cost)
+    if case .typo = verdict, isLearned || (isTool && !commandPosition) { return (verdict, fixes) }
+    if isTool || isLearned { return (.word, fixes) }
+    return (verdict, fixes)
+}
+
+/// ``wordVerdictAndFixes(_:commandPosition:proseLine:sources:cost:)``'s verdict alone.
+func wordVerdict(_ token: String, commandPosition: Bool, proseLine: Bool, sources: RankingSources,
+                 cost: inout SearchCost) -> WordVerdict {
+    wordVerdictAndFixes(token, commandPosition: commandPosition, proseLine: proseLine, sources: sources,
+                        cost: &cost).verdict
+}

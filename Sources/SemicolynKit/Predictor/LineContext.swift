@@ -36,10 +36,14 @@ public struct LineContext: Equatable, Sendable {
     public let previousWord2: String?
     /// True when a quote is left open at the end of the line.
     public let inQuotes: Bool
+    /// The last up to 4 completed tokens of the last segment exactly as typed (quotes and a
+    /// header's `:` kept, wrappers not stripped), oldest first. The lookup forms above strip
+    /// `"` and `:`, which the secret-position rules need (`"Authorization:`).
+    public let recentRawWords: [String]
 
     public init(
         kind: LineKind, segmentWords: [String], afterPipe: Bool, currentToken: String,
-        previousWord: String?, previousWord2: String? = nil, inQuotes: Bool
+        previousWord: String?, previousWord2: String? = nil, inQuotes: Bool, recentRawWords: [String] = []
     ) {
         self.kind = kind
         self.segmentWords = segmentWords
@@ -48,6 +52,7 @@ public struct LineContext: Equatable, Sendable {
         self.previousWord = previousWord
         self.previousWord2 = previousWord2
         self.inQuotes = inQuotes
+        self.recentRawWords = recentRawWords
     }
 }
 
@@ -234,5 +239,5 @@ public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineCont
     return LineContext(
         kind: kind, segmentWords: segmentWords, afterPipe: last.afterPipe,
         currentToken: currentToken, previousWord: previousWord, previousWord2: previousWord2,
-        inQuotes: scan.inQuotes)
+        inQuotes: scan.inQuotes, recentRawWords: Array(completed.suffix(4)))
 }
