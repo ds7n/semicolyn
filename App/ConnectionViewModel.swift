@@ -3897,12 +3897,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let kind = lineContext(line: line, isKnownTool: { tree?.isKnownTool($0) ?? false }).kind
         Task { [weak self] in
             guard let self else { return }
-            let chips = await predictor.suggestions(line: line, lineOptedOut: optedOut)
+            let (chips, ms) = await predictor.suggestions(line: line, lineOptedOut: optedOut)
             await MainActor.run {
                 // The prefix is typed text: only with keystroke content logging on (Face ID,
                 // indicator), and then private / TLS-only. Security audit M3.
                 let head = "predictor:suggest seq=\(seq)"
-                let tail = "kind=\(kind) count=\(chips.count)"
+                let tail = "kind=\(kind) count=\(chips.count) ms=\(String(format: "%.1f", ms))"
                 if UserDefaults.standard.bool(forKey: RemoteLogConfig.keystrokeContentKey) {
                     DebugLog.shared.logSensitive(.predictor,
                         content: "\(head) prefix='\(prefix)' \(tail)",
