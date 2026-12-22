@@ -201,6 +201,9 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
     }
 }
 
+/// Ordinary completions at or above which a non-prose line gets no fuzzy prefix chips.
+let commandLineFuzzyGate = 3
+
 /// Completion-mode chips for `typed` and the typed token's ``WordVerdict``: summed
 /// completion terms (minus the exact typed word), then the typo search (``TypoSearch``),
 /// read-time filtered, unsorted.
@@ -262,6 +265,14 @@ private func completionSuggestions(typed: String, ctx: LineContext, sources: Ran
             pool = search.nearToolFixes(cost: &cost)
         }
         addWordSlipFixes(typed: typed, sources: sources, to: &pool, cost: &cost)
+        // On a command line, a token that already has enough ordinary completions keeps
+        // the strip for them: fuzzy prefix chips (a guess built on a guess) only fill a
+        // sparse strip there, as before D4. Whole-word fixes still compete.
+        if ctx.kind != .prose, ranked.count >= commandLineFuzzyGate {
+            pool.prefixes = [:]
+            // Unless the token is a confident typo, its fixes are only near tool names.
+            if case .typo = verdict {} else { pool.fixes = pool.fixes.filter { $0.value.nearTool > 0 } }
+        }
     }
     ranked += typoChips(pool, search: search, verdict: verdict, completionTexts: Set(scores.keys))
     return (ranked, verdict)

@@ -249,10 +249,21 @@ final class FuzzyPrefixTests: XCTestCase {
         // D4: `progra` completes to three words and the fuzzy search still runs on the
         // keystroke, so `progress` (through `progr`, the extra vowel `a` removed) joins them;
         // the ordinary completions keep the lead.
-        let s = e.suggestions(line: "progra", lineOptedOut: false)
+        let s = e.suggestions(line: "I think progra", lineOptedOut: false)
         XCTAssertEqual(s.map(\.text), ["program", "programming", "programmer", "progress"])
         XCTAssertEqual(s.map(\.kind), [.completion, .completion, .completion, .correction])
         XCTAssertEqual(s[3].score, 0.35 * 120 / 255, accuracy: 1e-9)
+    }
+
+    func testCommandLineWithEnoughCompletionsGetsNoFuzzyChips() throws {
+        let e = try engine(words: programs + [("programmer", 100)])
+        // Not prose (`progra` alone is an undecided line): three ordinary completions keep
+        // the strip, so `progress` is not offered.
+        let s = e.suggestions(line: "progra", lineOptedOut: false)
+        XCTAssertEqual(s.map(\.text), ["program", "programming", "programmer"])
+        // Below the gate (two completions) the fuzzy chip still fills the strip.
+        let sparse = try engine(words: programs)
+        XCTAssertTrue(sparse.suggestions(line: "progra", lineOptedOut: false).map(\.text).contains("progress"))
     }
 
     func testRunsWhenFewerThanThreeCompletions() throws {

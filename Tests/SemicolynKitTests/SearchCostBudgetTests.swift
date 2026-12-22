@@ -124,9 +124,11 @@ final class SearchCostBudgetTests: XCTestCase {
     /// with the word verdict and the widening typo ladder (typo-model step 3: always-on
     /// fuzzy search, two-slip and far steps, command-position fix slots); re-pinned
     /// deliberately with the corrected next-word context (D5: a `.typo` previous word reads
-    /// as its correction). Any other change to it is a ranking change.
-    private static let goldenDigest: UInt64 = 0xf7a6_10a5_3210_e51a
-    private static let goldenChips = 13_468
+    /// as its correction); re-pinned deliberately when non-prose lines with 3+ ordinary
+    /// completions stopped getting fuzzy chips and non-tool fixes for a token that is no
+    /// confident typo. Any other change to it is a ranking change.
+    private static let goldenDigest: UInt64 = 0x2dd1_23a1_2494_e974
+    private static let goldenChips = 13_414
 
     func testRankingMatchesTheGoldenDigest() throws {
         let m = try Measurement.shared.get()
