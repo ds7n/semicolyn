@@ -429,6 +429,15 @@ final class CommandScopeTests: XCTestCase {
         guard case .flagsOnly = positional.position else { return XCTFail("\(positional.position)") }
         XCTAssertEqual(positional.candidates(typed: "co", limit: .max, scanned: &cost.entriesScanned), [])
         XCTAssertTrue(positional.hasEntry(withFoldedPrefix: "--col", cost: &cost))
+
+        // A flag probe is one binary search: 1 probe, no scans, hit or miss (the replay's
+        // `git write-tree --missing-` once scanned 31,962 entries probing flag variants).
+        cost = SearchCost()
+        XCTAssertTrue(checkout.hasEntry(withFoldedPrefix: "--TR", cost: &cost))
+        XCTAssertTrue(checkout.hasEntry(withFoldedPrefix: "-b", cost: &cost))
+        XCTAssertFalse(checkout.hasEntry(withFoldedPrefix: "--trz", cost: &cost))
+        XCTAssertFalse(checkout.hasEntry(withFoldedPrefix: "-c", cost: &cost))
+        XCTAssertEqual(cost, SearchCost(variantsProbed: 4, entriesScanned: 0))
     }
 
     func testToolPrefixProbeAtTheEdgesOfTheIndex() {

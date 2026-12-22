@@ -176,9 +176,8 @@ public struct CommandTree: Sendable {
     }
 
     /// True when `position` holds an entry whose folded form starts with `prefix.lowercased()`:
-    /// O(log n) over tools, pipe targets or children; a `-` prefix reads the (short) flag list.
-    fileprivate func hasEntry(in position: CommandScope.Position, withFoldedPrefix prefix: String,
-                              scanned: inout Int) -> Bool {
+    /// one O(log n) search over tools, pipe targets, children or (for a `-` prefix) flags.
+    fileprivate func hasEntry(in position: CommandScope.Position, withFoldedPrefix prefix: String) -> Bool {
         switch position {
         case .none:
             return false
@@ -189,23 +188,13 @@ public struct CommandTree: Sendable {
             let node = nodes[id]
             if prefix.hasPrefix("-") || node.childIDs.isEmpty {
                 guard prefix.hasPrefix("-") else { return false }
-                return Self.anyFlag(node.flags, withFoldedPrefix: prefix, scanned: &scanned)
+                return node.flagIndex.hasEntry(withFoldedPrefix: prefix)
             }
             return node.childIndex.hasEntry(withFoldedPrefix: prefix)
         case .flagsOnly(let id):
             guard prefix.hasPrefix("-") else { return false }
-            return Self.anyFlag(nodes[id].flags, withFoldedPrefix: prefix, scanned: &scanned)
+            return nodes[id].flagIndex.hasEntry(withFoldedPrefix: prefix)
         }
-    }
-
-    private static func anyFlag(_ flags: [ScoredWord], withFoldedPrefix prefix: String, scanned: inout Int) -> Bool {
-        let key = prefix.lowercased()
-        for (i, flag) in flags.enumerated() where flag.text.lowercased().hasPrefix(key) {
-            scanned += i + 1
-            return true
-        }
-        scanned += flags.count
-        return false
     }
 
     // MARK: - Serialization
@@ -335,7 +324,7 @@ struct CommandScope: Sendable {
     func hasEntry(withFoldedPrefix prefix: String, cost: inout SearchCost) -> Bool {
         guard position != .none else { return false }
         cost.variantsProbed += 1
-        return tree.hasEntry(in: position, withFoldedPrefix: prefix, scanned: &cost.entriesScanned)
+        return tree.hasEntry(in: position, withFoldedPrefix: prefix)
     }
 
     /// The case-matched candidates for `typed`, best `limit` first (score desc, then UTF-8
@@ -357,10 +346,13 @@ private struct IndexedNode: Sendable {
     private(set) var childIDs: [String: Int] = [:]
     /// The children by folded name; positions index ``children``.
     private(set) var childIndex = FoldedNameIndex(names: [])
+    /// The flags by folded text (prefix probes only; candidates read ``flags`` in order).
+    let flagIndex: FoldedNameIndex
 
     init(word: ScoredWord, flags: [ScoredWord]) {
         self.word = word
         self.flags = flags
+        flagIndex = FoldedNameIndex(names: flags.map(\.text))
     }
 
     mutating func attach(children ids: [Int], names: [String]) {
