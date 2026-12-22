@@ -151,6 +151,23 @@ func correctedContext(_ ctx: LineContext, sources: RankingSources, cost: inout S
                        inQuotes: ctx.inQuotes, recentRawWords: ctx.recentRawWords)
 }
 
+/// True when `word` (a lookup form) should not be learned because it reads as a typo (D3):
+/// letters only, not a known tool or learned literal, and either a confident typo or not a
+/// dictionary entry with some English word one edit away. English words, common or rare
+/// (`.weak`, D3a), are never typos.
+func looksLikeTypo(_ word: String, sources: RankingSources) -> Bool {
+    guard !word.isEmpty, word.allSatisfy(\.isLetter) else { return false }
+    if sources.commands?.isKnownTool(word) == true { return false }
+    let unigram = sources.learned.unigram
+    if unigram.containsLiteral(word) || unigram.containsLiteral(word.lowercased()) { return false }
+    var cost = SearchCost()
+    switch wordVerdict(word, commandPosition: false, proseLine: false, sources: sources, cost: &cost) {
+    case .typo: return true
+    case .unknown(let nearest): return nearest != nil
+    case .word, .weak: return false
+    }
+}
+
 /// ``wordVerdictAndFixes(_:commandPosition:proseLine:sources:cost:)``'s verdict alone.
 func wordVerdict(_ token: String, commandPosition: Bool, proseLine: Bool, sources: RankingSources,
                  cost: inout SearchCost) -> WordVerdict {
