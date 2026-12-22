@@ -122,10 +122,11 @@ final class SearchCostBudgetTests: XCTestCase {
     /// factors (typo-model step 2), which change correction and fuzzy scores and the
     /// fuzzy variant order (`0x77bb_c52d_a165_c60a`, 13,247 chips); re-pinned deliberately
     /// with the word verdict and the widening typo ladder (typo-model step 3: always-on
-    /// fuzzy search, two-slip and far steps, command-position fix slots). Any other change
-    /// to it is a ranking change.
-    private static let goldenDigest: UInt64 = 0xfb10_7dea_214e_9518
-    private static let goldenChips = 13_456
+    /// fuzzy search, two-slip and far steps, command-position fix slots); re-pinned
+    /// deliberately with the corrected next-word context (D5: a `.typo` previous word reads
+    /// as its correction). Any other change to it is a ranking change.
+    private static let goldenDigest: UInt64 = 0xf7a6_10a5_3210_e51a
+    private static let goldenChips = 13_468
 
     func testRankingMatchesTheGoldenDigest() throws {
         let m = try Measurement.shared.get()
@@ -179,8 +180,9 @@ final class SearchCostBudgetTests: XCTestCase {
         let e = PredictorEngine(learned: .empty, english: dict, commands: nil)
         let result = e.suggestionsWithCost(line: "hello ", lineOptedOut: false)
         XCTAssertEqual(result.suggestions.map(\.text), ["world", "there"])
-        // English successors (1 probe, 2 scanned) + learned bigrams (1 probe, 0 scanned).
-        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 2, entriesScanned: 2))
+        // The context verdict on `hello` (learned literal 1, dictionary entry 1); English
+        // successors (1 probe, 2 scanned) + learned bigrams (1 probe, 0 scanned).
+        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 4, entriesScanned: 2))
     }
 
     func testShortTokenChargesCompletionRunLearnedProbesAndVerdictChecks() throws {
@@ -208,18 +210,21 @@ final class SearchCostBudgetTests: XCTestCase {
         let git = e.suggestionsWithCost(line: "git ", lineOptedOut: false)
         XCTAssertEqual(git.suggestions.map(\.text), ["add", "commit", "push"])
         // Tool check for the line kind (1 probe); the scope's head lookup (1 probe) and its
-        // 3 children read (3 scans); learned bigrams (1 probe).
-        XCTAssertEqual(git.cost, SearchCost(variantsProbed: 3, entriesScanned: 3))
+        // 3 children read (3 scans); the context verdict on `git` (tool 1, learned 1);
+        // learned bigrams (1 probe).
+        XCTAssertEqual(git.cost, SearchCost(variantsProbed: 5, entriesScanned: 3))
 
         let commit = e.suggestionsWithCost(line: "git commit ", lineOptedOut: false)
         XCTAssertEqual(commit.suggestions.map(\.text), ["-m", "--amend"])
         // Tool check (1), head (1), the walk to `commit` (1), learned bigrams (1), learned
-        // trigrams (1); the 2 flags read (2 scans).
-        XCTAssertEqual(commit.cost, SearchCost(variantsProbed: 5, entriesScanned: 2))
+        // trigrams (1); the context verdicts on `commit` and `git` (tool and learned, 2 each);
+        // the 2 flags read (2 scans).
+        XCTAssertEqual(commit.cost, SearchCost(variantsProbed: 9, entriesScanned: 2))
 
         let unknown = e.suggestionsWithCost(line: "nope ", lineOptedOut: false)
         XCTAssertEqual(unknown.suggestions, [])
-        // An unknown head is one failed lookup (1 probe) and scans nothing.
-        XCTAssertEqual(unknown.cost, SearchCost(variantsProbed: 3, entriesScanned: 0))
+        // An unknown head is one failed lookup (1 probe) and scans nothing; the context
+        // verdict on `nope` (tool 1, learned 1).
+        XCTAssertEqual(unknown.cost, SearchCost(variantsProbed: 5, entriesScanned: 0))
     }
 }

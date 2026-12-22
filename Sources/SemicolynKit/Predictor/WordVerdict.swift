@@ -113,6 +113,44 @@ func wordVerdictAndFixes(_ token: String, commandPosition: Bool, proseLine: Bool
     return (verdict, fixes)
 }
 
+/// The form of a completed word to use as next-word and trigram context (D5): its confident
+/// correction when its verdict is `.typo(c)`, else the word itself. A word in a secret
+/// position (`inSecretReach`) is never corrected, and neither is a learned literal in
+/// command position (a learned alias keeps its own successors). One slip only.
+func contextWord(_ word: String, inSecretReach: Bool, commandPosition: Bool, proseLine: Bool,
+                 sources: RankingSources, cost: inout SearchCost) -> String {
+    guard !inSecretReach, !word.isEmpty else { return word }
+    if commandPosition, sources.learned.unigram.containsLiteral(word)
+        || sources.learned.unigram.containsLiteral(word.lowercased()) {
+        return word
+    }
+    let verdict = wordVerdict(word, commandPosition: commandPosition, proseLine: proseLine, sources: sources,
+                              cost: &cost)
+    guard case .typo(let correction) = verdict else { return word }
+    return correction
+}
+
+/// `ctx` with its previous and second-previous words replaced by their
+/// ``contextWord(_:inSecretReach:commandPosition:proseLine:sources:cost:)`` forms. Everything
+/// else (the token being typed, the raw words the secret rules read) is unchanged.
+func correctedContext(_ ctx: LineContext, sources: RankingSources, cost: inout SearchCost) -> LineContext {
+    let prose = ctx.kind == .prose
+    let previous = ctx.previousWord.map {
+        contextWord($0, inSecretReach: isInSecretReach(ctx, back: 1),
+                    commandPosition: !ctx.inQuotes && ctx.segmentWords.count == 1, proseLine: prose,
+                    sources: sources, cost: &cost)
+    }
+    let previous2 = ctx.previousWord2.map {
+        contextWord($0, inSecretReach: isInSecretReach(ctx, back: 2),
+                    commandPosition: !ctx.inQuotes && ctx.segmentWords.count == 2, proseLine: prose,
+                    sources: sources, cost: &cost)
+    }
+    guard previous != ctx.previousWord || previous2 != ctx.previousWord2 else { return ctx }
+    return LineContext(kind: ctx.kind, segmentWords: ctx.segmentWords, afterPipe: ctx.afterPipe,
+                       currentToken: ctx.currentToken, previousWord: previous, previousWord2: previous2,
+                       inQuotes: ctx.inQuotes, recentRawWords: ctx.recentRawWords)
+}
+
 /// ``wordVerdictAndFixes(_:commandPosition:proseLine:sources:cost:)``'s verdict alone.
 func wordVerdict(_ token: String, commandPosition: Bool, proseLine: Bool, sources: RankingSources,
                  cost: inout SearchCost) -> WordVerdict {

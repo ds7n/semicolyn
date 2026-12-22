@@ -116,7 +116,8 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
     var ranked: [Suggestion]
     if typed.isEmpty {
         guard !lineOptedOut else { return [] }
-        ranked = nextWordSuggestions(ctx: ctx, weight: sources.weights.nextWord, sources: sources, cost: &cost)
+        ranked = nextWordSuggestions(ctx: correctedContext(ctx, sources: sources, cost: &cost),
+                                     weight: sources.weights.nextWord, sources: sources, cost: &cost)
     } else {
         // Never predict past a secret value: the typed token follows a secret flag or
         // header, or embeds one (`--password=value`, `user:pass@host`).
@@ -126,7 +127,8 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
         ranked = completion.suggestions
         if !lineOptedOut, !typedIsSecret, completion.verdict.isRealWord {
             // The context the next word would be typed in: the same line after a space.
-            let nextCtx = lineContext(line: line + " ", isKnownTool: isKnownTool)
+            let nextCtx = correctedContext(lineContext(line: line + " ", isKnownTool: isKnownTool),
+                                           sources: sources, cost: &cost)
             let taken = Set(ranked.map(\.text))
             let next = nextWordSuggestions(ctx: nextCtx, weight: sources.weights.nextWordAfterWord, sources: sources,
                                            cost: &cost)
@@ -211,7 +213,9 @@ private func completionSuggestions(typed: String, ctx: LineContext, sources: Ran
         scope = commands.scope(segmentWords: ctx.segmentWords, afterPipe: ctx.afterPipe, cost: &cost)
     }
     var plausibleTexts = Set<String>()
-    var scores = completionScores(typed: typed, ctx: ctx, sources: sources, scope: scope,
+    // Context bonuses read a typo'd previous word as its correction (D5).
+    let contextCtx = correctedContext(ctx, sources: sources, cost: &cost)
+    var scores = completionScores(typed: typed, ctx: contextCtx, sources: sources, scope: scope,
                                   plausible: &plausibleTexts, cost: &cost)
     scores[typed] = nil
     var ranked: [Suggestion] = scores.compactMap { text, score in
