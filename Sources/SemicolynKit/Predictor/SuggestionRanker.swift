@@ -18,11 +18,15 @@ public struct Suggestion: Equatable, Sendable {
     public let kind: Kind
     /// Comparable across sources; higher ranks first.
     public let score: Double
+    /// Set on typo chips: whether the chip fixes the whole typed word or completes a
+    /// prefix one edit away. Tapping a whole-word fix teaches a slip (D9).
+    public let repair: TypoRepair?
 
-    public init(text: String, kind: Kind, score: Double) {
+    public init(text: String, kind: Kind, score: Double, repair: TypoRepair? = nil) {
         self.text = text
         self.kind = kind
         self.score = score
+        self.repair = repair
     }
 }
 
@@ -61,6 +65,9 @@ public struct RankingWeights: Equatable, Sendable {
     /// (`porgr` finds `program`). Below `correction` (0.7, a whole-word fix) and well
     /// below a plain completion, since the typed prefix may simply be a rare word.
     public var fuzzyPrefix: Double = 0.35
+    /// How much a learned word slip lifts its correction: up to `1 + learnedSlip` times
+    /// the plain fix score once the user has taken it often (D9).
+    public var learnedSlip: Double = 1.0
 
     public init() {}
 }
@@ -230,22 +237,62 @@ private func completionSuggestions(typed: String, ctx: LineContext, sources: Ran
         cost.variantsProbed += 1
         isTool = commands.isKnownTool(typed)
     }
-    let search = TypoSearch(
+    var search = TypoSearch(
         typed: typed, ctx: ctx, sources: sources, scope: scope,
         completionsFolded: Set(ranked.map { $0.text.lowercased() }), commandPosition: commandPosition,
         toolFixes: commandPosition && !isTool && !secret)
-    let pool: TypoCandidates
+    var pool: TypoCandidates
     if secret {
         pool = search.secretValueFixes(verdict: verdict, englishFixes: englishFixes)
-    } else if verdict != .word {
-        let plausibleCompletion = ranked.contains { plausibleTexts.contains($0.text) }
-        pool = search.ladder(verdict: verdict, englishFixes: englishFixes, plausibleCompletion: plausibleCompletion,
-                             cost: &cost)
     } else {
-        pool = search.nearToolFixes(cost: &cost)
+        // The user's learned key slips lift the fixes they explain (D9); never near a secret.
+        var fixes = englishFixes
+        let keySlips = sources.learned.slips.keySlipTerms()
+        if keySlips != .none {
+            search.keySlips = keySlips
+            if !fixes.isEmpty, let english = sources.english {
+                fixes = englishOneSlipFixes(for: typed, in: english, keySlips: keySlips, cost: &cost)
+            }
+        }
+        if verdict != .word {
+            let plausibleCompletion = ranked.contains { plausibleTexts.contains($0.text) }
+            pool = search.ladder(verdict: verdict, englishFixes: fixes, plausibleCompletion: plausibleCompletion,
+                                 cost: &cost)
+        } else {
+            pool = search.nearToolFixes(cost: &cost)
+        }
+        addWordSlipFixes(typed: typed, sources: sources, to: &pool, cost: &cost)
     }
     ranked += typoChips(pool, search: search, verdict: verdict, completionTexts: Set(scores.keys))
     return (ranked, verdict)
+}
+
+/// The user's stored word slips for `typed` (D9) as whole-word fixes, each scored
+/// `correction * term * (1 + boost)`: `term` is the correction's own source term (English or
+/// tool `score/255`, else its learned-count term), so a slip toward a rare word cannot lead
+/// on count alone; `boost` grows with how often the user took that fix.
+private func addWordSlipFixes(typed: String, sources: RankingSources, to pool: inout TypoCandidates,
+                              cost: inout SearchCost) {
+    let w = sources.weights
+    let capitalize = typed.first?.isUppercase ?? false
+    for (correction, boost) in sources.learned.slips.wordSlipBoosts(for: typed) {
+        cost.variantsProbed += 1
+        var text = correction
+        let term: Double
+        if let stored = sources.english?.bestStoredForm(ofFolded: correction) {
+            text = stored.text
+            term = Double(stored.score) / 255
+        } else if let score = sources.commands?.toolScore(named: correction) {
+            term = Double(score) / 255
+        } else {
+            let count = roundedUpCount(sources.learned.unigram.estimate(correction))
+            term = learnedTerm(count: count, saturation: w.learnedSaturation)
+        }
+        if capitalize, let first = text.first { text = first.uppercased() + text.dropFirst() }
+        guard term > 0, !sources.filter.excludes(text) else { continue }
+        let value = w.correction * term * (1 + w.learnedSlip * boost)
+        pool.fixes[text, default: .init()].other = max(pool.fixes[text]?.other ?? 0, value)
+    }
 }
 
 /// Summed completion terms per display text, before the exact-typed drop and filter.

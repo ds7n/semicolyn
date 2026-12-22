@@ -52,6 +52,10 @@ actor PredictorActor {
         }
     }
 
+    /// Learn the correction chips tapped on the line just committed (call after `record`).
+    /// See `PredictorEngine.recordSlips(_:)`.
+    func recordSlips(_ events: [SlipEvent]) { engine.recordSlips(events) }
+
     /// Ranked chips for the token at the end of `line`. See
     /// `PredictorEngine.suggestions(line:lineOptedOut:limit:)`.
     func suggestions(line: String, lineOptedOut: Bool) -> [Suggestion] {

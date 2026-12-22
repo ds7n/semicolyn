@@ -181,6 +181,14 @@ public struct InputTokenTracker: Equatable, Sendable {
 
     public init() {}
 
+    /// True when the token being typed would be dropped as a secret value if committed now:
+    /// inside a paste, after a Tab-completed flag, after a secret header's auth scheme, or
+    /// a denylisted value after its flag or header (``isSecretValueToken(_:precededBy:)``).
+    public var currentTokenIsSecretValue: Bool {
+        withinPaste || nextTokenMayBeSecretValue || credentialFollowsScheme
+            || isSecretValueToken(current, precededBy: secretCheckPrev)
+    }
+
     /// Fold one chunk of outgoing bytes. Returns the tokens committed by this chunk
     /// (newest last), in order, for the caller to learn.
     ///

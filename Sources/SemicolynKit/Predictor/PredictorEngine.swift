@@ -76,6 +76,10 @@ public struct PredictorEngine: Sendable {
     /// contexts, so a once-typed secret never enters the suggestable store.
     private var graduation = GraduationTier()
 
+    /// The slip events of the last committed line (D9), ephemeral: folded into
+    /// `learned.slips` at the next ``beginLine()``, dropped by ``forgetLastLine()``.
+    private var slipJournal: [SlipEvent] = []
+
     /// The current learned state, for the app to flush via ``LearnedStore``.
     public var state: LearnedState { learned }
 
@@ -210,19 +214,50 @@ public struct PredictorEngine: Sendable {
     /// persistent learned store is untouched, only un-graduated deferrals are lost.
     public mutating func resetGraduation() {
         graduation.reset()
+        slipJournal = []
+        learned.slips.dropPending()
     }
 
     /// Mark an input-line boundary for surgical forget-last-line (App calls at Enter).
-    public mutating func beginLine() { graduation.beginLine() }
+    /// The previous line's slip events are learned now.
+    public mutating func beginLine() {
+        graduation.beginLine()
+        if !slipJournal.isEmpty { learned.slips.promote(slipJournal) }
+        slipJournal = []
+    }
 
     /// Drop the current line's still-pending (un-graduated) tokens, the "oops, I just
     /// typed a secret" tool. A clean ephemeral delete: no CMS decrement, no index surgery.
-    public mutating func forgetLastLine() { graduation.forgetLastLine() }
+    /// The line's slip events go too.
+    public mutating func forgetLastLine() {
+        graduation.forgetLastLine()
+        slipJournal = []
+    }
+
+    /// Learn the correction chips tapped on the line just committed (D9), through the same
+    /// gate as ``record``: nothing while not learning or paused. An event is dropped when
+    /// its typo or correction is excluded or pattern-adjacent (L5, L7), when the typo is not
+    /// letters only or not 3...32 characters long, or when the correction's verdict is not
+    /// `.word` (no slip toward a junk word). The kept events wait in the line's journal
+    /// until the next ``beginLine()``, so ``forgetLastLine()`` can still drop them.
+    public mutating func recordSlips(_ events: [SlipEvent]) {
+        guard learns, !learningPaused else { return }
+        let sources = rankingSources()
+        slipJournal = events.filter { event in
+            let forms = [event.typo, event.correction]
+            guard !forms.contains(where: { filter.excludes($0) || filter.isPatternAdjacent($0) }),
+                  (3...32).contains(event.typo.count), event.typo.allSatisfy(\.isLetter) else { return false }
+            var cost = SearchCost()
+            return wordVerdict(event.correction, commandPosition: false, proseLine: false, sources: sources,
+                               cost: &cost) == .word
+        }
+    }
 
     /// Wipe all user-derived learned state (persistent learned axes + ephemeral output
     /// + L6 tier). The bundled dictionaries are `let`s and are untouched. Panic-purge's Kit half.
     public mutating func purgeLearned() {
         learned = .empty
+        slipJournal = []
         output.clear()
         resetHarvestContext()
         graduation.reset()
