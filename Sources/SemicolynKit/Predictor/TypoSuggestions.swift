@@ -365,7 +365,7 @@ func typoChips(_ pool: TypoCandidates, search: TypoSearch, verdict: WordVerdict,
             all.removeAll { $0.key == top.key }
         }
     }
-    var out = chosen.map { Suggestion(text: $0.text, kind: .correction, score: $0.score) }
+    var out = chosen.map { Suggestion(text: $0.text, kind: .correction, score: $0.score, repair: .wholeWord) }
 
     let chosenFolded = Set(chosen.map { $0.text.lowercased() })
     let englishWeight = discount || search.ctx.kind == .command ? w.englishInCommand : w.english
@@ -374,6 +374,8 @@ func typoChips(_ pool: TypoCandidates, search: TypoSearch, verdict: WordVerdict,
         .map { (key: $0.key, value: max($0.value.english * englishWeight, $0.value.other)) }
         .filter { $0.value > 0 }
         .sorted { a, b in a.value != b.value ? a.value > b.value : a.key.utf8.lexicographicallyPrecedes(b.key.utf8) }
-    out += prefixes.prefix(FuzzyPrefix.maxResults).map { Suggestion(text: $0.key, kind: .correction, score: $0.value) }
+    out += prefixes.prefix(FuzzyPrefix.maxResults).map {
+        Suggestion(text: $0.key, kind: .correction, score: $0.value, repair: .prefix)
+    }
     return out
 }

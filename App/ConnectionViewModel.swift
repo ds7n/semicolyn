@@ -353,6 +353,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Chip texts the user accepted on the current input line, passed to `record` so
     /// a tapped word graduates faster. Cleared at each line commit and line reset.
     private var acceptedThisLine: Set<String> = []
+    /// Correction chips tapped on the current input line (D9), learned at its commit
+    /// through the same gate as its words. Cleared wherever `acceptedThisLine` is.
+    private var slipsThisLine: [SlipEvent] = []
     /// The auto-space a chip tap typed, pending retraction by the next key (smart
     /// punctuation, D1). Armed in `acceptSuggestion`; every typed chunk passes it in
     /// `sendTypedInput`; input that bypasses the keybar router disarms it.
@@ -1143,6 +1146,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         pendingLineTokens.removeAll()     // drop any un-flushed line tokens
         lineSegmentRows.reset()
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         predictorLineGeneration += 1      // orphan any settle still scheduled
         moshPredictAlways = false
         clearPredictorChips()
@@ -3327,6 +3331,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // one learned line (words typed while off must never be recorded after turning on).
         pendingLineTokens.removeAll(keepingCapacity: true)
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         lineSegmentRows.reset()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
@@ -3780,6 +3785,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // Enter (see `editedLine`); any other break abandons the earlier words.
             pendingLineTokens.removeAll(keepingCapacity: true)
             acceptedThisLine.removeAll()
+            slipsThisLine.removeAll()
             lineSegmentRows.reset()
             passwordDetector.resetLine()
             predictorLineGeneration += 1
@@ -3838,8 +3844,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let optedOut = tracker.lastCommittedLineOptedOut
         let toLearn = pendingLineTokens
         let accepted = acceptedThisLine
+        // A tap undone before Enter (its correction is no longer on the line) teaches nothing.
+        let slips = survivingSlipEvents(slipsThisLine, committedTokens: toLearn.map(\.token))
         pendingLineTokens.removeAll(keepingCapacity: true)
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
         guard suggestionsShown else {
@@ -3860,6 +3869,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             await predictor?.beginLine()
             await predictor?.record(toLearn, echoConfirmed: learn, optedOut: optedOut,
                                     accepted: accepted)
+            await predictor?.recordSlips(slips)
         }
     }
 
@@ -3915,6 +3925,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let chip = chips[index]
         guard let edit = acceptanceEdit(for: chip, line: tracker.line) else { return }
         acceptedThisLine.insert(chip.text)
+        // Read before the edit: the typed token and its secret standing (D9).
+        if let slip = slipEvent(accepting: chip, tracker: tracker) { slipsThisLine.append(slip) }
         DebugLog.shared.log(.predictor,
             "predictor:accept slot=\(index) kind=\(chip.kind) saved=\(keystrokesSaved(edit))")
         clearPredictorChips()   // clear immediately; the echo round-trip repopulates
