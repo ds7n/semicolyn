@@ -10,6 +10,10 @@ public struct AcceptanceEdit: Equatable, Sendable {
         self.backspaces = backspaces
         self.text = text
     }
+
+    /// True when the edit ends with the space ``acceptanceEdit(for:line:)`` appends after a
+    /// word (not after `/` or `=`), which a following punctuation mark may retract.
+    public var endsWithAutoSpace: Bool { text.hasSuffix(" ") }
 }
 
 /// The edit for accepting `suggestion` against the current `line`, or nil when the chip no
