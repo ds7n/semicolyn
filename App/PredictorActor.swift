@@ -56,10 +56,13 @@ actor PredictorActor {
     /// See `PredictorEngine.recordSlips(_:)`.
     func recordSlips(_ events: [SlipEvent]) { engine.recordSlips(events) }
 
-    /// Ranked chips for the token at the end of `line`. See
-    /// `PredictorEngine.suggestions(line:lineOptedOut:limit:)`.
-    func suggestions(line: String, lineOptedOut: Bool) -> [Suggestion] {
-        engine.suggestions(line: line, lineOptedOut: lineOptedOut)
+    /// Ranked chips for the token at the end of `line`, and how long ranking took (ms, for
+    /// the `predictor:suggest` log). See `PredictorEngine.suggestions(line:lineOptedOut:limit:)`.
+    func suggestions(line: String, lineOptedOut: Bool) -> (chips: [Suggestion], ms: Double) {
+        let start = DispatchTime.now().uptimeNanoseconds
+        let chips = engine.suggestions(line: line, lineOptedOut: lineOptedOut)
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
+        return (chips, Double(elapsed) / 1_000_000)
     }
 
     /// Harvest one coalesced output chunk. See `PredictorEngine.harvest(_:)`.
