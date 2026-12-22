@@ -107,13 +107,19 @@ final class SuggestionRankerTests: XCTestCase {
         var e = try RankFixture.engine()
         for prev in ["a", "b", "c"] { e.record("GitHub", after: prev) }
         let s = e.suggestions(line: "gith", lineOptedOut: false)
-        XCTAssertEqual(s.filter { $0.kind == .completion }.map(\.text), ["GitHub"])
-        // "git" is also the tool one deletion away from "gith": the extra `h` sits beside `t`,
-        // 1.8 keys away (factor 0.574), so a correction at 0.7 * 255/255 * 0.574.
-        XCTAssertEqual(s.map(\.text), ["git", "GitHub"])
-        XCTAssertEqual(s[0].kind, .correction)
-        XCTAssertEqual(s[0].score, 0.7 * pow(0.4, 2 * (3.25.squareRoot() - 1.5)), accuracy: 1e-9)
-        XCTAssertEqual(s[1].score, 2 / saturationLog, accuracy: 1e-9)
+        // "git" is the tool one deletion away from "gith", but the extra `h` sits 1.8 keys
+        // from `t` (factor 0.574): a far edit, searched only in the ladder's third step, which
+        // never runs here because the learned completion `GitHub` is plausible.
+        XCTAssertEqual(s.map(\.text), ["GitHub"])
+        XCTAssertEqual(s[0].kind, .completion)
+        XCTAssertEqual(s[0].score, 2 / saturationLog, accuracy: 1e-9)
+
+        // Control: with nothing learned the third step runs and offers the far fix, at
+        // 0.7 * 255/255 * 0.574.
+        let bare = try RankFixture.engine().suggestions(line: "gith", lineOptedOut: false)
+        XCTAssertEqual(bare.map(\.text), ["git"])
+        XCTAssertEqual(bare[0].kind, .correction)
+        XCTAssertEqual(bare[0].score, 0.7 * pow(0.4, 2 * (3.25.squareRoot() - 1.5)), accuracy: 1e-9)
     }
 
     func testLearnedCaseConflictNotOffered() throws {

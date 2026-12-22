@@ -6,12 +6,12 @@
 ///
 /// - `variantsProbed`: every lookup of a candidate string in a store: a whole-word lookup
 ///   (dictionary entry, tool name, learned literal), a prefix lookup (a dictionary prefix
-///   probe, a completion run's binary search, a learned prefix query) and a keyed list lookup
-///   (successors of a word, trigram successors of a pair).
+///   probe, a completion run's binary search, a learned prefix query, a command-scope prefix
+///   probe), a keyed list lookup (successors of a word, trigram successors of a pair) and each
+///   word of a command segment resolved into a ``CommandScope`` (the head tool, each later word).
 /// - `entriesScanned`: every entry visited in a run or list: completion runs, successor and
-///   trigram lists, learned candidate lists, screen words, and the command tree's linear
-///   searches (each tool name compared while finding the head tool, each child compared while
-///   walking a later word, each tool, pipe target, child or flag mapped as a candidate).
+///   trigram lists, learned candidate lists, screen words, and the tools, pipe targets,
+///   children or flags a command scope reads.
 package struct SearchCost: Equatable, Sendable {
     package var variantsProbed: Int
     package var entriesScanned: Int

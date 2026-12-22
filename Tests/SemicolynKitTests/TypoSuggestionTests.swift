@@ -84,11 +84,18 @@ final class TypoSuggestionTests: XCTestCase {
         // `gtk` (i -> k touch) and `gui` (t -> u, 2.0 keys apart) are both one replacement away.
         let e = try engine(tools: [("git", 255), ("gtk", 200), ("gui", 100)])
         let s = chips(e, "gti")
-        XCTAssertEqual(s.map(\.text), ["git", "gtk", "gui"])
+        // The near tool fixes take both fix slots (slot A `git`, and with no other fix the
+        // second near tool fix); `gui` is a far edit, searched only in the ladder's third
+        // step, which never runs once a tool fix (plausible) was found.
+        XCTAssertEqual(s.map(\.text), ["git", "gtk"])
         XCTAssertEqual(s[1].score, 0.7 * 200 / 255, accuracy: 1e-9)
-        // `gui` is no whole-word correction here (the top two are `git` and `gtk`); it is
-        // the fuzzy-prefix chip: 0.35 * 0.4 (replacement 2.0 keys away) * 100/255.
-        XCTAssertEqual(s[2].score, 0.35 * 0.4 * 100 / 255, accuracy: 1e-9)
+
+        // Control: with the far tool alone, the third step runs and offers it as a whole-word
+        // fix at 0.7 * 0.4 (2.0 keys apart) * 100/255.
+        let far = chips(try engine(tools: [("gui", 100)]), "gti")
+        XCTAssertEqual(far.map(\.text), ["gui"])
+        XCTAssertEqual(far[0].kind, .correction)
+        XCTAssertEqual(far[0].score, 0.7 * 0.4 * 100 / 255, accuracy: 1e-9)
     }
 
     func testToolCorrectionPassesTheReadTimeFilter() throws {
@@ -118,10 +125,13 @@ final class TypoSuggestionTests: XCTestCase {
 
     func testLearnedCorrectionIsWeightedByCount() throws {
         let e = try engine(learned: [("rate", 2), ("cate", 2)])
-        // `tate`: r touches t, c is 2.06 keys away (factor 0.357).
+        // `tate`: r touches t, c is 2.06 keys away (factor 0.357, a far edit).
         let s = chips(e, "tate")
         XCTAssertEqual(s.first { $0.text == "rate" }?.score ?? -1, 0.7 * learnedTerm(2), accuracy: 1e-9)
-        XCTAssertEqual(s.first { $0.text == "cate" }?.score ?? -1,
+        XCTAssertNil(s.first { $0.text == "cate" }, "far: the ladder's third step never runs after `rate`")
+        // With the far literal alone the third step runs and weights it by the key distance.
+        let far = chips(try engine(learned: [("cate", 2)]), "tate")
+        XCTAssertEqual(far.first { $0.text == "cate" }?.score ?? -1,
                        0.7 * learnedTerm(2) * pow(0.4, 2 * (4.25.squareRoot() - 1.5)), accuracy: 1e-9)
     }
 
@@ -234,12 +244,15 @@ final class FuzzyPrefixTests: XCTestCase {
 
     // MARK: when it runs
 
-    func testSkippedWhenOrdinaryCompletionsAreEnough() throws {
+    func testRunsEvenWhenOrdinaryCompletionsAreEnough() throws {
         let e = try engine(words: programs + [("programmer", 100)])
-        // `progra` completes to three words; with 3 found the fuzzy search does not run, so
-        // `progress` (one edit from the prefix, not a completion) stays out.
-        XCTAssertEqual(e.suggestions(line: "progra", lineOptedOut: false).map(\.text),
-                       ["program", "programming", "programmer"])
+        // D4: `progra` completes to three words and the fuzzy search still runs on the
+        // keystroke, so `progress` (through `progr`, the extra vowel `a` removed) joins them;
+        // the ordinary completions keep the lead.
+        let s = e.suggestions(line: "progra", lineOptedOut: false)
+        XCTAssertEqual(s.map(\.text), ["program", "programming", "programmer", "progress"])
+        XCTAssertEqual(s.map(\.kind), [.completion, .completion, .completion, .correction])
+        XCTAssertEqual(s[3].score, 0.35 * 120 / 255, accuracy: 1e-9)
     }
 
     func testRunsWhenFewerThanThreeCompletions() throws {

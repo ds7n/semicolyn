@@ -120,22 +120,12 @@ final class SearchCostBudgetTests: XCTestCase {
     /// before `SearchCost` existed (base 848b830: `0xe51a_2769_c2c0_cd03`, 13,253 chips) and
     /// matched by the instrumented ranker; re-pinned deliberately with the graded keyboard
     /// factors (typo-model step 2), which change correction and fuzzy scores and the
-    /// fuzzy variant order. Any other change to it is a ranking change.
-    private static let goldenDigest: UInt64 = 0x77bb_c52d_a165_c60a
-    private static let goldenChips = 13_247
-
-    /// Scenarios whose measured maximum is over the ceiling on the step-1 ranker (every
-    /// probe count is under it): recorded in the implementation log, asserted from the
-    /// ladder step on (plan 3.3). All are the command tree's linear scans: the full tool list
-    /// per fuzzy variant at top level or after an unknown head, and large child lists.
-    private static let overProbeCeiling: Set<String> = []
-    private static let overScanCeiling: Set<String> = [
-        "first word: dokcer", "after pipe: dokcer", "first word: kubectl", "after pipe: kubectl",
-        "first word: wgwre", "after pipe: wgwre", "first word: tpeir", "after pipe: tpeir",
-        "first word: asdfghjklasd", "after pipe: asdfghjklasd", "npm isntall", "npm asdfghjklasd",
-        "systemctl restrat", "tmux attahc", "tmux asdfghjklasd", "aws cloudfromation", "aws asdfghjklasd",
-        "I asdfghjklasd",
-    ]
+    /// fuzzy variant order (`0x77bb_c52d_a165_c60a`, 13,247 chips); re-pinned deliberately
+    /// with the word verdict and the widening typo ladder (typo-model step 3: always-on
+    /// fuzzy search, two-slip and far steps, command-position fix slots). Any other change
+    /// to it is a ranking change.
+    private static let goldenDigest: UInt64 = 0xfb10_7dea_214e_9518
+    private static let goldenChips = 13_456
 
     func testRankingMatchesTheGoldenDigest() throws {
         let m = try Measurement.shared.get()
@@ -144,18 +134,17 @@ final class SearchCostBudgetTests: XCTestCase {
                        "a chip's text, kind or score differs from the pinned ranking")
     }
 
-    func testScenariosWithinTheCeilingStayWithinIt() throws {
+    /// Every scenario's every measured keystroke stays under the hard ceiling (plan 3.3,
+    /// asserted for all scenarios from the ladder step on; per-scenario caps are pinned
+    /// once tuning is done).
+    func testEveryScenarioStaysWithinTheCeiling() throws {
         let m = try Measurement.shared.get()
         XCTAssertEqual(m.scenarios.count, 45)
         for s in m.scenarios {
             print(String(format: "search-cost %@ probes=%d scans=%d", s.name, s.maxProbes, s.maxScans))
             XCTAssertGreaterThan(s.maxProbes, 0, s.name)
-            if !Self.overProbeCeiling.contains(s.name) {
-                XCTAssertLessThanOrEqual(s.maxProbes, SearchCostCeiling.probes, s.name)
-            }
-            if !Self.overScanCeiling.contains(s.name) {
-                XCTAssertLessThanOrEqual(s.maxScans, SearchCostCeiling.scans, s.name)
-            }
+            XCTAssertLessThanOrEqual(s.maxProbes, SearchCostCeiling.probes, s.name)
+            XCTAssertLessThanOrEqual(s.maxScans, SearchCostCeiling.scans, s.name)
         }
     }
 
@@ -194,7 +183,7 @@ final class SearchCostBudgetTests: XCTestCase {
         XCTAssertEqual(result.cost, SearchCost(variantsProbed: 2, entriesScanned: 2))
     }
 
-    func testShortTokenChargesCompletionRunLearnedProbesAndFinishedWordChecks() throws {
+    func testShortTokenChargesCompletionRunLearnedProbesAndVerdictChecks() throws {
         let dict = try english([("hello", 200), ("help", 100), ("hat", 90)])
         var state = LearnedState.empty
         state.unigram.record("hexagon", count: 2)
@@ -202,36 +191,35 @@ final class SearchCostBudgetTests: XCTestCase {
         let result = e.suggestionsWithCost(line: "he", lineOptedOut: false)
         XCTAssertEqual(result.suggestions.map(\.text), ["hello", "help", "hexagon"])
         // Completion run (1 probe, `hello` and `help` scanned); learned prefix queries `h`
-        // and `H` (2 probes, `hexagon` scanned); the next-word gate's finished-word check
-        // (English, learned as typed, learned lowercased: 3 probes). Three completions skip
-        // the fuzzy gate's check, and a 2-letter token gets no spelling, tool or learned
-        // variant search.
-        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 6, entriesScanned: 3))
+        // and `H` (2 probes, `hexagon` scanned); the word verdict: learned literal (1) and
+        // dictionary entry (1). A 2-letter token gets no one-slip, tool, learned or fuzzy
+        // search, and (no word) no next-word chips.
+        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 5, entriesScanned: 3))
 
         let fewer = PredictorEngine(learned: .empty, english: dict, commands: nil)
             .suggestionsWithCost(line: "he", lineOptedOut: false)
         XCTAssertEqual(fewer.suggestions.map(\.text), ["hello", "help"])
-        // Two completions: the fuzzy gate's finished-word check runs too (3 more probes).
-        XCTAssertEqual(fewer.cost, SearchCost(variantsProbed: 9, entriesScanned: 2))
+        // The same probes: the typo search no longer depends on the completion count (D4).
+        XCTAssertEqual(fewer.cost, SearchCost(variantsProbed: 5, entriesScanned: 2))
     }
 
-    func testCommandTreeLinearSearchesAreChargedAsScans() {
+    func testCommandScopeChargesAProbePerWordWalkedAndScansOnlyItsCandidates() {
         let e = PredictorEngine(learned: .empty, english: nil, commands: gitTree())
         let git = e.suggestionsWithCost(line: "git ", lineOptedOut: false)
         XCTAssertEqual(git.suggestions.map(\.text), ["add", "commit", "push"])
-        // Tool check for the line kind (1 probe); head search compares `ls`, `git` and the
-        // 3 children are mapped (5 scans); learned bigrams (1 probe).
-        XCTAssertEqual(git.cost, SearchCost(variantsProbed: 2, entriesScanned: 5))
+        // Tool check for the line kind (1 probe); the scope's head lookup (1 probe) and its
+        // 3 children read (3 scans); learned bigrams (1 probe).
+        XCTAssertEqual(git.cost, SearchCost(variantsProbed: 3, entriesScanned: 3))
 
         let commit = e.suggestionsWithCost(line: "git commit ", lineOptedOut: false)
         XCTAssertEqual(commit.suggestions.map(\.text), ["-m", "--amend"])
-        // Tool check (1), learned bigrams (1), learned trigrams (1); head search 2, the walk
-        // compares `add` and `commit` (2), the 2 flags mapped (2).
-        XCTAssertEqual(commit.cost, SearchCost(variantsProbed: 3, entriesScanned: 6))
+        // Tool check (1), head (1), the walk to `commit` (1), learned bigrams (1), learned
+        // trigrams (1); the 2 flags read (2 scans).
+        XCTAssertEqual(commit.cost, SearchCost(variantsProbed: 5, entriesScanned: 2))
 
         let unknown = e.suggestionsWithCost(line: "nope ", lineOptedOut: false)
         XCTAssertEqual(unknown.suggestions, [])
-        // An unknown head compares every tool name (2 scans) and finds nothing.
-        XCTAssertEqual(unknown.cost, SearchCost(variantsProbed: 2, entriesScanned: 2))
+        // An unknown head is one failed lookup (1 probe) and scans nothing.
+        XCTAssertEqual(unknown.cost, SearchCost(variantsProbed: 3, entriesScanned: 0))
     }
 }
