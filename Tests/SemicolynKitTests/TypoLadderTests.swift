@@ -148,7 +148,7 @@ final class TypoLadderTests: XCTestCase {
 
     func testSearchRunsWhateverTheCompletionCount() throws {
         let e = try englishEngine()
-        let thr = chips(e, "thr")
+        let thr = chips(e, "I think thr")   // prose: a command line gates fuzzy at 3+ completions
         XCTAssertEqual(chip(thr, "three")?.kind, .completion)
         XCTAssertEqual(chip(thr, "they")?.kind, .correction, "fuzzy through `the`, beside 3+ completions")
         XCTAssertEqual(chip(thr, "they")?.score ?? -1, 0.35 * 203 / 255, accuracy: 1e-9)
@@ -171,11 +171,15 @@ final class TypoLadderTests: XCTestCase {
 
     func testToolFixTakesSlotAAndTheBestEnglishFixSlotBHalvedForAWeakToken() throws {
         let gti = chips(try fullEngine(), "gti")
-        XCTAssertEqual(Array(gti.prefix(3).map(\.text)), ["git", "GTI", "ti"])
+        // `gti` has 3+ ordinary completions and is no confident typo, so on this command
+        // line only near tool fixes compete: slot B goes to the second tool fix `gt`, and
+        // the junk English fix `ti` is not offered.
+        XCTAssertEqual(Array(gti.prefix(3).map(\.text)), ["git", "GTI", "gt"])
         XCTAssertEqual(Array(gti.prefix(3).map(\.kind)), [.correction, .completion, .correction])
         XCTAssertEqual(gti[0].score, 0.7 * 73 / 255, accuracy: 1e-9, "the tool's score")
         XCTAssertEqual(gti[1].score, 45.0 / 255, accuracy: 1e-9)
-        XCTAssertEqual(gti[2].score, 0.5 * 0.7 * 102 / 255, accuracy: 1e-9, "englishInCommand, once")
+        XCTAssertEqual(gti[2].score, 0.7 * 32 / 255, accuracy: 1e-9, "the second tool fix")
+        XCTAssertNil(chip(gti, "ti"))
         XCTAssertNil(chip(gti, "GI"))
         XCTAssertNil(chip(gti, "GT"))
 
