@@ -38,26 +38,26 @@ enum WordVerdict: Equatable, Sendable {
     }
 }
 
-/// The verdict on `token` from the English dictionary alone, given its one-slip fixes
-/// (``englishOneSlipFixes(for:in:keySlips:cost:)``, empty for a token they do not apply
-/// to). `best` is the fix with the highest static weighted score (ties: UTF-8 text order):
+/// True when the English verdict on `token` needs its one-slip fixes: 3+ letters (`'`
+/// allowed) and not an entry scored at least ``WordVerdict/realWordFloor`` (`own`).
+private func verdictNeedsFixes(_ token: String, own: UInt8?) -> Bool {
+    guard token.count >= 3, token.allSatisfy({ $0.isLetter || $0 == "'" }) else { return false }
+    return (own ?? 0) < WordVerdict.realWordFloor
+}
+
+/// The verdict on `token` from the English dictionary alone, given its own entry score
+/// `own` (nil when it is no entry) and its one-slip fixes
+/// (``englishOneSlipFixes(for:in:keySlips:cost:)``; only read when the rules below need
+/// them). `best` is the fix with the highest static weighted score (ties: UTF-8 text order):
 /// - shorter than 3, or not letters only (`'` allowed): `.word` for an entry, else
 ///   `.unknown(nearest: nil)`;
 /// - an entry of score `s`: `.word` when `s >= realWordFloor`, `.typo(best)` when
 ///   `weighted(best) - s >= typoMargin`, else `.weak`;
 /// - no entry: `.typo(best)` when `weighted(best) >= typoMargin`, else `.unknown(nearest: best)`.
-/// Charges one probe for the entry lookup.
-func englishVerdict(_ token: String, english: WordDictionary?, fixes: [OneSlipFix],
-                    cost: inout SearchCost) -> WordVerdict {
-    var own: UInt8?
-    if let english {
-        cost.variantsProbed += 1
-        own = english.score(ofFolded: token)
-    }
-    guard token.count >= 3, token.allSatisfy({ $0.isLetter || $0 == "'" }) else {
+func englishVerdict(_ token: String, own: UInt8?, fixes: [OneSlipFix]) -> WordVerdict {
+    guard verdictNeedsFixes(token, own: own) else {
         return own == nil ? .unknown(nearest: nil) : .word
     }
-    if let own, own >= WordVerdict.realWordFloor { return .word }
     let best = fixes.min { a, b in
         a.staticScore != b.staticScore
             ? a.staticScore > b.staticScore : a.stored.text.utf8.lexicographicallyPrecedes(b.stored.text.utf8)
@@ -77,10 +77,11 @@ func englishVerdict(_ token: String, english: WordDictionary?, fixes: [OneSlipFi
 /// lowercased) is `.word` in every position (`git init`, `man sed`, a learned alias). On a
 /// prose line a confident English typo wins first, even for a learned literal and for a
 /// known tool outside `commandPosition` (`I think tye` reads `the`); otherwise a tool or a
-/// learned literal is `.word`. Everything else is ``englishVerdict(_:english:fixes:cost:)``.
+/// learned literal is `.word`. Everything else is ``englishVerdict(_:own:fixes:)``.
 /// `commandPosition`: the token stands where a tool name goes (empty segment words, not in
-/// quotes). Charges one probe per store consulted, plus the one-slip search when the
-/// English reading is needed; returns the fixes it computed (empty when it did not need them).
+/// quotes). Charges one probe per store consulted, plus the one-slip search only when the
+/// English reading needs it (not for an entry at or above the floor); returns the fixes it
+/// computed (empty when it did not need them).
 func wordVerdictAndFixes(_ token: String, commandPosition: Bool, proseLine: Bool, sources: RankingSources,
                          cost: inout SearchCost) -> (verdict: WordVerdict, fixes: [OneSlipFix]) {
     var isTool = false
@@ -97,11 +98,16 @@ func wordVerdictAndFixes(_ token: String, commandPosition: Bool, proseLine: Bool
         isLearned = unigram.containsLiteral(lower)
     }
     if !proseLine, isTool || isLearned { return (.word, []) }
+    var own: UInt8?
     var fixes: [OneSlipFix] = []
     if let english = sources.english {
-        fixes = englishOneSlipFixes(for: token, in: english, keySlips: .none, cost: &cost)
+        cost.variantsProbed += 1
+        own = english.score(ofFolded: token)
+        if verdictNeedsFixes(token, own: own) {
+            fixes = englishOneSlipFixes(for: token, in: english, keySlips: .none, cost: &cost)
+        }
     }
-    let verdict = englishVerdict(token, english: sources.english, fixes: fixes, cost: &cost)
+    let verdict = englishVerdict(token, own: own, fixes: fixes)
     if case .typo = verdict, isLearned || (isTool && !commandPosition) { return (verdict, fixes) }
     if isTool || isLearned { return (.word, fixes) }
     return (verdict, fixes)
