@@ -353,6 +353,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Chip texts the user accepted on the current input line, passed to `record` so
     /// a tapped word graduates faster. Cleared at each line commit and line reset.
     private var acceptedThisLine: Set<String> = []
+    /// The auto-space a chip tap typed, pending retraction by the next key (smart
+    /// punctuation, D1). Armed in `acceptSuggestion`; every typed chunk passes it in
+    /// `sendTypedInput`; input that bypasses the keybar router disarms it.
+    private var autoSpace = AutoSpaceRetraction()
     /// Bumped at every line commit and line reset, so a per-keystroke echo settle
     /// scheduled for an earlier line never folds into the next line's tally.
     private var predictorLineGeneration = 0
@@ -631,7 +635,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private(set) lazy var keybar: KeybarInputRouter = {
         let r = KeybarInputRouter(
             applicationCursorKeys: { [weak self] in self?.activePaneApplicationCursor() ?? false },
-            send: { [weak self] bytes in self?.sendTerminalInput(bytes) },
+            send: { [weak self] bytes in self?.sendTypedInput(bytes) },
             typeText: { [weak self] text in self?.typeIntoTerminal(text) ?? false })
         r.onModifierChange = { [weak self] in self?.objectWillChange.send() }
         return r
@@ -742,9 +746,27 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// tracker treats the whole chunk as pasted whether or not it carries bracketed-paste
     /// markers, so pasted text is never learned.
     func sendPaste(_ bytes: [UInt8]) {
+        autoSpace.disarm()
         sendTerminalInput(bytes, source: .paste)
         DebugLog.shared.log(.input, "input:paste bytes=\(bytes.count)")
     }
+
+    /// The keybar router's output (every typed key and keybar symbol passes here exactly
+    /// once): a chip's pending auto-space is retracted when this chunk is one punctuation
+    /// mark (`word ` + `.` sends DEL `.`), then the bytes go to `sendTerminalInput`.
+    private func sendTypedInput(_ bytes: [UInt8]) {
+        guard autoSpace.isArmed else { sendTerminalInput(bytes); return }
+        let (out, action) = autoSpace.bytes(for: bytes)
+        sendTerminalInput(out)
+        switch action {
+        case .retracted: DebugLog.shared.log(.predictor, "predictor:autospace action=retract")
+        case .kept: DebugLog.shared.log(.predictor, "predictor:autospace action=keep")
+        case .none, .reportPassedThrough: break
+        }
+    }
+
+    /// Drop a pending chip auto-space (the app leaves the foreground).
+    func disarmAutoSpace() { autoSpace.disarm() }
 
     /// Route terminal keystrokes to the active transport: the Mosh session, else the
     /// raw-PTY channel.
@@ -828,7 +850,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 plainTmux?.onKeyboardShortcut(action)
                 clearTerminalSelection()   // the panes redraw; a selection would be stale
             }
-        case .clearScreen:         sendTerminalInput([0x0c])              // Ctrl-L
+        case .clearScreen:
+            autoSpace.disarm()
+            sendTerminalInput([0x0c])              // Ctrl-L
         case .reconnect:           reconnect()
         case .disconnect:          confirmingDisconnect = true
         case .newConnection:       presentedSheet = .hostPicker
@@ -1046,6 +1070,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Reset all connection and pane state. Call at the start of each connect
     /// attempt so no stale handles or buffered bytes carry over to the new session.
     private func teardown() {
+        autoSpace.disarm()
         endTmuxControl()
         // Every observable end clears the resume record for the current session
         // (clean disconnect routes through here; so do the crash-recovery paths).
@@ -2334,6 +2359,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// gesture waits for it, and gestures made while it opens are dropped. The give-up
     /// notice is not repeated.
     private func performTmux(_ request: TmuxControlRequest) {
+        autoSpace.disarm()   // a gesture may move to another pane: a later `.` must not DEL there
         let base = tmuxSessionNameForConnection
         guard isValidTmuxSessionName(base) else { return }
         if let reason = tmuxControlRestart.unavailable {
@@ -3703,9 +3729,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
+        let reopenedBefore = tracker.reopenedTokens
         let committedTokens = tracker.observe(bytes, source: source)
         // Nothing is gathered for learning while suggestions are off.
         if suggestionsShown {
+            // A DEL re-joined a token an earlier chunk committed (a retracted auto-space):
+            // it is being typed again, so its buffered copy goes.
+            for _ in 0..<max(0, tracker.reopenedTokens - reopenedBefore) where !pendingLineTokens.isEmpty {
+                pendingLineTokens.removeLast()
+            }
             for committed in committedTokens {
                 pendingLineTokens.append(committed)
             }
@@ -3893,9 +3925,20 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         if !keybar.modifiers.hasArmedModifier, let tv = mountedTerminalView {
             for _ in 0..<max(0, edit.backspaces) { tv.deleteBackward() }
             if !edit.text.isEmpty { tv.insertText(edit.text) }
+            armAutoSpace(after: edit)
             return
         }
         sendTerminalInput(Array(repeating: 0x7f, count: edit.backspaces) + Array(edit.text.utf8))
+        armAutoSpace(after: edit)
+    }
+
+    /// Arms the smart-punctuation retraction after a chip edit that typed the auto-space.
+    /// The edit's bytes have already folded into the tracker, so `tracker.line` is the
+    /// line after it.
+    private func armAutoSpace(after edit: AcceptanceEdit) {
+        guard edit.endsWithAutoSpace else { autoSpace.disarm(); return }
+        let tree = AppStores.shared.commandTree()
+        autoSpace.arm(lineKind: lineContext(line: tracker.line, isKnownTool: { tree?.isKnownTool($0) ?? false }).kind)
     }
 
     /// Types `text` through the mounted terminal's keyboard path (as if typed on the
