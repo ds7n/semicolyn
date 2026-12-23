@@ -266,6 +266,14 @@ final class FuzzyPrefixTests: XCTestCase {
         XCTAssertTrue(sparse.suggestions(line: "progra", lineOptedOut: false).map(\.text).contains("progress"))
     }
 
+    func testAgentPromptLineKeepsFuzzyChips() throws {
+        let e = try engine(words: programs + [("programmer", 100)])
+        // The same token as the command-line gate test, forced to prose (an AI agent's
+        // prompt): the fuzzy chip is offered again.
+        let s = e.suggestions(line: "progra", lineOptedOut: false, forceProse: true)
+        XCTAssertEqual(s.map(\.text), ["program", "programming", "programmer", "progress"])
+    }
+
     func testRunsWhenFewerThanThreeCompletions() throws {
         let e = try engine(words: programs)
         // `progra` completes to two words (program, programming); the third slot is fuzzy.

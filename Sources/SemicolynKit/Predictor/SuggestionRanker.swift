@@ -100,22 +100,24 @@ func learnedTerm(count: UInt32, saturation: UInt32) -> Double {
 /// a secret value. `lineOptedOut`
 /// suppresses every next-word candidate; completions stay allowed. All kinds sort
 /// together by score.
-func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, limit: Int) -> [Suggestion] {
+func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, limit: Int,
+                     forceProse: Bool = false) -> [Suggestion] {
     var cost = SearchCost()
-    return rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit, cost: &cost)
+    return rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit,
+                           forceProse: forceProse, cost: &cost)
 }
 
 /// ``rankSuggestions(line:lineOptedOut:sources:limit:)``, adding the pass's lookups and
 /// scans to `cost` (see ``SearchCost``). Counting never changes the ranking.
 func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, limit: Int,
-                     cost: inout SearchCost) -> [Suggestion] {
+                     forceProse: Bool = false, cost: inout SearchCost) -> [Suggestion] {
     guard limit > 0 else { return [] }
     func isKnownTool(_ word: String) -> Bool {
         guard let commands = sources.commands else { return false }
         cost.variantsProbed += 1
         return commands.isKnownTool(word)
     }
-    let ctx = lineContext(line: line, isKnownTool: isKnownTool)
+    let ctx = lineContext(line: line, isKnownTool: isKnownTool, forceProse: forceProse)
     let lw = lookupWord(fromToken: ctx.currentToken)
     guard lw.trailing.isEmpty else { return [] }
     let typed = lw.word
@@ -134,7 +136,8 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
         ranked = completion.suggestions
         if !lineOptedOut, !typedIsSecret, completion.verdict.isRealWord {
             // The context the next word would be typed in: the same line after a space.
-            let nextCtx = correctedContext(lineContext(line: line + " ", isKnownTool: isKnownTool),
+            let nextCtx = correctedContext(lineContext(line: line + " ", isKnownTool: isKnownTool,
+                                                       forceProse: forceProse),
                                            sources: sources, cost: &cost)
             let taken = Set(ranked.map(\.text))
             let next = nextWordSuggestions(ctx: nextCtx, weight: sources.weights.nextWordAfterWord, sources: sources,
