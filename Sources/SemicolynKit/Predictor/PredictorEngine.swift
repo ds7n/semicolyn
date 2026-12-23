@@ -348,19 +348,22 @@ public struct PredictorEngine: Sendable {
     /// the cursor follows trailing punctuation. With no word being typed it predicts the
     /// next word; after a finished word it adds lower-weight next-word chips.
     /// `lineOptedOut` suppresses every next-word chip; completions stay allowed on an
-    /// opted-out line.
-    public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12) -> [Suggestion] {
-        suggestionsWithCost(line: line, lineOptedOut: lineOptedOut, limit: limit).suggestions
+    /// opted-out line. `forceProse` treats the line as prose (an AI agent's prompt, see
+    /// ``promptLine(_:inAgent:)``).
+    public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12,
+                            forceProse: Bool = false) -> [Suggestion] {
+        suggestionsWithCost(line: line, lineOptedOut: lineOptedOut, limit: limit,
+                            forceProse: forceProse).suggestions
     }
 
     /// ``suggestions(line:lineOptedOut:limit:)`` plus the pass's deterministic search cost
     /// (``SearchCost``), for the replay harness and the per-keystroke budget tests.
-    package func suggestionsWithCost(line: String, lineOptedOut: Bool,
-                                     limit: Int = 12) -> (suggestions: [Suggestion], cost: SearchCost) {
+    package func suggestionsWithCost(line: String, lineOptedOut: Bool, limit: Int = 12,
+                                     forceProse: Bool = false) -> (suggestions: [Suggestion], cost: SearchCost) {
         let sources = rankingSources()
         var cost = SearchCost()
         let ranked = rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit,
-                                     cost: &cost)
+                                     forceProse: forceProse, cost: &cost)
         return (ranked, cost)
     }
 }

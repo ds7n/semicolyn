@@ -1,0 +1,14 @@
+# AI coding agents whose prompt the predictor treats as prose.
+#
+# One program name per line, as tmux reports it in #{pane_current_command}
+# (case and trailing version digits are ignored). Under tmux, while one of these
+# is the active pane's program, every line typed is prose, except a line that
+# starts with `!` (the agent's shell mode) or `/` (a slash command or a path).
+#
+# Edit this file and rebuild to change the list. Keep defaultAgentCommands in
+# Sources/SemicolynKit/Predictor/LineContext.swift in step (a test checks it).
+
+claude
+codex
+aider
+gemini

@@ -298,6 +298,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Whether that title still speaks for the screen (`TmuxTitleTrust`): only then does
     /// it decide the pause. Reset at teardown.
     private var titleTrust = TmuxTitleTrust()
+    /// Whether the latest tmux title names an AI agent (`isAgentTitle`): its prompt is
+    /// predicted as prose (`promptLine`) while `titleTrust` holds. Reset at teardown.
+    private var titleIsAgent = false
     /// Watches all output for `plainTmuxEndedMarker` (the launch prints it once the app's
     /// tmux client ends), which revokes `titleTrust`. Reset at teardown.
     private var tmuxEndScanner = TmuxEndedMarkerScanner()
@@ -1130,6 +1133,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         predictor = nil
         titleLearningPause = nil
         titleTrust = TmuxTitleTrust()
+        titleIsAgent = false
         tmuxEndScanner = TmuxEndedMarkerScanner()
         appliedLearningPause = nil
         harvestBuffer.reset()
@@ -3256,6 +3260,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// title counts, even one too malformed to display.
     func noteTerminalTitle(_ title: String) {
         titleLearningPause = learningPause(forTitle: title)
+        let agent = isAgentTitle(title, agents: AppStores.shared.agentCommands())
+        if agent != titleIsAgent {
+            DebugLog.shared.log(.predictor, "predictor:agentPrompt \(agent) command=\(displayTitle(fromTmuxTitle: title))")
+        }
+        titleIsAgent = agent
         titleTrust.noteTitle(title)
         updateLearningPause()
     }
@@ -3277,6 +3286,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         titleTrust.noteAlternateScreen(mountedTerminalView?.inputModes.isAlternateBuffer ?? false)
         refreshTmuxOnScreen()
         updateLearningPause()
+    }
+
+    /// The line the predictor sees: under trusted tmux with an AI agent in front, its
+    /// prompt is prose (`promptLine`); otherwise the tracker's line as typed.
+    private var predictorLine: PromptLine {
+        promptLine(tracker.line, inAgent: titleIsAgent && plainTmux != nil && titleTrust.trusted)
     }
 
     /// The pause in effect right now (suggestions off, tmux title, or the terminal's own
@@ -3882,7 +3897,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     private func refreshPredictorSuggestions() {
         guard let predictor, suggestionsShown else { clearPredictorChips(); return }
-        let line = tracker.line
+        let prompt = predictorLine
+        let line = prompt.text
         let prefix = tracker.current
         let optedOut = tracker.lineOptedOut
         predictorRefreshSeq += 1
@@ -3894,10 +3910,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return
         }
         let tree = AppStores.shared.commandTree()
-        let kind = lineContext(line: line, isKnownTool: { tree?.isKnownTool($0) ?? false }).kind
+        let kind = lineContext(line: line, isKnownTool: { tree?.isKnownTool($0) ?? false },
+                               forceProse: prompt.forceProse).kind
         Task { [weak self] in
             guard let self else { return }
-            let (chips, ms) = await predictor.suggestions(line: line, lineOptedOut: optedOut)
+            let (chips, ms) = await predictor.suggestions(line: line, lineOptedOut: optedOut,
+                                                          forceProse: prompt.forceProse)
             await MainActor.run {
                 // The prefix is typed text: only with keystroke content logging on (Face ID,
                 // indicator), and then private / TLS-only. Security audit M3.
@@ -3923,7 +3941,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let chips = predictorVM.suggestions
         guard chips.indices.contains(index) else { return }
         let chip = chips[index]
-        guard let edit = acceptanceEdit(for: chip, line: tracker.line) else { return }
+        guard let edit = acceptanceEdit(for: chip, line: predictorLine.text) else { return }
         acceptedThisLine.insert(chip.text)
         // Read before the edit: the typed token and its secret standing (D9).
         if let slip = slipEvent(accepting: chip, tracker: tracker) { slipsThisLine.append(slip) }
@@ -3950,7 +3968,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private func armAutoSpace(after edit: AcceptanceEdit) {
         guard edit.endsWithAutoSpace else { autoSpace.disarm(); return }
         let tree = AppStores.shared.commandTree()
-        autoSpace.arm(lineKind: lineContext(line: tracker.line, isKnownTool: { tree?.isKnownTool($0) ?? false }).kind)
+        let prompt = predictorLine
+        autoSpace.arm(lineKind: lineContext(line: prompt.text, isKnownTool: { tree?.isKnownTool($0) ?? false },
+                                            forceProse: prompt.forceProse).kind)
     }
 
     /// Types `text` through the mounted terminal's keyboard path (as if typed on the
