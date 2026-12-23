@@ -90,13 +90,27 @@ public struct KeybarLayout: Equatable, Sendable {
         self.left = left; self.middle = middle; self.right = right
     }
 
-    /// Left `Esc · Modifier · Tab`; middle = the six most-used CLI symbols + Fn
-    /// (their swipes live in `FixedKeyDefaults`); right = Pad.
+    /// Left `Esc · Pad · Tab`; middle = the six most-used CLI symbols + Fn (their
+    /// swipes live in `FixedKeyDefaults`); right = Modifier. A tap on the Pad sends
+    /// nothing (it fires on a slide), so it parts Esc and Tab: a tap that misses either
+    /// is lost rather than sending the other. The Modifier sits on the right screen edge,
+    /// under the right thumb, with the Ctrl letters (C, D, R, Z, ...) on the left.
     public static let `default` = KeybarLayout(
+        left: [.escPill, .pad, .tab],
+        middle: defaultMiddle,
+        right: [.modifier]
+    )
+
+    /// The default before 2026-12-23 (`Esc · Modifier · Tab` ... `Pad`). A saved layout
+    /// equal to it was never customized, so decoding moves it to ``default``.
+    public static let previousDefault = KeybarLayout(
         left: [.escPill, .modifier, .tab],
-        middle: [.symbol("-"), .symbol("|"), .symbol("/"), .symbol("$"), .symbol("\""), .symbol("."), .fn],
+        middle: defaultMiddle,
         right: [.pad]
     )
+
+    private static let defaultMiddle: [KeybarSlot] =
+        [.symbol("-"), .symbol("|"), .symbol("/"), .symbol("$"), .symbol("\""), .symbol("."), .fn]
 
     /// Every slot on the bar, left to right.
     public var allSlots: [KeybarSlot] { left + middle + right }

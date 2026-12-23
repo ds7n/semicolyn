@@ -72,8 +72,8 @@ struct KeybarView: View {
         HStack(spacing: 0) {
             if !layout.left.isEmpty {
                 HStack(spacing: 0) {
-                    ForEach(Array(layout.left.enumerated()), id: \.offset) { _, slot in
-                        slotView(slot)
+                    ForEach(Array(layout.left.enumerated()), id: \.offset) { i, slot in
+                        edgeKey(slotView(slot), leading: i == 0)
                     }
                 }
                 .overlay(alignment: .trailing) { regionDivider.offset(x: 0.5) }
@@ -81,8 +81,8 @@ struct KeybarView: View {
             fKeyScroller(scrollItems)
             if !layout.right.isEmpty {
                 HStack(spacing: 0) {
-                    ForEach(Array(layout.right.enumerated()), id: \.offset) { _, slot in
-                        slotView(slot)
+                    ForEach(Array(layout.right.enumerated()), id: \.offset) { i, slot in
+                        edgeKey(slotView(slot), trailing: i == layout.right.count - 1)
                     }
                 }
                 .overlay(alignment: .leading) { regionDivider.offset(x: -0.5) }
@@ -102,6 +102,20 @@ struct KeybarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The bar's edge padding: the drawn keys' inset from the screen edge, beyond their
+    /// own half-gap touch margin.
+    private var edgePadding: CGFloat { CGFloat(4 - metrics.hitOutsetX) }
+
+    /// `key`, its touch area stretched over the bar's edge padding on the screen-edge
+    /// side(s) (`KeyEdgeExtra`). The negative padding cancels the extra in layout, so the
+    /// drawn key does not move: only taps that drift off the edge now land on it.
+    @ViewBuilder private func edgeKey<K: View>(_ key: K, leading: Bool = false, trailing: Bool = false) -> some View {
+        let extra = KeyEdgeExtra(leading: leading ? edgePadding : 0, trailing: trailing ? edgePadding : 0)
+        key.environment(\.keyEdgeExtra, extra)
+            .padding(.leading, -extra.leading)
+            .padding(.trailing, -extra.trailing)
+    }
+
     /// A subtle 1pt line centered on the boundary between two regions (the keys' own
     /// touch margins make up the gap there; offset ±0.5 puts the line's centre on the edge).
     private var regionDivider: some View {
@@ -118,16 +132,16 @@ struct KeybarView: View {
     private var compactContent: some View {
         let compact = compactKeybarContent(layout: layout, fnEngaged: vm.fnState.engaged)
         return HStack(spacing: 0) {
-            ForEach(Array(compact.left.enumerated()), id: \.offset) { _, slot in
-                slotView(slot)
+            ForEach(Array(compact.left.enumerated()), id: \.offset) { i, slot in
+                edgeKey(slotView(slot), leading: i == 0)
             }
             if compact.center.isEmpty {
                 Spacer(minLength: 0)
             } else {
                 fKeyScroller(compact.center)
             }
-            ForEach(Array(compact.right.enumerated()), id: \.offset) { _, slot in
-                slotView(slot)
+            ForEach(Array(compact.right.enumerated()), id: \.offset) { i, slot in
+                edgeKey(slotView(slot), trailing: i == compact.right.count - 1)
             }
         }
     }

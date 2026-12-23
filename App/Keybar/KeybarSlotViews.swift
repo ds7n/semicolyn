@@ -21,6 +21,7 @@ struct SlotChrome<Label: View>: View {
     @Environment(\.keybarMetrics) private var metrics
     /// Set by `keyTap` / `keyPressFeedback()` while the key is touched.
     @Environment(\.keyPressed) private var pressed
+    @Environment(\.keyEdgeExtra) private var edge
     @ViewBuilder var label: () -> Label
 
     private var hasHints: Bool { up != nil || down != nil }
@@ -50,7 +51,10 @@ struct SlotChrome<Label: View>: View {
         // The touch area reaches half the gap into the neighbours and up and down to the bar's
         // edge (Kit `KeybarMetrics`): the drawn key and gap are unchanged, but a thumb between
         // two keys always lands on one. The bar itself carries no gap or vertical padding.
-        .padding(.horizontal, metrics.hitOutsetX)
+        // The outermost key also takes the bar's edge padding (`keyEdgeExtra`), so a tap
+        // that drifts off the screen edge still lands on it.
+        .padding(.leading, metrics.hitOutsetX + edge.leading)
+        .padding(.trailing, metrics.hitOutsetX + edge.trailing)
         .padding(.vertical, metrics.hitOutsetY)
         .contentShape(Rectangle())
     }
@@ -448,12 +452,29 @@ private struct KeyPressedKey: EnvironmentKey {
     static var defaultValue: Bool { false }
 }
 
+/// Extra touch area at a key's leading and trailing side: the bar's edge padding, set on
+/// the key at each screen edge (`KeybarView.edgeKey`). Zero for every other key.
+struct KeyEdgeExtra: Equatable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+}
+
+private struct KeyEdgeExtraKey: EnvironmentKey {
+    static var defaultValue: KeyEdgeExtra { KeyEdgeExtra() }
+}
+
 extension EnvironmentValues {
     /// True while a finger is down on the enclosing keybar key (and has not moved off
     /// into a scroll or flick); `SlotChrome` brightens its background for it.
     var keyPressed: Bool {
         get { self[KeyPressedKey.self] }
         set { self[KeyPressedKey.self] = newValue }
+    }
+
+    /// See `KeyEdgeExtra`.
+    var keyEdgeExtra: KeyEdgeExtra {
+        get { self[KeyEdgeExtraKey.self] }
+        set { self[KeyEdgeExtraKey.self] = newValue }
     }
 }
 
@@ -581,6 +602,7 @@ struct ModifierSlotView: View {
     @Environment(\.theme) private var theme
     @Environment(\.keybarTypography) private var typography
     @Environment(\.keybarMetrics) private var metrics
+    @Environment(\.keyEdgeExtra) private var edge
     private var bg: Color {
         modifiers.hasArmedModifier ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)
     }
@@ -589,13 +611,15 @@ struct ModifierSlotView: View {
         (modifiers.altArmed ? "⌥" : "") + (modifiers.shiftArmed ? "⇧" : "")
     }
     var body: some View {
-        SlotChrome(bg: bg) {
-            ZStack(alignment: .topTrailing) {
+        // The hints show the flicks: up arms Alt, down arms Shift.
+        SlotChrome(bg: bg, up: "⌥", down: "⇧") {
+            // The armed badge sits top-left, clear of the hints on the right.
+            ZStack(alignment: .topLeading) {
                 Text("⌃").foregroundStyle(Color(theme.text.primary))
                 if !badge.isEmpty {
                     Text(badge).font(.system(size: typography.hintSize, weight: .semibold))
                         .foregroundStyle(Color(theme.accent.primary))
-                        .offset(x: 4, y: -3)
+                        .offset(x: -6, y: -3)
                 }
             }
         }
@@ -618,7 +642,8 @@ struct ModifierSlotView: View {
             if modifiers.hasArmedModifier {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color(theme.accent.primary), lineWidth: 1.5)
-                    .padding(.horizontal, metrics.hitOutsetX)   // on the drawn key, not its touch area
+                    .padding(.leading, metrics.hitOutsetX + edge.leading)   // on the drawn key, not its touch area
+                    .padding(.trailing, metrics.hitOutsetX + edge.trailing)
                     .padding(.vertical, metrics.hitOutsetY)
             }
         }
