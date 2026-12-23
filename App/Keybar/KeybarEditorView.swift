@@ -21,7 +21,8 @@ private enum KeybarEditorSheet: Identifiable {
 
 /// Settings → Keybar: every slot in order across the Left, Middle (swipe to
 /// scroll) and Right regions. Reorder via drag handles, delete via swipe (Esc,
-/// Pad and the Modifier excluded), move between regions via each row's menu.
+/// Pad and the Modifier excluded), move between regions via each row's Move menu
+/// (or a long press on the row).
 /// "Reset Keybar…" (confirmed) restores the layout, swipes and the
 /// hardware-keyboard toggle (edited in Settings > Keyboard & Shortcuts); macros and gesture keys
 /// are kept.
@@ -129,16 +130,31 @@ struct KeybarEditorView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Edit swipe up and down actions")
             }
+            // Borderless, like the pencil buttons: in an always-editing List a plain Menu's
+            // tap goes to the row (which does nothing in edit mode), so the menu never
+            // opened. Labeled, so it reads as the way between regions.
             Menu {
-                ForEach(KeybarLayout.allowedRegions(for: slot).filter { $0 != region }, id: \.self) { target in
-                    Button("Move to \(regionName(target))") {
-                        apply(layout.moving(slot, to: target))
-                    }
-                }
+                moveButtons(slot, from: region)
             } label: {
-                Image(systemName: "arrow.left.arrow.right").font(.footnote)
+                Label("Move", systemImage: "arrow.left.arrow.right")
+                    .font(.footnote)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
             .accessibilityLabel("Move \(slotLabel(slot))")
+        }
+        // The same choices on a long press anywhere on the row.
+        .contextMenu { moveButtons(slot, from: region) }
+    }
+
+    /// One "Move to <region>" button per region `slot` may move to from `region`.
+    @ViewBuilder private func moveButtons(_ slot: KeybarSlot, from region: KeybarRegion) -> some View {
+        ForEach(KeybarLayout.allowedRegions(for: slot).filter { $0 != region }, id: \.self) { target in
+            Button("Move to \(regionName(target))") {
+                apply(layout.moving(slot, to: target))
+            }
         }
     }
 

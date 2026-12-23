@@ -91,10 +91,13 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
     /// rather than failing the decode (which would reset the layout). A v1 layout
     /// saved with `direction == "lockedRight"` migrates mirrored so the bar looks
     /// the same; any other or unknown direction migrates non-mirrored. Encoding
-    /// always writes v2 without `direction`, so the migration runs once.
+    /// always writes v2 without `direction`, so the migration runs once. A layout equal
+    /// to ``KeybarLayout/previousDefault`` decodes as ``KeybarLayout/default``.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        layout = try c.decode(KeybarLayout.self, forKey: .layout)
+        let saved = try c.decode(KeybarLayout.self, forKey: .layout)
+        // An untouched old default follows the new one (Pad between Esc and Tab).
+        layout = saved == .previousDefault ? .default : saved
         library = try c.decodeIfPresent(KeybarLibrary.self, forKey: .library) ?? .empty
         hideKeybarWithHardwareKeyboard =
             try c.decodeIfPresent(Bool.self, forKey: .hideKeybarWithHardwareKeyboard) ?? false

@@ -4,8 +4,8 @@ import XCTest
 @testable import SemicolynKit
 
 final class KeybarLayoutTests: XCTestCase {
-    func testDefaultLeftRegionIsEscModifierTab() {
-        XCTAssertEqual(KeybarLayout.default.left, [.escPill, .modifier, .tab])
+    func testDefaultLeftRegionIsEscPadTab() {
+        XCTAssertEqual(KeybarLayout.default.left, [.escPill, .pad, .tab])
     }
 
     func testDefaultMiddleSymbolsMatchSpec() {
@@ -15,8 +15,8 @@ final class KeybarLayoutTests: XCTestCase {
                        [.symbol("-"), .symbol("|"), .symbol("/"), .symbol("$"), .symbol("\""), .symbol("."), .fn])
     }
 
-    func testDefaultRightRegionIsPadAndNothingConstrainedScrolls() {
-        XCTAssertEqual(KeybarLayout.default.right, [.pad])
+    func testDefaultRightRegionIsModifierAndNothingConstrainedScrolls() {
+        XCTAssertEqual(KeybarLayout.default.right, [.modifier])
         XCTAssertFalse(KeybarLayout.default.middle.contains(.escPill))
         XCTAssertFalse(KeybarLayout.default.middle.contains(.pad))
     }
