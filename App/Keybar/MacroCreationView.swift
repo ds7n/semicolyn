@@ -39,10 +39,15 @@ struct MacroCreationView: View {
     /// Receives the saved (already-persisted) macro, e.g. to pre-assign it to a
     /// slot binding the caller is editing.
     let onSaved: (Macro) -> Void
+    /// True when the new key goes on the bar (Keybar > Add > Create Macro): the "Key type"
+    /// menu then also offers a modifier key (One-shot, Toggle or Hold).
+    let offersModifierKey: Bool
 
-    init(store: KeybarSettingsStore, editing: Macro? = nil, onSaved: @escaping (Macro) -> Void = { _ in }) {
+    init(store: KeybarSettingsStore, editing: Macro? = nil, offersModifierKey: Bool = false,
+         onSaved: @escaping (Macro) -> Void = { _ in }) {
         self.store = store
         self.editing = editing
+        self.offersModifierKey = offersModifierKey && editing == nil
         self.onSaved = onSaved
         if let editing {
             _name = State(initialValue: editing.name)
@@ -56,6 +61,13 @@ struct MacroCreationView: View {
         var id: String { rawValue }
     }
 
+    /// What the new key does: send this macro's keys, or act as a modifier.
+    enum KeyType: Hashable { case sendKeys, modifier(ModifierBehavior) }
+
+    @State private var keyType: KeyType = .sendKeys
+    /// The modifiers a modifier-type key sets.
+    @State private var keyModifiers = KeyModifiers(control: true)
+    @State private var duplicateModifierKey = false
     @State private var name = ""
     @State private var mode: Mode = .template
     @State private var templateText = ""
@@ -96,26 +108,14 @@ struct MacroCreationView: View {
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && !(parsedBody ?? []).isEmpty
+        if case .modifier = keyType { return !keyModifiers.isEmpty }
+        return !name.trimmingCharacters(in: .whitespaces).isEmpty && !(parsedBody ?? []).isEmpty
     }
 
     var body: some View {
         Form {
-            Section("Name") {
-                TextField("e.g. Deploy", text: $name)
-            }
-            Section {
-                Picker("Mode", selection: $mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Mode")
-            } footer: {
-                Text("Type it: write text with {Keys} in braces. Build it: add text and keys step by step.")
-            }
-            if mode == .template { templateSection } else { recordSection }
-            previewSection
+            if offersModifierKey { keyTypeSection }
+            if case .modifier = keyType { modifierKeySection } else { macroSections }
         }
         .keyboardDismissControls()
         .navigationTitle(editing == nil ? "New Macro" : "Edit Macro")
@@ -125,6 +125,59 @@ struct MacroCreationView: View {
                 Button("Save") { save() }.disabled(!canSave)
             }
         }
+    }
+
+    // MARK: - Key type
+
+    private var keyTypeSection: some View {
+        Section {
+            Picker("Key type", selection: $keyType) {
+                Text("Send keys").tag(KeyType.sendKeys)
+                ForEach(ModifierBehavior.allCases, id: \.self) { b in
+                    Text("Modifier: \(b.title)").tag(KeyType.modifier(b))
+                }
+            }
+            .pickerStyle(.menu)
+        } footer: {
+            switch keyType {
+            case .sendKeys: Text("Tap the key to send the keys below.")
+            case .modifier(let b): Text(b.explanation)
+            }
+        }
+    }
+
+    private var modifierKeySection: some View {
+        Section {
+            Toggle("Ctrl ⌃", isOn: $keyModifiers.control)
+            Toggle("Alt ⌥", isOn: $keyModifiers.option)
+            Toggle("Shift ⇧", isOn: $keyModifiers.shift)
+        } header: {
+            Text("Modifiers")
+        } footer: {
+            if duplicateModifierKey {
+                Text("That modifier key is already on the bar.").foregroundStyle(.red)
+            }
+        }
+    }
+
+    // MARK: - Macro
+
+    @ViewBuilder private var macroSections: some View {
+        Section("Name") {
+            TextField("e.g. Deploy", text: $name)
+        }
+        Section {
+            Picker("Mode", selection: $mode) {
+                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Mode")
+        } footer: {
+            Text("Type it: write text with {Keys} in braces. Build it: add text and keys step by step.")
+        }
+        if mode == .template { templateSection } else { recordSection }
+        previewSection
     }
 
     // MARK: - Template
@@ -269,6 +322,14 @@ struct MacroCreationView: View {
     }
 
     private func save() {
+        if case .modifier(let behavior) = keyType {
+            let slot = KeybarSlot.modifierKey(ModifierKeySpec(modifiers: keyModifiers, behavior: behavior))
+            guard store.settings.layout.region(of: slot) == nil else { duplicateModifierKey = true; return }
+            store.addToBar(slot)
+            DebugLog.shared.log(.keybar, "keybar:modifierKeySaved mods=\(keyModifiers.names) behavior=\(behavior.rawValue)")
+            dismiss()
+            return
+        }
         guard let body = parsedBody, !body.isEmpty else { return }
         let macro = Macro(id: editing?.id ?? store.mintMacroID(),
                           name: name.trimmingCharacters(in: .whitespaces), body: body)

@@ -97,7 +97,7 @@ struct ModifierBehaviorPicker: View {
             Picker("Behaviour", selection: $behavior) {
                 ForEach(ModifierBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
         } header: {
             Text("Behaviour")
         } footer: {
