@@ -19,10 +19,12 @@ public enum KeybarSlot: Equatable, Hashable, Sendable {
     case custom(CustomSlotID)
     /// A macro pinned directly to the bar; resolves to a `Macro` in the library.
     case pinnedMacro(MacroID)
+    /// A user-added modifier key (e.g. Ctrl as a Toggle), defined inline.
+    case modifierKey(ModifierKeySpec)
 }
 
 extension KeybarSlot: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, value }
+    private enum CodingKeys: String, CodingKey { case kind, value, behavior }
 
     /// Stable, forward-safe wire form: `{"kind":"escPill"}` and, for symbols,
     /// `{"kind":"symbol","value":"/"}`. A discriminator (vs Swift's default
@@ -46,6 +48,10 @@ extension KeybarSlot: Codable {
         case .pinnedMacro(let id):
             try c.encode("pinnedMacro", forKey: .kind)
             try c.encode(id.raw, forKey: .value)
+        case .modifierKey(let spec):
+            try c.encode("modifierKey", forKey: .kind)
+            try c.encode(spec.wireModifiers, forKey: .value)
+            try c.encode(spec.behavior, forKey: .behavior)
         }
     }
 
@@ -63,6 +69,14 @@ extension KeybarSlot: Codable {
         case "custom":   self = .custom(CustomSlotID(try c.decode(String.self, forKey: .value)))
         case "pinnedMacro":
             self = .pinnedMacro(MacroID(try c.decode(String.self, forKey: .value)))
+        case "modifierKey":
+            let wire = try c.decode(String.self, forKey: .value)
+            guard let mods = ModifierKeySpec.modifiers(fromWire: wire) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .value, in: c, debugDescription: "bad modifier key '\(wire)'")
+            }
+            self = .modifierKey(ModifierKeySpec(modifiers: mods,
+                                                behavior: try c.decode(ModifierBehavior.self, forKey: .behavior)))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: c, debugDescription: "unknown keybar slot kind '\(kind)'")
@@ -180,6 +194,16 @@ public struct KeybarLayout: Equatable, Sendable {
         return without.replacing(region, with: without.slots(in: region) + [slot])
     }
 
+    /// `old` replaced in place by `new` (an edited modifier key). Nil when `old` is not
+    /// on the bar, or `new` is already on it as another key.
+    public func replacing(_ old: KeybarSlot, with new: KeybarSlot) -> KeybarLayout? {
+        guard region(of: old) != nil else { return nil }
+        if old == new { return self }
+        guard region(of: new) == nil else { return nil }
+        let swap: ([KeybarSlot]) -> [KeybarSlot] = { $0.map { $0 == old ? new : $0 } }
+        return KeybarLayout(left: swap(left), middle: swap(middle), right: swap(right))
+    }
+
     /// `slot` appended to `region`; unchanged when the slot is already on the bar.
     /// Used by "Add" flows, which must never duplicate a slot.
     public func appending(_ slot: KeybarSlot, to region: KeybarRegion) -> KeybarLayout {
@@ -227,7 +251,7 @@ public struct KeybarLayout: Equatable, Sendable {
 
     /// SwiftUI `move(fromOffsets:toOffset:)` semantics, implemented without
     /// depending on the (Apple-only) collection extension so it is Linux-testable.
-    static func _moved(_ array: [KeybarSlot], fromOffsets source: IndexSet, toOffset destination: Int) -> [KeybarSlot] {
+    static func _moved<T>(_ array: [T], fromOffsets source: IndexSet, toOffset destination: Int) -> [T] {
         let moving = source.sorted().map { array[$0] }
         var result = array
         for index in source.sorted(by: >) { result.remove(at: index) }

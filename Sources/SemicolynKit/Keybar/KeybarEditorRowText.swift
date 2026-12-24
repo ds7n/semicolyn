@@ -20,6 +20,8 @@ public func keybarEditorTitle(for slot: KeybarSlot, library: KeybarLibrary) -> S
         guard let key = library.customSlot(id) else { return "Gesture key (missing)" }
         guard let name = key.displayLabel(macroName: { library.macro($0)?.name }) else { return "Gesture key" }
         return "Gesture key “\(name)”"
+    case .modifierKey(let spec):
+        return "Modifier key \(spec.modifiers.glyphs) (\(spec.modifiers.names))"
     }
 }
 
@@ -48,7 +50,15 @@ public func keybarEditorDetail(for slot: KeybarSlot, settings: KeybarSettings) -
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     case .modifier:
-        return "Tap: Ctrl. Swipe up: Alt. Swipe down: Shift."
+        let tap: String
+        switch settings.ctrlBehavior {
+        case .oneShot: tap = "Tap: Ctrl."
+        case .toggle:  tap = "Tap: Ctrl on or off."
+        case .hold:    tap = "Hold: Ctrl."
+        }
+        return tap + " Swipe up: Alt. Swipe down: Shift."
+    case .modifierKey(let spec):
+        return "\(spec.behavior.title): \(spec.behavior.explanation)"
     case .escPill, .pad, .fn:
         return nil
     case .hideKeyboard:

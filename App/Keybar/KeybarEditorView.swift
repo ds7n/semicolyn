@@ -5,45 +5,52 @@ import SemicolynKit
 
 /// The modal flows reachable from the Keybar editor's "+ Add" / row edit.
 private enum KeybarEditorSheet: Identifiable {
-    case launcher, createMacro, createSlot
+    case launcher, createMacro, createSlot, createModifierKey, editCtrl
     case editSlot(CustomSlot)
     case editFixed(FixedKeyID)
+    case editMacro(Macro)
+    case editModifierKey(ModifierKeySpec)
     var id: String {
         switch self {
         case .launcher:          return "launcher"
         case .createMacro:       return "createMacro"
         case .createSlot:        return "createSlot"
+        case .createModifierKey: return "createModifierKey"
+        case .editCtrl:          return "editCtrl"
         case .editSlot(let s):   return "edit-\(s.id.raw)"
         case .editFixed(let k):  return "editfixed-\(k)"
+        case .editMacro(let m):  return "editmacro-\(m.id.raw)"
+        case .editModifierKey(let k): return "editmod-\(k.modifiers.names)-\(k.behavior.rawValue)"
         }
     }
 }
 
 /// Settings → Keybar: every slot in order across the Left, Middle (swipe to
-/// scroll) and Right regions. Reorder via drag handles, delete via swipe (Esc,
-/// Pad and the Modifier excluded), move between regions via each row's Move menu
-/// (or a long press on the row).
+/// scroll) and Right regions, as ONE list (Kit `editorRows`) so a key can be dragged
+/// past a region title into another region; a drag the rules refuse snaps back. Each
+/// region ends in its own Add row. Delete via swipe (Esc, Pad and the Modifier
+/// excluded); the Move menu (or a long press on the row) moves between regions too.
 /// "Reset Keybar…" (confirmed) restores the layout, swipes and the
 /// hardware-keyboard toggle (edited in Settings > Keyboard & Shortcuts); macros and gesture keys
 /// are kept.
-///
-/// Note: SwiftUI cross-section drag is unreliable, so moving between regions
-/// uses an explicit per-row "Move to" menu instead of dragging across sections.
 struct KeybarEditorView: View {
     @ObservedObject var store: KeybarSettingsStore
     @State private var confirmingReset = false
     @State private var editorSheet: KeybarEditorSheet?
+    /// Bumped when a drag is refused: the List moved the row on screen already, and the
+    /// unchanged layout alone would not move it back.
+    @State private var listVersion = 0
 
     private var layout: KeybarLayout { store.settings.layout }
 
     var body: some View {
         List {
-            ForEach(KeybarRegion.allCases, id: \.self) { region in
-                regionSection(region)
-            }
-
-            Section { addMenu } footer: {
-                Text("A macro sends saved text or keys with one tap. A macro key runs one macro. A gesture key runs a different macro for tap, swipe up, swipe down and long-press.")
+            Section {
+                ForEach(layout.editorRows, id: \.self) { editorRow($0) }
+                    .onMove { moveRows($0, $1) }
+                    .onDelete(perform: delete)
+            } footer: {
+                Text("Drag a key past a title to move it to that region. A macro key runs one macro. A gesture key runs a different macro for tap, swipe up, swipe down and long-press. A modifier key turns Ctrl, Alt or Shift on.")
             }
 
             Section {
@@ -56,16 +63,21 @@ struct KeybarEditorView: View {
                 }
             }
         }
+        .id(listVersion)
         .environment(\.editMode, .constant(.active))   // always show reorder handles
         .navigationTitle("Keybar")
-        .sheet(item: $editorSheet) { which in
+        .sheet(item: $editorSheet, onDismiss: { store.addRegion = .middle }) { which in
             NavigationStack {
                 switch which {
                 case .launcher:        MacroLibraryView(store: store, showsDoneButton: true)
                 case .createMacro:
                     // From the Add menu a new macro lands on the bar as a macro key.
-                    MacroCreationView(store: store) { store.appendToMiddle(.pinnedMacro($0.id)) }
+                    MacroCreationView(store: store) { store.addToBar(.pinnedMacro($0.id)) }
                 case .createSlot:      CustomSlotEditorView(store: store, slot: nil)
+                case .createModifierKey: ModifierKeyEditorView(store: store, editing: nil)
+                case .editCtrl:        CtrlKeyEditorView(store: store)
+                case .editMacro(let m): MacroCreationView(store: store, editing: m)
+                case .editModifierKey(let k): ModifierKeyEditorView(store: store, editing: k)
                 case .editSlot(let s):  CustomSlotEditorView(store: store, slot: s)
                 case .editFixed(let k): FixedKeySecondaryEditorView(store: store, id: k)
                 }
@@ -75,15 +87,22 @@ struct KeybarEditorView: View {
 
     // MARK: - Row
 
-    @ViewBuilder private func regionSection(_ region: KeybarRegion) -> some View {
-        let slots = layout.slots(in: region)
-        Section(regionTitle(region)) {
-            ForEach(slots, id: \.self) { slot in
-                row(slot, in: region)
-                    .deleteDisabled(!KeybarLayout.isRemovable(slot))
-            }
-            .onMove { store.settings.layout = layout.reordering(region, fromOffsets: $0, toOffset: $1) }
-            .onDelete { delete($0, from: slots) }
+    @ViewBuilder private func editorRow(_ item: KeybarEditorRow) -> some View {
+        switch item {
+        case .title(let region):
+            Text(regionTitle(region))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .moveDisabled(true)
+                .deleteDisabled(true)
+        case .key(let slot, let region):
+            row(slot, in: region)
+                .deleteDisabled(!KeybarLayout.isRemovable(slot))
+        case .add(let region):
+            addMenu(region)
+                .moveDisabled(true)
+                .deleteDisabled(true)
         }
     }
 
@@ -123,6 +142,13 @@ struct KeybarEditorView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Edit gesture key")
             }
+            if let edit = editSheet(for: slot) {
+                Button { editorSheet = edit } label: {
+                    Image(systemName: "pencil").font(.footnote)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Edit \(slotLabel(slot))")
+            }
             if let fixedID = fixedKeyID(for: slot) {
                 Button { editorSheet = .editFixed(fixedID) } label: {
                     Image(systemName: "pencil").font(.footnote)
@@ -145,8 +171,24 @@ struct KeybarEditorView: View {
             .fixedSize()
             .accessibilityLabel("Move \(slotLabel(slot))")
         }
-        // The same choices on a long press anywhere on the row.
-        .contextMenu { moveButtons(slot, from: region) }
+        // Edit and the same Move choices on a long press anywhere on the row.
+        .contextMenu {
+            if let edit = editSheet(for: slot) {
+                Button("Edit") { editorSheet = edit }
+            }
+            moveButtons(slot, from: region)
+        }
+    }
+
+    /// The editor a macro key, the ⌃ key or a modifier key opens (gesture keys and
+    /// symbols keep their own pencils).
+    private func editSheet(for slot: KeybarSlot) -> KeybarEditorSheet? {
+        switch slot {
+        case .pinnedMacro(let id): return store.settings.library.macro(id).map { .editMacro($0) }
+        case .modifier:            return .editCtrl
+        case .modifierKey(let k):  return .editModifierKey(k)
+        default:                   return nil
+        }
     }
 
     /// One "Move to <region>" button per region `slot` may move to from `region`.
@@ -160,12 +202,11 @@ struct KeybarEditorView: View {
 
     // MARK: - Add
 
-    @ViewBuilder private var addMenu: some View {
+    /// The Add row at the end of `region`: everything added from it lands in `region`.
+    @ViewBuilder private func addMenu(_ region: KeybarRegion) -> some View {
         Menu {
             ForEach(store.settings.addableBuiltIns, id: \.self) { slot in
-                Button(slotLabel(slot)) {
-                    store.settings.layout = layout.appending(slot, to: .middle)
-                }
+                Button(slotLabel(slot)) { apply(layout.appending(slot, to: region)) }
             }
             // Gesture keys that left the bar (removed, or by Reset) stay in storage; list them
             // so they can be put back instead of rebuilt.
@@ -173,30 +214,48 @@ struct KeybarEditorView: View {
             if !offBar.isEmpty {
                 Divider()
                 ForEach(offBar) { key in
-                    Button(slotLabel(.custom(key.id))) {
-                        store.settings.layout = layout.appending(.custom(key.id), to: .middle)
-                    }
+                    Button(slotLabel(.custom(key.id))) { apply(layout.appending(.custom(key.id), to: region)) }
                 }
             }
             Divider()
-            Button("Pin Existing Macro…") { editorSheet = .launcher }
-            Button("Create Macro…") { editorSheet = .createMacro }
-            Button("Create Gesture Key…") { editorSheet = .createSlot }
+            Button("Pin Existing Macro…") { open(.launcher, adding: region) }
+            Button("Create Macro…") { open(.createMacro, adding: region) }
+            Button("Create Gesture Key…") { open(.createSlot, adding: region) }
+            Button("Create Modifier Key…") { open(.createModifierKey, adding: region) }
         } label: {
-            Label("Add", systemImage: "plus")
+            Label("Add to \(regionName(region))", systemImage: "plus")
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
         }
+        .menuStyle(.borderlessButton)
+    }
+
+    /// Opens a create flow whose new key lands in `region`.
+    private func open(_ sheet: KeybarEditorSheet, adding region: KeybarRegion) {
+        store.addRegion = region
+        editorSheet = sheet
     }
 
     // MARK: - Actions
 
-    /// Handles a swipe-to-delete on a region. Single-row deletes only; slots that
-    /// cannot be removed (Esc, Pad, Modifier) are skipped.
-    private func delete(_ offsets: IndexSet, from region: [KeybarSlot]) {
-        for index in offsets {
-            let slot = region[index]
-            guard KeybarLayout.isRemovable(slot) else { continue }
+    /// Handles a swipe-to-delete. Only key rows delete; slots that cannot be removed
+    /// (Esc, Pad, Modifier) are skipped.
+    private func delete(_ offsets: IndexSet) {
+        let rows = layout.editorRows
+        for index in offsets where rows.indices.contains(index) {
+            guard case .key(let slot, _) = rows[index], KeybarLayout.isRemovable(slot) else { continue }
             apply(layout.removing(slot))
         }
+    }
+
+    /// A drag in the list: applied, or refused and redrawn so the row snaps back.
+    private func moveRows(_ source: IndexSet, _ destination: Int) {
+        guard let moved = layout.movingEditorRows(fromOffsets: source, toOffset: destination) else {
+            DebugLog.shared.log(.keybar, "keybar:dragRefused from=\(source.map { $0 }) to=\(destination)")
+            listVersion += 1
+            return
+        }
+        apply(moved)
     }
 
     /// Commits a mutation that may have been refused (nil) by a sticky rule.

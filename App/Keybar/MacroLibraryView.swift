@@ -101,7 +101,7 @@ struct MacroLibraryView: View {
                 } else {
                     Button {
                         InputClickFeedback.play()
-                        store.appendToMiddle(.pinnedMacro(macro.id))
+                        store.addToBar(.pinnedMacro(macro.id))
                     } label: {
                         Image(systemName: "plus.circle")
                     }

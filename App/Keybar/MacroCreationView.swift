@@ -68,8 +68,25 @@ struct MacroCreationView: View {
     private var parsedBody: [MacroEvent]? {
         switch mode {
         case .template: return try? MacroTemplate.parse(templateText)
-        case .record:   return recorder.events
+        case .record:
+            // Text typed but not yet added counts, as if Add were tapped; an armed
+            // modifier with no key to take it makes this nil, so Save stays off.
+            return macroBuildBody(recorded: recorder.events, pendingText: pendingText,
+                                  pendingModifiers: pendingModifiers)
         }
+    }
+
+    /// "Build it": the step Add would add now, e.g. "⌃a", or nil with nothing typed.
+    private var pendingStepLabel: String? {
+        guard !pendingText.isEmpty else { return nil }
+        return macroEvents(forText: pendingText, modifiers: pendingModifiers).events
+            .map(macroEventLabel).joined()
+    }
+
+    /// "Build it": the armed modifiers no key will take yet, e.g. "Ctrl"; nil when none.
+    private var unusedModifierNames: String? {
+        let left = macroEvents(forText: pendingText, modifiers: pendingModifiers).remaining
+        return left.isEmpty ? nil : left.names
     }
 
     private var templateErrorText: String? {
@@ -100,6 +117,7 @@ struct MacroCreationView: View {
             if mode == .template { templateSection } else { recordSection }
             previewSection
         }
+        .keyboardDismissControls()
         .navigationTitle(editing == nil ? "New Macro" : "Edit Macro")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -130,16 +148,25 @@ struct MacroCreationView: View {
     // MARK: - Record
 
     @ViewBuilder private var recordSection: some View {
-        Section("Add to sequence") {
+        Section {
+            modifierToggles
             HStack {
                 TextField("type literal text", text: $pendingText)
                     .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                 Button("Add") { appendPending() }
                     .disabled(pendingText.isEmpty)
             }
-            modifierToggles
             specialKeyButtons
             functionKeyMenu
+        } header: {
+            Text("Add to sequence")
+        } footer: {
+            if let unused = unusedModifierNames {
+                Text("\(unused) is armed: type a letter or tap a key to use it, or turn it off.")
+            } else if let step = pendingStepLabel {
+                Text("Next step: \(step). Tap Add, or Save includes it.")
+            }
         }
         Section("Sequence") {
             if recorder.isEmpty {
@@ -190,7 +217,7 @@ struct MacroCreationView: View {
             }
             .toggleStyle(.button)
             .buttonStyle(.bordered)
-            Text("Modifiers apply to letters and symbols, and Shift to Tab. Arrows, Enter, Esc, Backspace and F-keys are sent without them, and the modifiers stay armed for the next key.")
+            Text("Turn on a modifier, then type a letter or tap a key: Ctrl then “a” makes Ctrl+A. Arrows, Enter, Esc, Backspace and F-keys are sent without modifiers, so they stay armed for the next key.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
