@@ -5,7 +5,7 @@ import SemicolynKit
 
 /// The modal flows reachable from the Keybar editor's "+ Add" / row edit.
 private enum KeybarEditorSheet: Identifiable {
-    case launcher, createMacro, createSlot, createModifierKey, editCtrl
+    case launcher, createMacro, createSlot, editCtrl
     case editSlot(CustomSlot)
     case editFixed(FixedKeyID)
     case editMacro(Macro)
@@ -15,7 +15,6 @@ private enum KeybarEditorSheet: Identifiable {
         case .launcher:          return "launcher"
         case .createMacro:       return "createMacro"
         case .createSlot:        return "createSlot"
-        case .createModifierKey: return "createModifierKey"
         case .editCtrl:          return "editCtrl"
         case .editSlot(let s):   return "edit-\(s.id.raw)"
         case .editFixed(let k):  return "editfixed-\(k)"
@@ -72,9 +71,8 @@ struct KeybarEditorView: View {
                 case .launcher:        MacroLibraryView(store: store, showsDoneButton: true)
                 case .createMacro:
                     // From the Add menu a new macro lands on the bar as a macro key.
-                    MacroCreationView(store: store) { store.addToBar(.pinnedMacro($0.id)) }
+                    MacroCreationView(store: store, offersModifierKey: true) { store.addToBar(.pinnedMacro($0.id)) }
                 case .createSlot:      CustomSlotEditorView(store: store, slot: nil)
-                case .createModifierKey: ModifierKeyEditorView(store: store, editing: nil)
                 case .editCtrl:        CtrlKeyEditorView(store: store)
                 case .editMacro(let m): MacroCreationView(store: store, editing: m)
                 case .editModifierKey(let k): ModifierKeyEditorView(store: store, editing: k)
@@ -218,10 +216,9 @@ struct KeybarEditorView: View {
                 }
             }
             Divider()
-            Button("Pin Existing Macro…") { open(.launcher, adding: region) }
+            Button("Add Existing Macro…") { open(.launcher, adding: region) }
             Button("Create Macro…") { open(.createMacro, adding: region) }
             Button("Create Gesture Key…") { open(.createSlot, adding: region) }
-            Button("Create Modifier Key…") { open(.createModifierKey, adding: region) }
         } label: {
             Label("Add to \(regionName(region))", systemImage: "plus")
                 .padding(.vertical, 4)
