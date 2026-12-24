@@ -76,7 +76,7 @@ struct MacroLibraryView: View {
         }
         .sheet(isPresented: $creating) {
             NavigationStack {
-                MacroCreationView(store: store) { macro in
+                MacroCreationView(store: store, offersModifierKey: !isPicker) { macro in
                     // In picker mode a freshly-created macro is returned straight away.
                     if let onPick { onPick(macro); dismiss() }
                 }

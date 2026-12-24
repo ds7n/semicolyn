@@ -39,15 +39,15 @@ struct MacroCreationView: View {
     /// Receives the saved (already-persisted) macro, e.g. to pre-assign it to a
     /// slot binding the caller is editing.
     let onSaved: (Macro) -> Void
-    /// True when the new key goes on the bar (Keybar > Add > Create Macro): the "Key type"
-    /// menu then also offers a modifier key (One-shot, Toggle or Hold).
+    /// Shows the "Key type" menu, which also offers a modifier key (One-shot, Toggle or
+    /// Hold). Off only where a macro is picked for a gesture key's binding.
     let offersModifierKey: Bool
 
-    init(store: KeybarSettingsStore, editing: Macro? = nil, offersModifierKey: Bool = false,
+    init(store: KeybarSettingsStore, editing: Macro? = nil, offersModifierKey: Bool = true,
          onSaved: @escaping (Macro) -> Void = { _ in }) {
         self.store = store
         self.editing = editing
-        self.offersModifierKey = offersModifierKey && editing == nil
+        self.offersModifierKey = offersModifierKey
         self.onSaved = onSaved
         if let editing {
             _name = State(initialValue: editing.name)
@@ -138,10 +138,14 @@ struct MacroCreationView: View {
                 }
             }
             .pickerStyle(.menu)
+        } header: {
+            Text("Key type")
         } footer: {
             switch keyType {
-            case .sendKeys: Text("Tap the key to send the keys below.")
-            case .modifier(let b): Text(b.explanation)
+            case .sendKeys:
+                Text("Tap the key to send the keys below. A tmux prefix like Ctrl+A is Send keys: tap it, then type the next key.")
+            case .modifier(let b):
+                Text(b.explanation + " A modifier key changes the keys you type next; it sends nothing itself.")
             }
         }
     }
@@ -324,8 +328,17 @@ struct MacroCreationView: View {
     private func save() {
         if case .modifier(let behavior) = keyType {
             let slot = KeybarSlot.modifierKey(ModifierKeySpec(modifiers: keyModifiers, behavior: behavior))
-            guard store.settings.layout.region(of: slot) == nil else { duplicateModifierKey = true; return }
-            store.addToBar(slot)
+            let layout = store.settings.layout
+            guard layout.region(of: slot) == nil else { duplicateModifierKey = true; return }
+            if let editing, store.settings.isPinned(editing.id),
+               let replaced = layout.replacing(.pinnedMacro(editing.id), with: slot) {
+                // The macro key becomes the modifier key in the same place.
+                store.settings.layout = replaced
+            } else {
+                store.addToBar(slot)
+            }
+            // A converted macro nothing else uses would only linger in the library.
+            if let editing, store.settings.keyCount(using: editing.id) == 0 { store.deleteMacro(editing.id) }
             DebugLog.shared.log(.keybar, "keybar:modifierKeySaved mods=\(keyModifiers.names) behavior=\(behavior.rawValue)")
             dismiss()
             return
