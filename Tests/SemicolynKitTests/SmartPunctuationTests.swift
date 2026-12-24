@@ -14,21 +14,50 @@ final class AutoSpaceRetractionTests: XCTestCase {
 
     private func byte(_ c: Character) -> UInt8 { c.asciiValue! }
 
-    func testProseAndUndecidedRetractBeforeEachOfTheSevenMarks() {
-        for kind in [LineKind.prose, .undecided] { for mark in ".,;:!?)" {
+    func testProseAndUndecidedSwapTheSpaceAfterSixMarks() {
+        for kind in [LineKind.prose, .undecided] { for mark in ".,;:!?" {
             var r = armed(kind)
             let out = r.bytes(for: [byte(mark)])
-            XCTAssertEqual(out.bytes, [0x7f, byte(mark)], "\(mark)")
-            XCTAssertEqual(out.action, .retracted)
-            XCTAssertFalse(r.isArmed, "one retraction only")
+            XCTAssertEqual(out.bytes, [0x7f, byte(mark), 0x20], "\(kind) \(mark)")
+            XCTAssertEqual(out.action, .swapped)
+            XCTAssertTrue(r.isArmed, "the moved space is still the keyboard's")
         } }
+    }
+
+    func testProseParenOnlyRetracts() {
+        var r = armed(.prose)
+        let out = r.bytes(for: [byte(")")])
+        XCTAssertEqual(out.bytes, [0x7f, byte(")")])
+        XCTAssertEqual(out.action, .retracted)
+        XCTAssertFalse(r.isArmed)
+    }
+
+    func testRepeatedMarksKeepJoiningTheWord() {
+        // `word ` + `?` + `!` reads `word?! `; `word ` + `...` reads `word... `.
+        var r = armed(.prose)
+        XCTAssertEqual(r.bytes(for: [byte("?")]).bytes, [0x7f, byte("?"), 0x20])
+        XCTAssertEqual(r.bytes(for: [byte("!")]).bytes, [0x7f, byte("!"), 0x20])
+        // A closing paren after a swap retracts the moved space: `(see word.)`.
+        XCTAssertEqual(r.bytes(for: [byte(")")]).bytes, [0x7f, byte(")")])
+        XCTAssertFalse(r.isArmed)
+    }
+
+    func testLetterAfterASwapKeepsTheMovedSpace() {
+        var r = armed(.prose)
+        _ = r.bytes(for: [byte(".")])
+        let out = r.bytes(for: [byte("T")])
+        XCTAssertEqual(out.bytes, [byte("T")])
+        XCTAssertEqual(out.action, .kept)
+        XCTAssertFalse(r.isArmed)
     }
 
     func testCommandLinesRetractOnlyCommaSemicolonColonParen() {
         for kind in [LineKind.command] {
             for mark in ",;:)" {
                 var r = armed(kind)
-                XCTAssertEqual(r.bytes(for: [byte(mark)]).bytes, [0x7f, byte(mark)], "\(kind) \(mark)")
+                let out = r.bytes(for: [byte(mark)])
+                XCTAssertEqual(out.bytes, [0x7f, byte(mark)], "\(kind) \(mark): no space added")
+                XCTAssertEqual(out.action, .retracted)
             }
             for mark in ".!?" {
                 var r = armed(kind)
@@ -69,7 +98,7 @@ final class AutoSpaceRetractionTests: XCTestCase {
             let out = r.bytes(for: Array(report.utf8))
             XCTAssertEqual(out.bytes, Array(report.utf8))
             XCTAssertEqual(out.action, .reportPassedThrough, report.debugDescription)
-            XCTAssertEqual(r.bytes(for: [byte(".")]).bytes, [0x7f, byte(".")], "still armed")
+            XCTAssertEqual(r.bytes(for: [byte(".")]).bytes, [0x7f, byte("."), 0x20], "still armed")
         }
     }
 

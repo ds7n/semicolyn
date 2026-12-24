@@ -758,14 +758,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     }
 
     /// The keybar router's output (every typed key and keybar symbol passes here exactly
-    /// once): a chip's pending auto-space is retracted when this chunk is one punctuation
-    /// mark (`word ` + `.` sends DEL `.`), then the bytes go to `sendTerminalInput`.
+    /// once): a chip's pending auto-space moves after or is dropped before one punctuation
+    /// mark (prose `word ` + `.` sends DEL `.` space), then the bytes go to `sendTerminalInput`.
     private func sendTypedInput(_ bytes: [UInt8]) {
         guard autoSpace.isArmed else { sendTerminalInput(bytes); return }
         let (out, action) = autoSpace.bytes(for: bytes)
         sendTerminalInput(out)
         switch action {
         case .retracted: DebugLog.shared.log(.predictor, "predictor:autospace action=retract")
+        case .swapped: DebugLog.shared.log(.predictor, "predictor:autospace action=swap")
         case .kept: DebugLog.shared.log(.predictor, "predictor:autospace action=keep")
         case .none, .reportPassedThrough: break
         }
