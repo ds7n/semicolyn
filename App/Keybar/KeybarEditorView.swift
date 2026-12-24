@@ -71,7 +71,7 @@ struct KeybarEditorView: View {
                 case .launcher:        MacroLibraryView(store: store, showsDoneButton: true)
                 case .createMacro:
                     // From the Add menu a new macro lands on the bar as a macro key.
-                    MacroCreationView(store: store, offersModifierKey: true) { store.addToBar(.pinnedMacro($0.id)) }
+                    MacroCreationView(store: store) { store.addToBar(.pinnedMacro($0.id)) }
                 case .createSlot:      CustomSlotEditorView(store: store, slot: nil)
                 case .editCtrl:        CtrlKeyEditorView(store: store)
                 case .editMacro(let m): MacroCreationView(store: store, editing: m)
