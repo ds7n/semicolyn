@@ -14,18 +14,18 @@ final class AutoSpaceRetractionTests: XCTestCase {
 
     private func byte(_ c: Character) -> UInt8 { c.asciiValue! }
 
-    func testProseRetractsBeforeEachOfTheSevenMarks() {
-        for mark in ".,;:!?)" {
-            var r = armed(.prose)
+    func testProseAndUndecidedRetractBeforeEachOfTheSevenMarks() {
+        for kind in [LineKind.prose, .undecided] { for mark in ".,;:!?)" {
+            var r = armed(kind)
             let out = r.bytes(for: [byte(mark)])
             XCTAssertEqual(out.bytes, [0x7f, byte(mark)], "\(mark)")
             XCTAssertEqual(out.action, .retracted)
             XCTAssertFalse(r.isArmed, "one retraction only")
-        }
+        } }
     }
 
-    func testCommandAndUndecidedLinesRetractOnlyCommaSemicolonColonParen() {
-        for kind in [LineKind.command, .undecided] {
+    func testCommandLinesRetractOnlyCommaSemicolonColonParen() {
+        for kind in [LineKind.command] {
             for mark in ",;:)" {
                 var r = armed(kind)
                 XCTAssertEqual(r.bytes(for: [byte(mark)]).bytes, [0x7f, byte(mark)], "\(kind) \(mark)")
