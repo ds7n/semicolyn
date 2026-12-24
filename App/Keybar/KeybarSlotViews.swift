@@ -496,11 +496,25 @@ extension View {
         modifier(KeyPressModifier(onTap: action))
             .accessibilityAction { InputClickFeedback.play(); action() }
     }
+
+    /// A Hold modifier key: `onChange(true)` at touch-down, `onChange(false)` when the
+    /// finger lifts or slides off the key. The click plays at touch-down.
+    func keyHold(_ onChange: @escaping (Bool) -> Void) -> some View {
+        modifier(KeyPressModifier(onTap: nil, onPressChange: onChange))
+    }
+
+    /// `keyTap(perform:)` for One-shot and Toggle, `keyHold` for Hold.
+    @ViewBuilder func modifierKeyGesture(_ behavior: ModifierBehavior, tap: @escaping () -> Void,
+                                         hold: @escaping (Bool) -> Void) -> some View {
+        if behavior == .hold { keyHold(hold) } else { keyTap(perform: tap) }
+    }
 }
 
 private struct KeyPressModifier: ViewModifier {
     /// Sent on release when the touch stayed inside the slop; nil = pressed look only.
     let onTap: (() -> Void)?
+    /// Sent when the pressed state changes (a Hold modifier key); nil for other keys.
+    var onPressChange: ((Bool) -> Void)? = nil
     /// iOS 18+: set by the UIKit press recognizer.
     @State private var pressed = false
     /// Before iOS 18: the simultaneous drag; resets on end and on cancel.
@@ -512,7 +526,7 @@ private struct KeyPressModifier: ViewModifier {
     func body(content: Content) -> some View {
         let tracked = content.environment(\.keyPressed, pressed || pressing)
         if #available(iOS 18.0, *) {
-            tracked.gesture(KeyPressRecognizer(onPress: { pressed = $0 }, onRelease: fire))
+            tracked.gesture(KeyPressRecognizer(onPress: { pressed = $0; pressChanged($0) }, onRelease: fire))
         } else {
             tracked.simultaneousGesture(DragGesture(minimumDistance: 0)
                 .updating($pressing) { g, state, _ in
@@ -527,7 +541,14 @@ private struct KeyPressModifier: ViewModifier {
                     leftSlop = false
                     if tap { fire() }
                 })
+                .onChange(of: pressing) { _, now in pressChanged(now) }
         }
+    }
+
+    private func pressChanged(_ now: Bool) {
+        guard let onPressChange else { return }
+        if now { InputClickFeedback.play() }
+        onPressChange(now)
     }
 
     private func fire() {
@@ -598,13 +619,20 @@ private struct KeyPressRecognizer: UIGestureRecognizerRepresentable {
 /// accent outline for any, plus a ⌥ / ⇧ badge for Alt / Shift (Ctrl's own glyph is the key).
 struct ModifierSlotView: View {
     let modifiers: ModifierState
+    /// How the tap acts (Settings → Keybar → the ⌃ key); the flicks stay one-shot.
+    let behavior: ModifierBehavior
     let vm: ConnectionViewModel
     @Environment(\.theme) private var theme
     @Environment(\.keybarTypography) private var typography
     @Environment(\.keybarMetrics) private var metrics
     @Environment(\.keyEdgeExtra) private var edge
+    /// Lit for its own arms: any one-shot, or Ctrl toggled or held when it toggles or holds.
+    private var lit: Bool {
+        !modifiers.oneShot.isEmpty
+            || (behavior != .oneShot && (modifiers.toggled.control || modifiers.held.control))
+    }
     private var bg: Color {
-        modifiers.hasArmedModifier ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)
+        lit ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)
     }
     /// The armed Alt / Shift glyphs, e.g. "⌥⇧"; empty when neither is armed.
     private var badge: String {
@@ -639,7 +667,7 @@ struct ModifierSlotView: View {
         // The armed tint alone is ~1.3:1 against an idle key, too faint to read; the
         // accent outline makes the state visible (WCAG non-text contrast).
         .overlay {
-            if modifiers.hasArmedModifier {
+            if lit {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color(theme.accent.primary), lineWidth: 1.5)
                     .padding(.leading, metrics.hitOutsetX + edge.leading)   // on the drawn key, not its touch area
@@ -653,7 +681,65 @@ struct ModifierSlotView: View {
             case .down: vm.keybar.toggleShift()
             }
         }
-        .keyTap { vm.keybar.tapCtrl() }
+        .modifierKeyGesture(behavior,
+                            tap: { vm.keybar.tapModifierKey(KeyModifiers(control: true), behavior: behavior) },
+                            hold: { vm.keybar.holdModifiers(KeyModifiers(control: true), down: $0) })
+    }
+}
+
+/// A user-added modifier key (Settings → Keybar → Create Modifier Key): its glyphs,
+/// lit while its modifiers are on. One-shot and Toggle act on tap, Hold while touched.
+struct ModifierKeySlotView: View {
+    let spec: ModifierKeySpec
+    let modifiers: ModifierState
+    let vm: ConnectionViewModel
+    @Environment(\.theme) private var theme
+    @Environment(\.keybarTypography) private var typography
+    @Environment(\.keybarMetrics) private var metrics
+    @Environment(\.keyEdgeExtra) private var edge
+
+    private var on: Bool {
+        switch spec.behavior {
+        case .oneShot: return modifiers.oneShot.contains(spec.modifiers)
+        case .toggle:  return modifiers.toggled.contains(spec.modifiers)
+        case .hold:    return modifiers.held.contains(spec.modifiers)
+        }
+    }
+
+    /// The small corner mark: a lock for Toggle, a hand for Hold, none for One-shot.
+    private var mark: String? {
+        switch spec.behavior {
+        case .oneShot: return nil
+        case .toggle:  return "lock"
+        case .hold:    return "hand.point.up"
+        }
+    }
+
+    var body: some View {
+        SlotChrome(bg: on ? Color(theme.keybar.slotBgArmed) : Color(theme.keybar.slotBg)) {
+            ZStack(alignment: .topTrailing) {
+                Text(spec.modifiers.glyphs).foregroundStyle(Color(theme.text.primary))
+                if let mark {
+                    Image(systemName: mark).font(.system(size: typography.hintSize * 0.8))
+                        .foregroundStyle(Color(theme.text.secondary))
+                        .offset(x: 7, y: -3)
+                }
+            }
+        }
+        .overlay {
+            if on {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color(theme.accent.primary), lineWidth: 1.5)
+                    .padding(.leading, metrics.hitOutsetX + edge.leading)
+                    .padding(.trailing, metrics.hitOutsetX + edge.trailing)
+                    .padding(.vertical, metrics.hitOutsetY)
+            }
+        }
+        .keyAccessibility(label: "\(spec.modifiers.names), \(spec.behavior.title)",
+                          value: on ? "on" : "off")
+        .modifierKeyGesture(spec.behavior,
+                            tap: { vm.keybar.tapModifierKey(spec.modifiers, behavior: spec.behavior) },
+                            hold: { vm.keybar.holdModifiers(spec.modifiers, down: $0) })
     }
 }
 

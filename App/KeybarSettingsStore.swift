@@ -98,9 +98,13 @@ import SemicolynKit
         settings.layout = settings.layout.filtering { $0 != .custom(id) }
     }
 
-    /// Appends a slot to the scrolling middle region, if not already on the bar.
-    func appendToMiddle(_ slot: KeybarSlot) {
-        settings.layout = settings.layout.appending(slot, to: .middle)
+    /// Where `addToBar` puts a new key: the region whose Add row the Keybar editor
+    /// opened from, else the scrolling middle. The editor resets it when its sheet closes.
+    var addRegion: KeybarRegion = .middle
+
+    /// Appends a slot to `addRegion`, if not already on the bar.
+    func addToBar(_ slot: KeybarSlot) {
+        settings.layout = settings.layout.appending(slot, to: addRegion)
     }
 
     private func persist() {

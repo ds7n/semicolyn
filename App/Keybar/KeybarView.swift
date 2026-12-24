@@ -165,7 +165,10 @@ struct KeybarView: View {
         switch slot {
         case .escPill:        EscPillView(vm: vm, onOpenSettings: { showingSettings = true })
         case .pad:            PadView(vm: vm, inTmux: vm.tmuxOnScreen)
-        case .modifier:       ModifierSlotView(modifiers: vm.keybar.modifiers, vm: vm)
+        case .modifier:       ModifierSlotView(modifiers: vm.keybar.modifiers,
+                                               behavior: keybarSettings.settings.ctrlBehavior, vm: vm)
+        case .modifierKey(let spec):
+            ModifierKeySlotView(spec: spec, modifiers: vm.keybar.modifiers, vm: vm)
         case .tab:            TabSlotView(vm: vm, keybarSettings: keybarSettings, inTmux: vm.tmuxOnScreen)
         case .fn:             FnSlotView(mode: vm.fnState.mode, vm: vm)
         case .hideKeyboard:   HideKeyboardSlotView(vm: vm)

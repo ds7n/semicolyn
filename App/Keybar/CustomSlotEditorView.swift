@@ -67,6 +67,7 @@ struct CustomSlotEditorView: View {
                 }
             }
         }
+        .keyboardDismissControls()
         .navigationTitle(editingID == nil ? "New Gesture Key" : "Edit Gesture Key")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -133,7 +134,7 @@ struct CustomSlotEditorView: View {
                               tap: bindings[.tap], swipeUp: bindings[.swipeUp],
                               swipeDown: bindings[.swipeDown], longPress: bindings[.longPress])
         store.saveCustomSlot(slot)
-        if editingID == nil { store.appendToMiddle(.custom(id)) }
+        if editingID == nil { store.addToBar(.custom(id)) }
         dismiss()
     }
 }

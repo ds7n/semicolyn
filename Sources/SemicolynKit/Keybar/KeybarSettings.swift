@@ -18,19 +18,24 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
     /// "Show suggestions" (Settings > Keyboard & Shortcuts). Off hides the suggestion strip AND stops
     /// learning from typing (`resolvedLearningPause`), so nothing is recorded unseen.
     public var showSuggestions: Bool
+    /// How the ⌃ key's tap acts (its editor in Settings → Keybar). Its flicks up (Alt)
+    /// and down (Shift) stay one-shot whatever this is.
+    public var ctrlBehavior: ModifierBehavior
 
     public init(layout: KeybarLayout = .default,
                 library: KeybarLibrary = .empty,
                 hideKeybarWithHardwareKeyboard: Bool = false,
                 fixedKeySecondaries: [FixedKeyID: SwipeSecondaries] = [:],
                 largerKeys: Bool = false,
-                showSuggestions: Bool = true) {
+                showSuggestions: Bool = true,
+                ctrlBehavior: ModifierBehavior = .oneShot) {
         self.layout = layout
         self.library = library
         self.hideKeybarWithHardwareKeyboard = hideKeybarWithHardwareKeyboard
         self.fixedKeySecondaries = fixedKeySecondaries
         self.largerKeys = largerKeys
         self.showSuggestions = showSuggestions
+        self.ctrlBehavior = ctrlBehavior
     }
 
     /// The default: stock layout, empty library, keybar shown.
@@ -80,7 +85,7 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
 
     private enum CodingKeys: String, CodingKey {
         case layout, library, hideKeybarWithHardwareKeyboard, fixedKeySecondaries
-        case largerKeys, showSuggestions
+        case largerKeys, showSuggestions, ctrlBehavior
     }
 
     /// Decode-only keys of the v1 schema: the retired whole-bar mirror toggle.
@@ -105,6 +110,7 @@ public struct KeybarSettings: Equatable, Sendable, Codable {
             try c.decodeIfPresent([FixedKeyID: SwipeSecondaries].self, forKey: .fixedKeySecondaries) ?? [:]
         largerKeys = try c.decodeIfPresent(Bool.self, forKey: .largerKeys) ?? false
         showSuggestions = try c.decodeIfPresent(Bool.self, forKey: .showSuggestions) ?? true
+        ctrlBehavior = try c.decodeIfPresent(ModifierBehavior.self, forKey: .ctrlBehavior) ?? .oneShot
 
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         guard (try? legacy.decodeIfPresent(String.self, forKey: .direction)) == "lockedRight" else { return }

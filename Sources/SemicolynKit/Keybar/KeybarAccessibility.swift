@@ -252,3 +252,14 @@ public func themeRowAccessibilityLabel(name: String, locked: Bool, previewing: B
     guard locked else { return name }
     return previewing ? "\(name), previewing" : "\(name), Supporter"
 }
+
+/// The body "Build it" saves: the recorded steps plus any text typed but not yet added
+/// (with the armed modifiers on its first character, as **Add** would). Nil when an armed
+/// modifier would be left unused (armed with no text to take it), so Save stays off
+/// instead of silently dropping it.
+public func macroBuildBody(recorded: [MacroEvent], pendingText: String,
+                           pendingModifiers: KeyModifiers) -> [MacroEvent]? {
+    let pending = macroEvents(forText: pendingText, modifiers: pendingModifiers)
+    guard pending.remaining.isEmpty else { return nil }
+    return recorded + pending.events
+}

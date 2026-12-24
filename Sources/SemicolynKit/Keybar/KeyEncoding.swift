@@ -16,7 +16,7 @@ public enum KeyInput: Equatable, Sendable {
 }
 
 /// The modifier set armed against a keystroke.
-public struct KeyModifiers: Equatable, Sendable, Codable {
+public struct KeyModifiers: Hashable, Sendable, Codable {
     public var control: Bool
     public var option: Bool
     public var shift: Bool

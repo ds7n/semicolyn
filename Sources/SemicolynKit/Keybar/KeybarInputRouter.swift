@@ -35,6 +35,25 @@ public final class KeybarInputRouter {
     public func toggleAlt()   { state.toggleAlt(); onModifierChange?() }
     public func toggleShift() { state.toggleShift(); onModifierChange?() }
 
+    /// A modifier key's tap (the ⌃ key's, or a user-added modifier key's): One-shot
+    /// arms `mods` for the next key, Toggle turns them on until the next tap. Hold
+    /// keys act on touch, through `holdModifiers`, so their tap does nothing.
+    public func tapModifierKey(_ mods: KeyModifiers, behavior: ModifierBehavior) {
+        switch behavior {
+        case .oneShot: state.toggleOneShot(mods)
+        case .toggle:  state.toggleLatch(mods)
+        case .hold:    return
+        }
+        onModifierChange?()
+    }
+
+    /// A Hold modifier key touched (`down`) or released.
+    public func holdModifiers(_ mods: KeyModifiers, down: Bool) {
+        let before = state
+        state.setHeld(mods, down: down)
+        if state != before { onModifierChange?() }
+    }
+
     // Keystroke gestures.
     /// A plain symbol is typed (see `typeText`); with a modifier armed it is encoded.
     public func tapSymbol(_ c: Character) {
