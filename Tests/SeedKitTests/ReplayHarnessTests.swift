@@ -222,10 +222,11 @@ final class EngineReplayTests: XCTestCase {
         var p = EngineReplay(english: blob, commands: nil)
         XCTAssertNil(p.lastLookupCost(), "no pass yet")
         XCTAssertEqual(p.suggestions(line: "hello "), ["help"])
-        // The context verdict on `hello` (learned literal, dictionary entry: 2 probes),
-        // English successors (1 probe, 1 scanned) and learned bigrams (1 probe).
+        // The context verdict on `hello` (learned literal, dictionary entry: 2 probes), the
+        // bare contraction check (1), English successors (1 probe, 1 scanned) and learned
+        // bigrams (1 probe).
         let cost = try XCTUnwrap(p.lastLookupCost())
-        XCTAssertEqual(cost.variantsProbed, 4)
+        XCTAssertEqual(cost.variantsProbed, 5)
         XCTAssertEqual(cost.entriesScanned, 1)
         var scripted = ScriptedPredictor(table: [:])
         XCTAssertNil(scripted.lastLookupCost(), "the protocol default measures nothing")

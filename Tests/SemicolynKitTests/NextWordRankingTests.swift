@@ -144,7 +144,8 @@ final class NextWordRankingTests: XCTestCase {
     func testNextWordFilteredAtReadTime() throws {
         let f = TokenFilter(patterns: TokenFilter.defaultPatterns + [.blocklist(["cat"])])
         let e = try RankFixture.engine(filter: f)
-        XCTAssertEqual(e.suggestions(line: "feed the ", lineOptedOut: false), [])
+        // `cat` (the only successor) is filtered; only the prose fallback is left.
+        XCTAssertEqual(e.suggestions(line: "feed the ", lineOptedOut: false).map(\.text), ["the"])
         XCTAssertFalse(e.suggestions(line: "feed the", lineOptedOut: false).contains { $0.text == "cat" })
     }
 

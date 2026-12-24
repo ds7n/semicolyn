@@ -107,17 +107,35 @@ struct ModifierBehaviorPicker: View {
 }
 
 extension View {
-    /// A Done button above the keyboard, and a drag on the form lowers the keyboard, so
-    /// a form with text fields never leaves its lower half stuck behind the keyboard.
-    func keyboardDismissControls() -> some View {
-        self
+    /// A "hide keyboard" button in the navigation bar while the keyboard is up, and a drag
+    /// on the form lowers the keyboard, so a form with text fields never leaves its lower
+    /// half stuck behind the keyboard. (A `.keyboard` toolbar item never shows in these
+    /// sheets, so the button lives in the navigation bar.)
+    func keyboardDismissControls() -> some View { modifier(KeyboardDismissControls()) }
+}
+
+private struct KeyboardDismissControls: ViewModifier {
+    @State private var keyboardShown = false
+
+    func body(content: Content) -> some View {
+        content
             .scrollDismissesKeyboard(.interactively)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardShown = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardShown = false
+            }
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                        to: nil, from: nil, for: nil)
+                if keyboardShown {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                            to: nil, from: nil, for: nil)
+                        } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                        }
+                        .accessibilityLabel("Hide keyboard")
                     }
                 }
             }

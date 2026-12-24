@@ -19,8 +19,8 @@ public enum AutoSpaceAction: Equatable, Sendable {
 public struct AutoSpaceRetraction: Equatable, Sendable {
     /// The marks that retract the space on a prose line.
     public static let proseMarks: Set<UInt8> = Set(".,;:!?)".utf8)
-    /// The marks that retract it on a command or undecided line: `.`, `!` and `?` keep the
-    /// space there (`git add .`, `sudo !!`, `ls foo ?`).
+    /// The marks that retract it on a command line: `.`, `!` and `?` keep the space there
+    /// (`git add .`, `sudo !!`, `ls foo ?`).
     public static let commandMarks: Set<UInt8> = Set(",;:)".utf8)
     /// The longest chunk read as a terminal report.
     static let maxReportBytes = 64
@@ -34,10 +34,10 @@ public struct AutoSpaceRetraction: Equatable, Sendable {
     public init() {}
 
     /// Arms after a chip edit that ended with the auto-space. `lineKind` is the kind of the
-    /// line after the edit: `.prose` retracts before `. , ; : ! ? )`, `.command` and
-    /// `.undecided` before `, ; : )` only.
+    /// line after the edit: `.prose` and `.undecided` (one word typed, not a known tool)
+    /// retract before `. , ; : ! ? )`, `.command` before `, ; : )` only.
     public mutating func arm(lineKind: LineKind) {
-        marks = lineKind == .prose ? Self.proseMarks : Self.commandMarks
+        marks = lineKind == .command ? Self.commandMarks : Self.proseMarks
     }
 
     /// Drops any pending retraction.
