@@ -39,8 +39,8 @@ struct MacroCreationView: View {
     /// Receives the saved (already-persisted) macro, e.g. to pre-assign it to a
     /// slot binding the caller is editing.
     let onSaved: (Macro) -> Void
-    /// Shows the "Key type" menu, which also offers a modifier key (One-shot, Toggle or
-    /// Hold). Off only where a macro is picked for a gesture key's binding.
+    /// Shows the "Key type" menus, which also offer a modifier key (Next key only, Until tapped
+    /// again or While held). Off only where a macro is picked for a gesture key's binding.
     let offersModifierKey: Bool
 
     init(store: KeybarSettingsStore, editing: Macro? = nil, offersModifierKey: Bool = true,
@@ -115,7 +115,7 @@ struct MacroCreationView: View {
     var body: some View {
         Form {
             if offersModifierKey { keyTypeSection }
-            if case .modifier = keyType { modifierKeySection } else { macroSections }
+            if case .modifier = keyType { staysOnSection; modifierKeySection } else { macroSections }
         }
         .keyboardDismissControls()
         .navigationTitle(editing == nil ? "New Macro" : "Edit Macro")
@@ -129,25 +129,37 @@ struct MacroCreationView: View {
 
     // MARK: - Key type
 
+    /// "When tapped": type keys (a macro) or turn on a modifier. Two plain questions, so
+    /// "Type these keys" never reads as a fourth timing option next to the modifier ones.
     private var keyTypeSection: some View {
-        Section {
-            Picker("Key type", selection: $keyType) {
-                Text("Send keys").tag(KeyType.sendKeys)
-                ForEach(ModifierBehavior.allCases, id: \.self) { b in
-                    Text("Modifier: \(b.title)").tag(KeyType.modifier(b))
-                }
+        let isModifier = Binding<Bool>(
+            get: { if case .modifier = keyType { return true } else { return false } },
+            set: { keyType = $0 ? .modifier(.oneShot) : .sendKeys }
+        )
+        return Section {
+            Picker("When tapped", selection: isModifier) {
+                Text("Type these keys").tag(false)
+                Text("Turn on Ctrl/Alt/Shift").tag(true)
             }
             .pickerStyle(.menu)
         } header: {
             Text("Key type")
         } footer: {
-            switch keyType {
-            case .sendKeys:
-                Text("Tap the key to send the keys below. A tmux prefix like Ctrl+A is Send keys: tap it, then type the next key.")
-            case .modifier(let b):
-                Text(b.explanation + " A modifier key changes the keys you type next; it sends nothing itself.")
+            if case .modifier = keyType {
+                Text("Changes the keys you type next; it sends nothing itself.")
+            } else {
+                Text("Tap the key to type the keys below. A tmux prefix like Ctrl+A belongs here: tap it, then type the next key.")
             }
         }
+    }
+
+    /// "Stays on for", shown only for a modifier key.
+    private var staysOnSection: some View {
+        let behavior = Binding<ModifierBehavior>(
+            get: { if case .modifier(let b) = keyType { return b } else { return .oneShot } },
+            set: { keyType = .modifier($0) }
+        )
+        return ModifierBehaviorPicker(behavior: behavior)
     }
 
     private var modifierKeySection: some View {

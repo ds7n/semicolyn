@@ -184,7 +184,7 @@ final class ModifierKeyTests: XCTestCase {
         let slot = KeybarSlot.modifierKey(ModifierKeySpec(modifiers: ctrlShift, behavior: .toggle))
         XCTAssertEqual(keybarEditorTitle(for: slot, library: .empty), "Modifier key ⌃⇧ (Ctrl+Shift)")
         XCTAssertEqual(keybarEditorDetail(for: slot, settings: KeybarSettings()),
-                       "Toggle: Tap to turn on for every key until you tap it again.")
+                       "Stays on for: Until tapped again. Sends nothing itself.")
     }
 
     // MARK: Layout

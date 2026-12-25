@@ -10,21 +10,21 @@ public enum ModifierBehavior: String, CaseIterable, Sendable, Codable, Hashable 
     /// The modifiers are on only while a finger is on the key.
     case hold
 
-    /// The name shown in Settings.
+    /// The name shown in the "Stays on for" menu.
     public var title: String {
         switch self {
-        case .oneShot: return "One-shot"
-        case .toggle:  return "Toggle"
-        case .hold:    return "Hold"
+        case .oneShot: return "Next key only"
+        case .toggle:  return "Until tapped again"
+        case .hold:    return "While held"
         }
     }
 
     /// One line on what the behaviour does, for the Settings footer.
     public var explanation: String {
         switch self {
-        case .oneShot: return "Tap to apply to the next key only."
-        case .toggle:  return "Tap to turn on for every key until you tap it again."
-        case .hold:    return "On only while your finger is on the key."
+        case .oneShot: return "Applies to the next key you type, then turns off."
+        case .toggle:  return "Applies to every key you type until you tap this key again."
+        case .hold:    return "Applies only while your finger is on this key; type with your other thumb."
         }
     }
 }
