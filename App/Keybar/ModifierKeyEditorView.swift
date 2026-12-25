@@ -94,12 +94,12 @@ struct ModifierBehaviorPicker: View {
 
     var body: some View {
         Section {
-            Picker("Behaviour", selection: $behavior) {
+            Picker("Stays on for", selection: $behavior) {
                 ForEach(ModifierBehavior.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
         } header: {
-            Text("Behaviour")
+            Text("Stays on for")
         } footer: {
             Text(behavior.explanation)
         }

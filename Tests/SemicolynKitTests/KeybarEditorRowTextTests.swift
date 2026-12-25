@@ -134,4 +134,18 @@ final class KeybarEditorRowTextTests: XCTestCase {
         XCTAssertEqual(keybarEditorDetail(for: .modifier, settings: settings()),
                        "Tap: Ctrl. Swipe up: Alt. Swipe down: Shift.")
     }
+
+    // A user-added modifier key's row names how long it stays on, per behaviour.
+    func testModifierKeyDetailNamesHowLongItStaysOn() {
+        let expected: [ModifierBehavior: String] = [
+            .oneShot: "Stays on for: Next key only. Sends nothing itself.",
+            .toggle: "Stays on for: Until tapped again. Sends nothing itself.",
+            .hold: "Stays on for: While held. Sends nothing itself.",
+        ]
+        for (behavior, text) in expected {
+            let slot = KeybarSlot.modifierKey(ModifierKeySpec(modifiers: KeyModifiers(control: true),
+                                                              behavior: behavior))
+            XCTAssertEqual(keybarEditorDetail(for: slot, settings: settings()), text, "\(behavior)")
+        }
+    }
 }

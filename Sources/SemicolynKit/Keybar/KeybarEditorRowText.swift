@@ -58,7 +58,7 @@ public func keybarEditorDetail(for slot: KeybarSlot, settings: KeybarSettings) -
         }
         return tap + " Swipe up: Alt. Swipe down: Shift."
     case .modifierKey(let spec):
-        return "\(spec.behavior.title): \(spec.behavior.explanation)"
+        return "Stays on for: \(spec.behavior.title). Sends nothing itself."
     case .escPill, .pad, .fn:
         return nil
     case .hideKeyboard:
