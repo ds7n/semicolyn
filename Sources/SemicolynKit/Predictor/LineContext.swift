@@ -36,10 +36,14 @@ public struct LineContext: Equatable, Sendable {
     public let previousWord2: String?
     /// True when a quote is left open at the end of the line.
     public let inQuotes: Bool
+    /// The last up to 4 completed tokens of the last segment exactly as typed (quotes and a
+    /// header's `:` kept, wrappers not stripped), oldest first. The lookup forms above strip
+    /// `"` and `:`, which the secret-position rules need (`"Authorization:`).
+    public let recentRawWords: [String]
 
     public init(
         kind: LineKind, segmentWords: [String], afterPipe: Bool, currentToken: String,
-        previousWord: String?, previousWord2: String? = nil, inQuotes: Bool
+        previousWord: String?, previousWord2: String? = nil, inQuotes: Bool, recentRawWords: [String] = []
     ) {
         self.kind = kind
         self.segmentWords = segmentWords
@@ -48,6 +52,7 @@ public struct LineContext: Equatable, Sendable {
         self.previousWord = previousWord
         self.previousWord2 = previousWord2
         self.inQuotes = inQuotes
+        self.recentRawWords = recentRawWords
     }
 }
 
@@ -207,7 +212,9 @@ private func isPathShaped(_ word: String) -> Bool {
 }
 
 /// Classifies the line and extracts the context around the token being typed.
-public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineContext {
+/// `forceProse` (a line typed into an AI agent's prompt, see ``promptLine(_:inAgent:)``)
+/// makes the line prose whatever its words look like.
+public func lineContext(line: String, isKnownTool: (String) -> Bool, forceProse: Bool = false) -> LineContext {
     let scan = scanLine(line)
     let last = scan.segments.last ?? CommandSegment(words: [], afterPipe: false)
     var completed = last.words
@@ -219,7 +226,7 @@ public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineCont
     let previousWord2 = completed.count >= 2 ? lookupWord(fromToken: completed[completed.count - 2]).word : nil
 
     let kind: LineKind
-    if scan.inQuotes {
+    if forceProse || scan.inQuotes {
         kind = .prose
     } else if let first = segmentWords.first, isKnownTool(first) {
         kind = .command
@@ -234,5 +241,52 @@ public func lineContext(line: String, isKnownTool: (String) -> Bool) -> LineCont
     return LineContext(
         kind: kind, segmentWords: segmentWords, afterPipe: last.afterPipe,
         currentToken: currentToken, previousWord: previousWord, previousWord2: previousWord2,
-        inQuotes: scan.inQuotes)
+        inQuotes: scan.inQuotes, recentRawWords: Array(completed.suffix(4)))
+}
+
+/// AI coding agents whose prompt takes prose, as `pane_current_command` names them. The
+/// app reads the list from its bundled `agent_commands.txt` (``parseProgramList(_:)``);
+/// this is the fallback when that file is missing, and a test keeps the two in step.
+public let defaultAgentCommands: Set<String> = ["claude", "codex", "aider", "gemini"]
+
+/// Program names from a list file: one per line, lowercased, blank lines and `#`
+/// comments (whole-line or trailing) ignored.
+public func parseProgramList(_ text: String) -> Set<String> {
+    var names = Set<String>()
+    for raw in text.split(whereSeparator: \.isNewline) {
+        let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let name = line.trimmingCharacters(in: .whitespaces).lowercased()
+        if !name.isEmpty { names.insert(name) }
+    }
+    return names
+}
+
+/// Whether a tmux title (in `tmuxTitlesFormat`) names an AI agent in `agents`, full
+/// screen or not. Lowercased, with trailing version characters (digits, `.`, `-`)
+/// stripped, so `claude2` and `Codex` match.
+public func isAgentTitle(_ title: String, agents: Set<String> = defaultAgentCommands) -> Bool {
+    var name = Substring(displayTitle(fromTmuxTitle: title).lowercased())
+    while let last = name.last, last == "." || last == "-" || ("0"..."9").contains(last) {
+        name = name.dropLast()
+    }
+    return agents.contains(String(name))
+}
+
+/// The line the predictor sees, and whether it is forced to prose.
+public struct PromptLine: Equatable, Sendable {
+    /// The text to predict on.
+    public let text: String
+    /// Pass to ``lineContext(line:isKnownTool:forceProse:)`` and the engine.
+    public let forceProse: Bool
+}
+
+/// How a line is predicted when `inAgent` (the foreground program is an AI agent):
+/// prose, except a `!` line (the agent's shell mode: predicted as the command after the
+/// `!`) and a `/` line (a slash command or a path: the usual guess). Outside an agent the
+/// line is unchanged.
+public func promptLine(_ line: String, inAgent: Bool) -> PromptLine {
+    guard inAgent else { return PromptLine(text: line, forceProse: false) }
+    if line.hasPrefix("!") { return PromptLine(text: String(line.dropFirst()), forceProse: false) }
+    if line.hasPrefix("/") { return PromptLine(text: line, forceProse: false) }
+    return PromptLine(text: line, forceProse: true)
 }

@@ -51,6 +51,12 @@ public struct LearnedVocabulary: Equatable, Sendable {
         index.contains(token)
     }
 
+    /// True when some stored literal starts with `prefix` (UTF-8 bytes, case-sensitive).
+    /// O(log n), so a typo probe pays for a candidate list only on a hit.
+    public func hasLiteral(withPrefix prefix: String) -> Bool {
+        index.hasPrefix(prefix)
+    }
+
     /// Number of stored literals (count-only tokens are not counted).
     public var literalCount: Int { index.count }
 

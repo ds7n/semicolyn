@@ -141,6 +141,27 @@ public func isSecretValueToken(_ token: String, precededBy previous: String?) ->
     return false
 }
 
+/// Whether the word `back` places before the cursor (0 = the token being typed, 1 = the
+/// previous word, 2 = the one before) sits in a secret position, judged on raw tokens
+/// (``LineContext/recentRawWords``), never on lookup forms, which lose a header's `:`.
+/// With `w0` the token being typed and `w1`...`w4` the raw words newest first (nil past the
+/// segment start), `wb` is in reach when ``isSecretValueToken(_:precededBy:)`` holds for it
+/// after `w(b+1)`, or when `w(b+1)` is an auth scheme that follows a secret header `w(b+2)`
+/// (`Authorization: Bearer <credential>`): the tracker's two-deep credential rule, stateless.
+/// False for a `back` outside `0...2`, or one past the segment start.
+func isInSecretReach(_ ctx: LineContext, back: Int) -> Bool {
+    guard (0...2).contains(back) else { return false }
+    let raw = ctx.recentRawWords
+    func word(_ k: Int) -> String? {
+        if k == 0 { return ctx.currentToken }
+        return k <= raw.count ? raw[raw.count - k] : nil
+    }
+    guard let target = word(back) else { return false }
+    if isSecretValueToken(target, precededBy: word(back + 1)) { return true }
+    guard let scheme = word(back + 1), let header = word(back + 2) else { return false }
+    return isAuthScheme(scheme) && isSecretHeaderToken(header)
+}
+
 /// True if `token` is a secret header-name token (`Authorization:`, optionally
 /// quote-prefixed). For callers that track the two-token header reach.
 public func isSecretHeaderToken(_ token: String) -> Bool { isSecretHeader(token) }

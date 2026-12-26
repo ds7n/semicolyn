@@ -298,6 +298,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Whether that title still speaks for the screen (`TmuxTitleTrust`): only then does
     /// it decide the pause. Reset at teardown.
     private var titleTrust = TmuxTitleTrust()
+    /// Whether the latest tmux title names an AI agent (`isAgentTitle`): its prompt is
+    /// predicted as prose (`promptLine`) while `titleTrust` holds. Reset at teardown.
+    private var titleIsAgent = false
     /// Watches all output for `plainTmuxEndedMarker` (the launch prints it once the app's
     /// tmux client ends), which revokes `titleTrust`. Reset at teardown.
     private var tmuxEndScanner = TmuxEndedMarkerScanner()
@@ -353,6 +356,13 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Chip texts the user accepted on the current input line, passed to `record` so
     /// a tapped word graduates faster. Cleared at each line commit and line reset.
     private var acceptedThisLine: Set<String> = []
+    /// Correction chips tapped on the current input line (D9), learned at its commit
+    /// through the same gate as its words. Cleared wherever `acceptedThisLine` is.
+    private var slipsThisLine: [SlipEvent] = []
+    /// The auto-space a chip tap typed, pending retraction by the next key (smart
+    /// punctuation, D1). Armed in `acceptSuggestion`; every typed chunk passes it in
+    /// `sendTypedInput`; input that bypasses the keybar router disarms it.
+    private var autoSpace = AutoSpaceRetraction()
     /// Bumped at every line commit and line reset, so a per-keystroke echo settle
     /// scheduled for an earlier line never folds into the next line's tally.
     private var predictorLineGeneration = 0
@@ -631,7 +641,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     private(set) lazy var keybar: KeybarInputRouter = {
         let r = KeybarInputRouter(
             applicationCursorKeys: { [weak self] in self?.activePaneApplicationCursor() ?? false },
-            send: { [weak self] bytes in self?.sendTerminalInput(bytes) },
+            send: { [weak self] bytes in self?.sendTypedInput(bytes) },
             typeText: { [weak self] text in self?.typeIntoTerminal(text) ?? false })
         r.onModifierChange = { [weak self] in self?.objectWillChange.send() }
         return r
@@ -742,9 +752,27 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// tracker treats the whole chunk as pasted whether or not it carries bracketed-paste
     /// markers, so pasted text is never learned.
     func sendPaste(_ bytes: [UInt8]) {
+        autoSpace.disarm()
         sendTerminalInput(bytes, source: .paste)
         DebugLog.shared.log(.input, "input:paste bytes=\(bytes.count)")
     }
+
+    /// The keybar router's output (every typed key and keybar symbol passes here exactly
+    /// once): a chip's pending auto-space is retracted when this chunk is one punctuation
+    /// mark (`word ` + `.` sends DEL `.`), then the bytes go to `sendTerminalInput`.
+    private func sendTypedInput(_ bytes: [UInt8]) {
+        guard autoSpace.isArmed else { sendTerminalInput(bytes); return }
+        let (out, action) = autoSpace.bytes(for: bytes)
+        sendTerminalInput(out)
+        switch action {
+        case .retracted: DebugLog.shared.log(.predictor, "predictor:autospace action=retract")
+        case .kept: DebugLog.shared.log(.predictor, "predictor:autospace action=keep")
+        case .none, .reportPassedThrough: break
+        }
+    }
+
+    /// Drop a pending chip auto-space (the app leaves the foreground).
+    func disarmAutoSpace() { autoSpace.disarm() }
 
     /// Route terminal keystrokes to the active transport: the Mosh session, else the
     /// raw-PTY channel.
@@ -828,7 +856,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 plainTmux?.onKeyboardShortcut(action)
                 clearTerminalSelection()   // the panes redraw; a selection would be stale
             }
-        case .clearScreen:         sendTerminalInput([0x0c])              // Ctrl-L
+        case .clearScreen:
+            autoSpace.disarm()
+            sendTerminalInput([0x0c])              // Ctrl-L
         case .reconnect:           reconnect()
         case .disconnect:          confirmingDisconnect = true
         case .newConnection:       presentedSheet = .hostPicker
@@ -1046,6 +1076,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// Reset all connection and pane state. Call at the start of each connect
     /// attempt so no stale handles or buffered bytes carry over to the new session.
     private func teardown() {
+        autoSpace.disarm()
         endTmuxControl()
         // Every observable end clears the resume record for the current session
         // (clean disconnect routes through here; so do the crash-recovery paths).
@@ -1102,6 +1133,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         predictor = nil
         titleLearningPause = nil
         titleTrust = TmuxTitleTrust()
+        titleIsAgent = false
         tmuxEndScanner = TmuxEndedMarkerScanner()
         appliedLearningPause = nil
         harvestBuffer.reset()
@@ -1118,6 +1150,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         pendingLineTokens.removeAll()     // drop any un-flushed line tokens
         lineSegmentRows.reset()
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         predictorLineGeneration += 1      // orphan any settle still scheduled
         moshPredictAlways = false
         clearPredictorChips()
@@ -2334,6 +2367,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// gesture waits for it, and gestures made while it opens are dropped. The give-up
     /// notice is not repeated.
     private func performTmux(_ request: TmuxControlRequest) {
+        autoSpace.disarm()   // a gesture may move to another pane: a later `.` must not DEL there
         let base = tmuxSessionNameForConnection
         guard isValidTmuxSessionName(base) else { return }
         if let reason = tmuxControlRestart.unavailable {
@@ -3226,6 +3260,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// title counts, even one too malformed to display.
     func noteTerminalTitle(_ title: String) {
         titleLearningPause = learningPause(forTitle: title)
+        let agent = isAgentTitle(title, agents: AppStores.shared.agentCommands())
+        if agent != titleIsAgent {
+            DebugLog.shared.log(.predictor, "predictor:agentPrompt \(agent) command=\(displayTitle(fromTmuxTitle: title))")
+        }
+        titleIsAgent = agent
         titleTrust.noteTitle(title)
         updateLearningPause()
     }
@@ -3247,6 +3286,12 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         titleTrust.noteAlternateScreen(mountedTerminalView?.inputModes.isAlternateBuffer ?? false)
         refreshTmuxOnScreen()
         updateLearningPause()
+    }
+
+    /// The line the predictor sees: under trusted tmux with an AI agent in front, its
+    /// prompt is prose (`promptLine`); otherwise the tracker's line as typed.
+    private var predictorLine: PromptLine {
+        promptLine(tracker.line, inAgent: titleIsAgent && plainTmux != nil && titleTrust.trusted)
     }
 
     /// The pause in effect right now (suggestions off, tmux title, or the terminal's own
@@ -3301,6 +3346,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         // one learned line (words typed while off must never be recorded after turning on).
         pendingLineTokens.removeAll(keepingCapacity: true)
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         lineSegmentRows.reset()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
@@ -3703,9 +3749,15 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         }
         let resetsBefore = tracker.lineResets
         let completionsBefore = tracker.droppedAfterCompletion
+        let reopenedBefore = tracker.reopenedTokens
         let committedTokens = tracker.observe(bytes, source: source)
         // Nothing is gathered for learning while suggestions are off.
         if suggestionsShown {
+            // A DEL re-joined a token an earlier chunk committed (a retracted auto-space):
+            // it is being typed again, so its buffered copy goes.
+            for _ in 0..<max(0, tracker.reopenedTokens - reopenedBefore) where !pendingLineTokens.isEmpty {
+                pendingLineTokens.removeLast()
+            }
             for committed in committedTokens {
                 pendingLineTokens.append(committed)
             }
@@ -3748,6 +3800,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             // Enter (see `editedLine`); any other break abandons the earlier words.
             pendingLineTokens.removeAll(keepingCapacity: true)
             acceptedThisLine.removeAll()
+            slipsThisLine.removeAll()
             lineSegmentRows.reset()
             passwordDetector.resetLine()
             predictorLineGeneration += 1
@@ -3806,8 +3859,11 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let optedOut = tracker.lastCommittedLineOptedOut
         let toLearn = pendingLineTokens
         let accepted = acceptedThisLine
+        // A tap undone before Enter (its correction is no longer on the line) teaches nothing.
+        let slips = survivingSlipEvents(slipsThisLine, committedTokens: toLearn.map(\.token))
         pendingLineTokens.removeAll(keepingCapacity: true)
         acceptedThisLine.removeAll()
+        slipsThisLine.removeAll()
         passwordDetector.resetLine()
         predictorLineGeneration += 1
         guard suggestionsShown else {
@@ -3828,6 +3884,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             await predictor?.beginLine()
             await predictor?.record(toLearn, echoConfirmed: learn, optedOut: optedOut,
                                     accepted: accepted)
+            await predictor?.recordSlips(slips)
         }
     }
 
@@ -3840,7 +3897,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     private func refreshPredictorSuggestions() {
         guard let predictor, suggestionsShown else { clearPredictorChips(); return }
-        let line = tracker.line
+        let prompt = predictorLine
+        let line = prompt.text
         let prefix = tracker.current
         let optedOut = tracker.lineOptedOut
         predictorRefreshSeq += 1
@@ -3852,15 +3910,17 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return
         }
         let tree = AppStores.shared.commandTree()
-        let kind = lineContext(line: line, isKnownTool: { tree?.isKnownTool($0) ?? false }).kind
+        let kind = lineContext(line: line, isKnownTool: { tree?.isKnownTool($0) ?? false },
+                               forceProse: prompt.forceProse).kind
         Task { [weak self] in
             guard let self else { return }
-            let chips = await predictor.suggestions(line: line, lineOptedOut: optedOut)
+            let (chips, ms) = await predictor.suggestions(line: line, lineOptedOut: optedOut,
+                                                          forceProse: prompt.forceProse)
             await MainActor.run {
                 // The prefix is typed text: only with keystroke content logging on (Face ID,
                 // indicator), and then private / TLS-only. Security audit M3.
                 let head = "predictor:suggest seq=\(seq)"
-                let tail = "kind=\(kind) count=\(chips.count)"
+                let tail = "kind=\(kind) count=\(chips.count) ms=\(String(format: "%.1f", ms))"
                 if UserDefaults.standard.bool(forKey: RemoteLogConfig.keystrokeContentKey) {
                     DebugLog.shared.logSensitive(.predictor,
                         content: "\(head) prefix='\(prefix)' \(tail)",
@@ -3881,8 +3941,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         let chips = predictorVM.suggestions
         guard chips.indices.contains(index) else { return }
         let chip = chips[index]
-        guard let edit = acceptanceEdit(for: chip, line: tracker.line) else { return }
+        guard let edit = acceptanceEdit(for: chip, line: predictorLine.text) else { return }
         acceptedThisLine.insert(chip.text)
+        // Read before the edit: the typed token and its secret standing (D9).
+        if let slip = slipEvent(accepting: chip, tracker: tracker) { slipsThisLine.append(slip) }
         DebugLog.shared.log(.predictor,
             "predictor:accept slot=\(index) kind=\(chip.kind) saved=\(keystrokesSaved(edit))")
         clearPredictorChips()   // clear immediately; the echo round-trip repopulates
@@ -3893,9 +3955,22 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         if !keybar.modifiers.hasArmedModifier, let tv = mountedTerminalView {
             for _ in 0..<max(0, edit.backspaces) { tv.deleteBackward() }
             if !edit.text.isEmpty { tv.insertText(edit.text) }
+            armAutoSpace(after: edit)
             return
         }
         sendTerminalInput(Array(repeating: 0x7f, count: edit.backspaces) + Array(edit.text.utf8))
+        armAutoSpace(after: edit)
+    }
+
+    /// Arms the smart-punctuation retraction after a chip edit that typed the auto-space.
+    /// The edit's bytes have already folded into the tracker, so `tracker.line` is the
+    /// line after it.
+    private func armAutoSpace(after edit: AcceptanceEdit) {
+        guard edit.endsWithAutoSpace else { autoSpace.disarm(); return }
+        let tree = AppStores.shared.commandTree()
+        let prompt = predictorLine
+        autoSpace.arm(lineKind: lineContext(line: prompt.text, isKnownTool: { tree?.isKnownTool($0) ?? false },
+                                            forceProse: prompt.forceProse).kind)
     }
 
     /// Types `text` through the mounted terminal's keyboard path (as if typed on the

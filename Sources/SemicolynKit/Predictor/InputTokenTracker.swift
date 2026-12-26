@@ -148,6 +148,27 @@ public struct InputTokenTracker: Equatable, Sendable {
     /// The command line as typed, with a cursor, for learning a line edited in
     /// place (see ``LineEditBuffer``). Cleared at Enter, Ctrl-C and `reset()`.
     private var editBuffer = LineEditBuffer()
+    /// Monotonic tally of tokens a DEL reopened after an earlier ``observe(_:)`` call had
+    /// already returned them (see ``Reopen``): the App drops its newest buffered token for
+    /// each. Cleared by `reset()`.
+    public private(set) var reopenedTokens = 0
+
+    /// The state just before a space committed or dropped a token, kept so the very next
+    /// byte, if it is a DEL of that space, re-joins the token (a chip's auto-space
+    /// retracted before punctuation: `word ` DEL `.` commits `word.`). One level only.
+    private struct Reopen: Equatable {
+        /// The committed token, or nil when it was dropped as a secret value (its text is
+        /// never kept).
+        let token: String?
+        let previous: String?
+        let previous2: String?
+        let secretCheckPrev: String?
+        /// `line`'s length right after the space.
+        let lineCount: Int
+        /// True while the token is still in the current ``observe(_:)`` result.
+        var emittedThisChunk: Bool
+    }
+    private var reopen: Reopen?
 
     /// The current line split at the cursor, while it has been edited in place and
     /// every edit was one the buffer follows; nil otherwise. At Enter such a line is
@@ -159,6 +180,14 @@ public struct InputTokenTracker: Equatable, Sendable {
     }
 
     public init() {}
+
+    /// True when the token being typed would be dropped as a secret value if committed now:
+    /// inside a paste, after a Tab-completed flag, after a secret header's auth scheme, or
+    /// a denylisted value after its flag or header (``isSecretValueToken(_:precededBy:)``).
+    public var currentTokenIsSecretValue: Bool {
+        withinPaste || nextTokenMayBeSecretValue || credentialFollowsScheme
+            || isSecretValueToken(current, precededBy: secretCheckPrev)
+    }
 
     /// Fold one chunk of outgoing bytes. Returns the tokens committed by this chunk
     /// (newest last), in order, for the caller to learn.
@@ -174,6 +203,7 @@ public struct InputTokenTracker: Equatable, Sendable {
             handleByte(b, into: &committed)
             if lineResets != resets { committed.removeAll() }
         }
+        reopen?.emittedThisChunk = false
         // A key sends its whole sequence in one write, so a chunk that ends right
         // after `ESC O` is not an SS3 key: it is Esc then O typed apart (vi mode's
         // open-line command). Treat it as a bare ESC so the next key is not eaten as
@@ -227,6 +257,7 @@ public struct InputTokenTracker: Equatable, Sendable {
 
     private mutating func enterPasteSuppression() {
         withinPaste = true
+        reopen = nil
         editBuffer.markUnusable()
     }
 
@@ -336,15 +367,19 @@ public struct InputTokenTracker: Equatable, Sendable {
             sawLineStart = true
             if b == 0x20 { lineOptedOut = true }
         }
+        // Only the byte right after the committing space may reopen its token.
+        let pendingReopen = reopen
+        reopen = nil
         switch b {
         case 0x21...0x7e:               // printable, non-space → extend the token
             current.unicodeScalars.append(UnicodeScalar(b))
             line.unicodeScalars.append(UnicodeScalar(b))
             editBuffer.insert(UnicodeScalar(b))
         case 0x20:                      // space → commit (unless within paste)
-            commitCurrent(into: &committed)
+            commitBySpace(into: &committed)
             line.unicodeScalars.append(UnicodeScalar(b))
             editBuffer.insert(UnicodeScalar(b))
+            if reopen != nil { reopen = Self.withLineCount(reopen, line.count) }
         case 0x0d, 0x0a:                // enter → commit, latch the line's opt-out
             commitCurrent(into: &committed)
             lastCommittedLineOptedOut = lineOptedOut   // latch BEFORE the reset below
@@ -361,6 +396,10 @@ public struct InputTokenTracker: Equatable, Sendable {
             sawLineStart = false
             clearCompletionState()
         case 0x7f, 0x08:                // backspace → pop one char
+            if let pendingReopen, current.isEmpty, line.count == pendingReopen.lineCount {
+                reopenToken(pendingReopen, into: &committed)
+                return
+            }
             if !current.isEmpty { current.removeLast() }
             if !line.isEmpty { line.removeLast() }
             editBuffer.deleteBackward()
@@ -632,6 +671,54 @@ public struct InputTokenTracker: Equatable, Sendable {
         return true
     }
 
+    /// ``commitCurrent(into:)`` for a typed space, keeping a ``Reopen`` snapshot when it
+    /// committed a token or dropped one as a secret value (not inside a paste, an edited
+    /// line or a Tab-completed word).
+    private mutating func commitBySpace(into committed: inout [CommittedToken]) {
+        let plain = !withinPaste && !inCompletedWord && !(editBuffer.edited && editBuffer.usable)
+            && !current.isEmpty && !nextTokenMayBeSecretValue
+        let token = current
+        let before = (previous, previous2, secretCheckPrev)
+        let emittedBefore = committed.count
+        let droppedBefore = droppedAsSecret
+        commitCurrent(into: &committed)
+        guard plain else { return }
+        let emitted = committed.count > emittedBefore
+        guard emitted || droppedAsSecret > droppedBefore else { return }
+        reopen = Reopen(token: emitted ? token : nil, previous: before.0, previous2: before.1,
+                        secretCheckPrev: before.2, lineCount: 0, emittedThisChunk: emitted)
+    }
+
+    private static func withLineCount(_ r: Reopen?, _ count: Int) -> Reopen? {
+        guard let r else { return nil }
+        return Reopen(token: r.token, previous: r.previous, previous2: r.previous2,
+                      secretCheckPrev: r.secretCheckPrev, lineCount: count, emittedThisChunk: r.emittedThisChunk)
+    }
+
+    /// A DEL right after a committing space: take the space back off the line and make the
+    /// token current again with its context restored, withdrawing it from this chunk's
+    /// result or, when an earlier call returned it, counting it in ``reopenedTokens``. A
+    /// token dropped as a secret stays dropped: whatever continues it is dropped too.
+    private mutating func reopenToken(_ r: Reopen, into committed: inout [CommittedToken]) {
+        line.removeLast()
+        editBuffer.deleteBackward()
+        previous = r.previous
+        previous2 = r.previous2
+        secretCheckPrev = r.secretCheckPrev
+        guard let token = r.token else {
+            // Dropped: the continuation is dropped as part of the same secret, and a
+            // credential pending after a dropped auth scheme stays pending.
+            nextTokenMayBeSecretValue = true
+            return
+        }
+        current = token
+        if r.emittedThisChunk, committed.last?.token == token {
+            committed.removeLast()
+        } else {
+            reopenedTokens += 1
+        }
+    }
+
     /// Commit `current` as a token, UNLESS we're inside a paste (L3) or the token
     /// is a denylisted secret value (L4b), in which case the token is dropped and
     /// does NOT advance `previous` (reach-back-over: the dropped token is invisible
@@ -745,6 +832,7 @@ public struct InputTokenTracker: Equatable, Sendable {
     /// against the flag. At worst one harmless word after a flag is over-dropped.
     private mutating func resetLineContext() {
         lineResets += 1
+        reopen = nil
         current = ""
         line = ""
         previous = nil
@@ -757,6 +845,8 @@ public struct InputTokenTracker: Equatable, Sendable {
     /// Clear all context (e.g. a context/host switch).
     public mutating func reset() {
         current = ""; line = ""; previous = nil; previous2 = nil; secretCheckPrev = nil; credentialFollowsScheme = false
+        reopen = nil
+        reopenedTokens = 0
         withinPaste = false
         appPasteActive = false
         utf8Pending = 0

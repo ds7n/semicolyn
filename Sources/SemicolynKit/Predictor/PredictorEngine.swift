@@ -76,6 +76,10 @@ public struct PredictorEngine: Sendable {
     /// contexts, so a once-typed secret never enters the suggestable store.
     private var graduation = GraduationTier()
 
+    /// The slip events of the last committed line (D9), ephemeral: folded into
+    /// `learned.slips` at the next ``beginLine()``, dropped by ``forgetLastLine()``.
+    private var slipJournal: [SlipEvent] = []
+
     /// The current learned state, for the app to flush via ``LearnedStore``.
     public var state: LearnedState { learned }
 
@@ -117,12 +121,16 @@ public struct PredictorEngine: Sendable {
         // and neither form is in the soft entropy band (L5 near-miss).
         let nearMiss = filter.isPatternAdjacent(token) || filter.isPatternAdjacent(word)
         let confidence: LearnConfidence = (echoConfirmed && !optedOut && !nearMiss) ? .high : .low
+        // D3: a typo is not learned (a tapped chip never counts as one).
+        if !accepted, looksLikeTypo(word, sources: rankingSources()) { return }
         // L6: defer until the token has recurred across N distinct contexts. `admit`
         // returns the occurrences to persist now (empty while deferred; the full
         // backfill on graduation; just this one once already graduated).
-        let context = previous.flatMap(bigramContext(forPrevious:))
-        // A trigram needs both context tokens; without the first there is no chain.
-        let context2 = context == nil ? nil : secondPrevious.flatMap(bigramContext(forPrevious:))
+        let context = previous.flatMap(chainContext(forPrevious:))
+        // A trigram needs both context tokens; without the first there is no chain, and a
+        // typo'd first token breaks it too.
+        let context2 = context == nil || context == Self.brokenChain
+            ? nil : secondPrevious.flatMap(chainContext(forPrevious:))
         let chained = !(previous.map(Self.endsShellSegment) ?? false)
             && !(secondPrevious.map(Self.endsShellSegment) ?? false)
         let required = requiredContexts(forWord: word, accepted: accepted)
@@ -131,10 +139,10 @@ public struct PredictorEngine: Sendable {
                                     confidence: confidence, requiredContexts: required) {
             let storeLiteral = (occ.confidence == .high)
             learned.unigram.record(occ.token, count: occ.count, storeLiteral: storeLiteral)
-            if let prev = occ.previous, !filter.excludes(prev) {
+            if let prev = occ.previous, prev != Self.brokenChain, !filter.excludes(prev) {
                 learned.bigram.record(previous: prev, next: occ.token, count: occ.count,
                                       storeLiteral: storeLiteral)
-                if let prev2 = occ.previous2, !filter.excludes(prev2) {
+                if let prev2 = occ.previous2, prev2 != Self.brokenChain, !filter.excludes(prev2) {
                     learned.trigram.record(first: prev2, second: prev, next: occ.token, count: occ.count,
                                            storeLiteral: storeLiteral)
                 }
@@ -174,6 +182,26 @@ public struct PredictorEngine: Sendable {
         return word.lowercased()
     }
 
+    /// The graduation context of a previous token that reads as a typo (D3): it counts as one
+    /// distinct context toward graduation (so the next token gets no fake start-of-line
+    /// credit) but writes no bigram or trigram. Never a lookup word (a control character).
+    private static let brokenChain = "\u{1}"
+
+    /// ``bigramContext(forPrevious:)``, except that a previous token reading as a typo
+    /// (``looksLikeTypo(_:sources:)``) becomes ``brokenChain``.
+    private func chainContext(forPrevious raw: String) -> String? {
+        guard let context = bigramContext(forPrevious: raw) else { return nil }
+        let word = lookupWord(fromToken: raw).word
+        guard !filter.excludes(raw), !filter.excludes(word) else { return context }
+        return looksLikeTypo(word, sources: rankingSources()) ? Self.brokenChain : context
+    }
+
+    /// The read-only sources for one ranking pass or verdict.
+    private func rankingSources() -> RankingSources {
+        RankingSources(english: english, englishTrigrams: englishTrigrams, commands: commands, learned: learned,
+                       screen: output, filter: filter, weights: weights)
+    }
+
     /// True when `raw` is a shell separator (`|`, `&&`, `;`, ...) or ends with one
     /// (`foo;`): the next token starts a new command segment, so no trigram may span
     /// it. The ranker reads context per segment, so a spanning key could never be hit.
@@ -186,19 +214,50 @@ public struct PredictorEngine: Sendable {
     /// persistent learned store is untouched, only un-graduated deferrals are lost.
     public mutating func resetGraduation() {
         graduation.reset()
+        slipJournal = []
+        learned.slips.dropPending()
     }
 
     /// Mark an input-line boundary for surgical forget-last-line (App calls at Enter).
-    public mutating func beginLine() { graduation.beginLine() }
+    /// The previous line's slip events are learned now.
+    public mutating func beginLine() {
+        graduation.beginLine()
+        if !slipJournal.isEmpty { learned.slips.promote(slipJournal) }
+        slipJournal = []
+    }
 
     /// Drop the current line's still-pending (un-graduated) tokens, the "oops, I just
     /// typed a secret" tool. A clean ephemeral delete: no CMS decrement, no index surgery.
-    public mutating func forgetLastLine() { graduation.forgetLastLine() }
+    /// The line's slip events go too.
+    public mutating func forgetLastLine() {
+        graduation.forgetLastLine()
+        slipJournal = []
+    }
+
+    /// Learn the correction chips tapped on the line just committed (D9), through the same
+    /// gate as ``record``: nothing while not learning or paused. An event is dropped when
+    /// its typo or correction is excluded or pattern-adjacent (L5, L7), when the typo is not
+    /// letters only or not 3...32 characters long, or when the correction's verdict is not
+    /// `.word` (no slip toward a junk word). The kept events wait in the line's journal
+    /// until the next ``beginLine()``, so ``forgetLastLine()`` can still drop them.
+    public mutating func recordSlips(_ events: [SlipEvent]) {
+        guard learns, !learningPaused else { return }
+        let sources = rankingSources()
+        slipJournal = events.filter { event in
+            let forms = [event.typo, event.correction]
+            guard !forms.contains(where: { filter.excludes($0) || filter.isPatternAdjacent($0) }),
+                  (3...32).contains(event.typo.count), event.typo.allSatisfy(\.isLetter) else { return false }
+            var cost = SearchCost()
+            return wordVerdict(event.correction, commandPosition: false, proseLine: false, sources: sources,
+                               cost: &cost) == .word
+        }
+    }
 
     /// Wipe all user-derived learned state (persistent learned axes + ephemeral output
     /// + L6 tier). The bundled dictionaries are `let`s and are untouched. Panic-purge's Kit half.
     public mutating func purgeLearned() {
         learned = .empty
+        slipJournal = []
         output.clear()
         resetHarvestContext()
         graduation.reset()
@@ -289,11 +348,22 @@ public struct PredictorEngine: Sendable {
     /// the cursor follows trailing punctuation. With no word being typed it predicts the
     /// next word; after a finished word it adds lower-weight next-word chips.
     /// `lineOptedOut` suppresses every next-word chip; completions stay allowed on an
-    /// opted-out line.
-    public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12) -> [Suggestion] {
-        let sources = RankingSources(
-            english: english, englishTrigrams: englishTrigrams, commands: commands, learned: learned,
-            screen: output, filter: filter, weights: weights)
-        return rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit)
+    /// opted-out line. `forceProse` treats the line as prose (an AI agent's prompt, see
+    /// ``promptLine(_:inAgent:)``).
+    public func suggestions(line: String, lineOptedOut: Bool, limit: Int = 12,
+                            forceProse: Bool = false) -> [Suggestion] {
+        suggestionsWithCost(line: line, lineOptedOut: lineOptedOut, limit: limit,
+                            forceProse: forceProse).suggestions
+    }
+
+    /// ``suggestions(line:lineOptedOut:limit:)`` plus the pass's deterministic search cost
+    /// (``SearchCost``), for the replay harness and the per-keystroke budget tests.
+    package func suggestionsWithCost(line: String, lineOptedOut: Bool, limit: Int = 12,
+                                     forceProse: Bool = false) -> (suggestions: [Suggestion], cost: SearchCost) {
+        let sources = rankingSources()
+        var cost = SearchCost()
+        let ranked = rankSuggestions(line: line, lineOptedOut: lineOptedOut, sources: sources, limit: limit,
+                                     forceProse: forceProse, cost: &cost)
+        return (ranked, cost)
     }
 }

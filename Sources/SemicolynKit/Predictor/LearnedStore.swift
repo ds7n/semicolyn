@@ -27,13 +27,17 @@ public struct LearnedState: Equatable, Sendable {
     public var trigram: LearnedTrigramVocabulary
     /// Learned words since the last fade step (always below ``fadeStepWords``).
     public var wordsSinceFade: Int
+    /// The user's learned typing slips (D9), persisted beside the words (`slips.sealed`).
+    public var slips: LearnedSlips
 
     public init(unigram: LearnedVocabulary, bigram: LearnedBigramVocabulary,
-                trigram: LearnedTrigramVocabulary = LearnedTrigramVocabulary(), wordsSinceFade: Int = 0) {
+                trigram: LearnedTrigramVocabulary = LearnedTrigramVocabulary(), wordsSinceFade: Int = 0,
+                slips: LearnedSlips = LearnedSlips()) {
         self.unigram = unigram
         self.bigram = bigram
         self.trigram = trigram
         self.wordsSinceFade = wordsSinceFade
+        self.slips = slips
     }
 
     /// A fresh, empty state at the spec's default dimensions, the first-launch
@@ -96,6 +100,13 @@ public enum LearnedLoad: Equatable, Sendable {
 /// atomically-written file, so a thrown or interrupted save never pairs a fresh
 /// unigram store with a stale bigram one. An old plaintext `learned.sketch` (GLRN v1) migrates once on load.
 /// See `2026-11-08-predictor-learned-fade-design`.
+///
+/// Learned slips (``LearnedSlips``) live in a sibling `slips.sealed` (same key, `"GLSP" |
+/// version 1 | SHA-256 of the learned.sealed bytes written with it | slips`), so
+/// `learned.sealed` keeps its format and an older build still reads it. The slips load
+/// only when the words file loaded and still hashes to that digest; otherwise (an older
+/// build rewrote the words, the sibling is missing or malformed) they start empty and the
+/// sibling is deleted.
 public struct LearnedStore {
     private let directory: URL
     private let key: SymmetricKey
@@ -105,6 +116,9 @@ public struct LearnedStore {
 
     private var sealedURL: URL { directory.appendingPathComponent("learned.sealed") }
     private var legacyURL: URL { directory.appendingPathComponent("learned.sketch") }
+    private var slipsURL: URL { directory.appendingPathComponent("slips.sealed") }
+    private static let slipsMagic: [UInt8] = [0x47, 0x4c, 0x53, 0x50]  // "GLSP"
+    private static let slipsVersion: UInt8 = 1
 
     private static let magic: [UInt8] = [0x47, 0x4c, 0x46, 0x44]  // "GLFD"
     private static let formatVersion: UInt8 = 2
@@ -144,6 +158,42 @@ public struct LearnedStore {
         // The sealed copy is durable: no plaintext may outlive it (a failed earlier
         // removal, or a malformed legacy file that never migrated).
         try? FileManager.default.removeItem(at: legacyURL)
+        try saveSlips(state.slips, wordsFile: sealed)
+    }
+
+    /// Writes the slips sibling bound to `wordsFile` (the sealed words bytes just written),
+    /// or removes it when there are no slips.
+    private func saveSlips(_ slips: LearnedSlips, wordsFile: Data) throws {
+        guard !slips.isEmpty else {
+            try Self.removeIfPresent(slipsURL)
+            return
+        }
+        var plain = Self.slipsMagic + [Self.slipsVersion]
+        plain += Array(SHA256.hash(data: wordsFile))
+        plain += slips.serialize()
+        try write(try AES.GCM.seal(Data(plain), using: key).combined!, slipsURL)
+    }
+
+    /// The slips bound to `wordsFile`: `nil` when the sibling exists but cannot be read
+    /// (the caller reports `.unreadable`); empty, with the sibling deleted, when it is
+    /// missing, malformed, of another version or bound to other words.
+    private func loadSlips(wordsFile: Data) -> LearnedSlips? {
+        let files = FileManager.default
+        guard files.fileExists(atPath: slipsURL.path) else { return LearnedSlips() }
+        guard let data = try? Data(contentsOf: slipsURL) else { return nil }
+        let header = Self.slipsMagic.count + 1
+        let digest = Array(SHA256.hash(data: wordsFile))
+        guard let box = try? AES.GCM.SealedBox(combined: data),
+              let plain = try? AES.GCM.open(box, using: key).map({ $0 }),
+              plain.count >= header + digest.count,
+              Array(plain[0..<Self.slipsMagic.count]) == Self.slipsMagic,
+              plain[Self.slipsMagic.count] == Self.slipsVersion,
+              Array(plain[header..<(header + digest.count)]) == digest,
+              let slips = LearnedSlips(deserializing: Array(plain[(header + digest.count)...])) else {
+            try? files.removeItem(at: slipsURL)
+            return LearnedSlips()
+        }
+        return slips
     }
 
     /// The persisted learned state. Never throws:
@@ -160,10 +210,16 @@ public struct LearnedStore {
             guard let data = try? Data(contentsOf: sealedURL) else { return .unreadable }
             guard let box = try? AES.GCM.SealedBox(combined: data),
                   let plain = try? AES.GCM.open(box, using: key),
-                  let state = Self.deserialize([UInt8](plain)) else { return .absent }
+                  var state = Self.deserialize([UInt8](plain)) else {
+                try? files.removeItem(at: slipsURL)
+                return .absent
+            }
             try? files.removeItem(at: legacyURL)   // leftover plaintext from a failed removal
+            guard let slips = loadSlips(wordsFile: data) else { return .unreadable }
+            state.slips = slips
             return .found(state)
         }
+        try? files.removeItem(at: slipsURL)   // slips never outlive their words file
         guard files.fileExists(atPath: legacyURL.path) else { return .absent }
         guard let data = try? Data(contentsOf: legacyURL) else { return .unreadable }
         guard let migrated = legacyLearnedState([UInt8](data)) else { return .absent }
@@ -178,6 +234,7 @@ public struct LearnedStore {
     public func delete() throws {
         try Self.removeIfPresent(sealedURL)
         try Self.removeIfPresent(legacyURL)
+        try Self.removeIfPresent(slipsURL)
     }
 
     private static func removeIfPresent(_ url: URL) throws {

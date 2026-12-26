@@ -8,6 +8,8 @@ import SemicolynKit
 /// token through an ``InputTokenTracker``, echo confirmed.
 public struct EngineReplay: ReplayPredictor {
     private var engine: PredictorEngine
+    /// The search cost of the last ``suggestions(line:)`` call.
+    private var lastCost: SearchCost?
 
     /// Builds the engine from the shipped dictionary blobs (`english_v2.bin`,
     /// `commands_v2.bin`); `nil` or an unreadable blob means that source adds nothing.
@@ -19,7 +21,13 @@ public struct EngineReplay: ReplayPredictor {
     }
 
     public mutating func suggestions(line: String) -> [String] {
-        engine.suggestions(line: line, lineOptedOut: false).map(\.text)
+        let ranked = engine.suggestionsWithCost(line: line, lineOptedOut: false)
+        lastCost = ranked.cost
+        return ranked.suggestions.map(\.text)
+    }
+
+    public mutating func lastLookupCost() -> (variantsProbed: Int, entriesScanned: Int)? {
+        lastCost.map { ($0.variantsProbed, $0.entriesScanned) }
     }
 
     public mutating func commit(line: String) {

@@ -425,6 +425,7 @@ struct SessionView: View {
             // Suspend is idempotent (no live Mosh session → no-op).
             let didFlush = phase == .background || (phase == .inactive && oldPhase == .active)
             if didFlush {
+                vm.disarmAutoSpace()
                 vm.flushPredictor()
                 vm.suspendMoshForBackground(from: appScenePhase(oldPhase), to: appScenePhase(phase))
             }
