@@ -55,6 +55,13 @@ public struct PrefixIndex: Equatable, Sendable {
         return i < tokens.count && tokens[i].utf8.elementsEqual(token.utf8)
     }
 
+    /// True when some token has `prefix` (by bytes); an empty prefix matches any token.
+    /// O(log n): one binary search, no scan.
+    public func hasPrefix(_ prefix: String) -> Bool {
+        let i = lowerBound(prefix)
+        return i < tokens.count && tokens[i].utf8.starts(with: prefix.utf8)
+    }
+
     /// Every token having `prefix` (by bytes), in sorted order. Empty prefix
     /// matches all. O(log n + k) for k matches: binary-search the lower bound,
     /// then scan the contiguous matching run.

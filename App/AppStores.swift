@@ -359,6 +359,26 @@ final class AppStores: ObservableObject {
     }()
 
     /// A bundled resource memory-mapped, or nil when it is absent or unreadable.
+    /// The AI agent programs whose prompt is predicted as prose, from the bundled
+    /// `agent_commands.txt` (edit that file to change the list). Loaded once; falls back
+    /// to `defaultAgentCommands` when the file is missing or lists nothing.
+    func agentCommands() -> Set<String> { cachedAgentCommands }
+
+    private lazy var cachedAgentCommands: Set<String> = {
+        guard let url = Bundle.main.url(forResource: "agent_commands", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            DebugLog.shared.log(.seed, "agents:load fallback=no-resource")
+            return defaultAgentCommands
+        }
+        let names = parseProgramList(text)
+        guard !names.isEmpty else {
+            DebugLog.shared.log(.seed, "agents:load fallback=empty")
+            return defaultAgentCommands
+        }
+        DebugLog.shared.log(.seed, "agents:load count=\(names.count)")
+        return names
+    }()
+
     private static func mappedResource(_ name: String, _ ext: String) -> Data? {
         guard let url = Bundle.main.url(forResource: name, withExtension: ext) else { return nil }
         return try? Data(contentsOf: url, options: .alwaysMapped)
