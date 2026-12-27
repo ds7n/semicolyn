@@ -39,8 +39,6 @@ struct HostEditorView: View {
     // Task 5, collapsible section expansion state
     /// Whether the Mosh section is expanded.
     @State var moshExpanded = false
-    /// Whether the Tailscale section is expanded.
-    @State var tailscaleExpanded = false
     /// Whether the tmux section is expanded.
     @State var tmuxExpanded = false
     /// Whether the Privacy section is expanded.
@@ -105,7 +103,6 @@ struct HostEditorView: View {
                 // Stored but not applied yet: hidden until wired (`UnwiredOptions`).
                 if UnwiredOptions.jumpChain { jumpChainSection }
                 if UnwiredOptions.portForwarding { portForwardingSection }
-                if UnwiredOptions.tailscale { tailscaleSection }
                 if !vm.isNew {
                     deleteSection
                 }
@@ -498,7 +495,6 @@ struct HostEditorView: View {
                 vm.host.serverAliveInterval != .inherit ||
                 vm.host.serverAliveCountMax != .inherit ||
                 vm.host.compression != .inherit ||
-                vm.host.forwardAgent != .inherit ||
                 vm.host.strictHostKeyChecking != .inherit ||
                 vm.host.preferredAuthentications != .inherit
 
@@ -513,9 +509,6 @@ struct HostEditorView: View {
 
             // Mosh: expand if mosh is explicitly configured
             moshExpanded = vm.host.mosh != .inherit
-
-            // Tailscale: expand if tailscale is explicitly configured
-            tailscaleExpanded = vm.host.tailscale != .inherit
 
             // tmux / Privacy: expand if the host sets any of their leaves
             let cfg = vm.host.semicolyn.value

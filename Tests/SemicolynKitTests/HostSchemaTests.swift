@@ -18,11 +18,9 @@ final class HostSchemaTests: XCTestCase {
             serverAliveInterval: .explicit(15), serverAliveCountMax: .explicit(2),
             compression: .explicit(true),
             strictHostKeyChecking: .explicit(.acceptNew),
-            forwardAgent: .explicit(false),
             preferredAuthentications: .explicit([.publicKey, .password]),
             mosh: .explicit(MoshConfig(enabled: true, serverPath: "/usr/bin/mosh-server",
                                        udpPortRange: [60000, 61000], predictionMode: .adaptive)),
-            tailscale: .explicit(TailscaleConfig(required: true, tailnet: "corp.ts.net")),
             semicolyn: .explicit(SemicolynConfig(predictor: PredictorConfig(incognito: true),
                                          tmux: TmuxConfig(useTmux: false))))
         let data = try JSONEncoder().encode(host)
@@ -62,5 +60,49 @@ final class HostSchemaTests: XCTestCase {
         let back = try! JSONDecoder().decode(TmuxConfig.self, from: json)
         XCTAssertNil(back.sessionName)
         XCTAssertEqual(back.useTmux, true)
+    }
+
+    // MARK: - Removed options (Tailscale, agent forwarding), removed before 1.0
+
+    /// The shape `TailscaleConfig` encoded as before it was removed.
+    private struct LegacyTailscaleConfig: Codable, Equatable {
+        var required: Bool
+        var tailnet: String?
+    }
+
+    /// Re-encodes `value` with the removed `tailscale` and `forwardAgent` keys added,
+    /// exactly as a pre-removal build wrote them.
+    private func withLegacyKeys<T: Encodable>(_ value: T) throws -> Data {
+        func fragment<U: Encodable>(_ u: U) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(u), options: [.fragmentsAllowed])
+        }
+        var dict = try XCTUnwrap(fragment(value) as? [String: Any])
+        dict["tailscale"] = try fragment(
+            Inherited<LegacyTailscaleConfig>.explicit(LegacyTailscaleConfig(required: true, tailnet: "corp.ts.net")))
+        dict["forwardAgent"] = try fragment(Inherited<Bool>.explicit(true))
+        return try JSONSerialization.data(withJSONObject: dict)
+    }
+
+    func testHostSavedWithRemovedOptionsStillDecodes() throws {
+        let host = Host(id: UUID(), label: "prod", hostName: "db.internal",
+                        user: .explicit("deploy"), port: .explicit(2222),
+                        mosh: .explicit(MoshConfig(enabled: true)))
+        let legacy = try withLegacyKeys(host)
+        XCTAssertTrue(String(decoding: legacy, as: UTF8.self).contains("corp.ts.net"))  // keys really present
+        let back = try JSONDecoder().decode(Host.self, from: legacy)
+        XCTAssertEqual(back, host)
+    }
+
+    func testDefaultsSavedWithRemovedOptionsStillDecodes() throws {
+        let d = Defaults(user: .explicit("root"), compression: .explicit(false))
+        let back = try JSONDecoder().decode(Defaults.self, from: withLegacyKeys(d))
+        XCTAssertEqual(back, d)
+    }
+
+    func testRemovedOptionsAreNotWrittenAnyMore() throws {
+        let json = String(decoding: try JSONEncoder().encode(Host(id: UUID(), label: "l", hostName: "h")),
+                          as: UTF8.self)
+        XCTAssertFalse(json.contains("tailscale"))
+        XCTAssertFalse(json.contains("forwardAgent"))
     }
 }

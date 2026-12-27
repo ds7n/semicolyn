@@ -59,7 +59,7 @@ targets:
         OTHER_LDFLAGS: "-lz"
         PRODUCT_BUNDLE_IDENTIFIER: com.truepositive.semicolyn
         CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "1.0.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         # App icon lives in App/Assets.xcassets/AppIcon.appiconset (single 1024²
         # universal slot). Art is owed before the first TestFlight upload; until
