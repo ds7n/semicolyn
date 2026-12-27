@@ -7,12 +7,13 @@ import SemicolynKit
 /// Predictor evaluation driver. All logic lives in ``SeedKit``; this is argument parsing
 /// and file I/O.
 ///
-///     semicolyn-predeval replay [-e v2] -t <file> [-l] [-n 5] [--english f] [--commands f]
+///     semicolyn-predeval replay [-e v2] -t <file> [-l] [-n 5] [-y 0.1 -s 1] [--english f] [--commands f]
 ///     semicolyn-predeval tldr-eval -p <tldr pages dir> -o <out file>
 
 let usage = """
 usage:
   semicolyn-predeval replay [-e|--engine v2] -t|--text <file> [-l|--learn] [-n|--slots 5]
+                            [-y|--typo-rate <p>] [-s|--seed <n>]
                             [--english <file>] [--commands <file>]
   semicolyn-predeval tldr-eval -p|--pages <tldr pages dir> -o|--out <file>
   -h, --help   show this help
@@ -71,10 +72,11 @@ func readCommandTree(_ path: String?) -> [UInt8]? {
 func runReplay(_ args: [String]) {
     let opts = parse(
         args,
-        valued: ["engine", "text", "slots", "english", "commands"],
+        valued: ["engine", "text", "slots", "english", "commands", "typo-rate", "seed"],
         switches: ["learn"],
         aliases: ["-e": "engine", "--engine": "engine", "-t": "text", "--text": "text",
                   "-l": "learn", "--learn": "learn", "-n": "slots", "--slots": "slots",
+                  "-y": "typo-rate", "--typo-rate": "typo-rate", "-s": "seed", "--seed": "seed",
                   "--english": "english", "--commands": "commands"])
     // The single-ranker engine is the only one; `-e v2` is still accepted for old run scripts.
     let engine = opts.values["engine"] ?? "v2"
@@ -82,13 +84,18 @@ func runReplay(_ args: [String]) {
     guard let textPath = opts.values["text"] else { fail("missing --text\n\(usage)") }
     let slots = opts.values["slots"].flatMap { Int($0) } ?? 5
     guard slots >= 1 else { fail("--slots must be a positive integer") }
+    let typoRate = opts.values["typo-rate"].map { Double($0) } ?? 0
+    guard let typoRate, (0...1).contains(typoRate) else { fail("--typo-rate must be a number in 0...1") }
+    let seed = opts.values["seed"].map { UInt64($0) } ?? 1
+    guard let seed else { fail("--seed must be a non-negative integer") }
     guard let text = String(data: Data(readBytes(textPath)), encoding: .utf8) else {
         fail("not valid UTF-8: \(textPath)")
     }
     let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
         .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\r")) }
         .filter { !$0.isEmpty }
-    let config = ReplayConfig(visibleSlots: slots, learn: opts.flags.contains("learn"))
+    let config = ReplayConfig(visibleSlots: slots, learn: opts.flags.contains("learn"), typoRate: typoRate,
+                              seed: seed)
 
     var predictor = EngineReplay(english: readDictionary(opts.values["english"]),
                                  commands: readCommandTree(opts.values["commands"]))
@@ -96,6 +103,13 @@ func runReplay(_ args: [String]) {
     print(String(format: "saved/100=%.2f zero=%.1f%% lookups=%d hits=%@ p95ms=%.3f",
                  report.savedPer100, report.zeroRate * 100, report.lookups,
                  "\(report.hitsBySlot)", report.p95LatencyMs))
+    print("probes max=\(report.probesPerLookup.max() ?? 0) p90=\(nearestRankPercentile(report.probesPerLookup, 0.9))"
+          + " scans max=\(report.scansPerLookup.max() ?? 0) p90=\(nearestRankPercentile(report.scansPerLookup, 0.9))")
+    if typoRate > 0 {
+        print(String(format: "typos=%d recovered=%.1f%% bySlot=%@ typoZero=%.1f%% afterTypo=%d/%d",
+                     report.typoTokens, report.typoRecoveredRate * 100, "\(report.typoRecoveredBySlot)",
+                     report.typoZeroRate * 100, report.nextWordHitsAfterTypo, report.wordsAfterUncorrectedTypo))
+    }
 }
 
 func runTldrEval(_ args: [String]) {
