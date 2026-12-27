@@ -32,6 +32,7 @@ struct FixedKeySecondaryEditorView: View {
                 }
             }
         }
+        .keyboardDismissControls()
         .navigationTitle(title)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { InputClickFeedback.play(); dismiss() } } }
     }

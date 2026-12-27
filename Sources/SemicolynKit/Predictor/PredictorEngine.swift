@@ -197,7 +197,7 @@ public struct PredictorEngine: Sendable {
     }
 
     /// The read-only sources for one ranking pass or verdict.
-    private func rankingSources() -> RankingSources {
+    func rankingSources() -> RankingSources {
         RankingSources(english: english, englishTrigrams: englishTrigrams, commands: commands, learned: learned,
                        screen: output, filter: filter, weights: weights)
     }

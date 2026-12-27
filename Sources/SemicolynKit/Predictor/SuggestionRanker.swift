@@ -125,8 +125,9 @@ func rankSuggestions(line: String, lineOptedOut: Bool, sources: RankingSources, 
     var ranked: [Suggestion]
     if typed.isEmpty {
         guard !lineOptedOut else { return [] }
-        ranked = nextWordSuggestions(ctx: correctedContext(ctx, sources: sources, cost: &cost),
-                                     weight: sources.weights.nextWord, sources: sources, cost: &cost)
+        let nextCtx = correctedContext(ctx, sources: sources, cost: &cost)
+        ranked = nextWordSuggestions(ctx: nextCtx, weight: sources.weights.nextWord, sources: sources, cost: &cost)
+        if ranked.isEmpty { ranked = proseFallbackSuggestions(ctx: nextCtx, sources: sources) }
     } else {
         // Never predict past a secret value: the typed token follows a secret flag or
         // header, or embeds one (`--password=value`, `user:pass@host`).
@@ -201,6 +202,25 @@ private func nextWordSuggestions(ctx: LineContext, weight: Double, sources: Rank
     }
     return scores.compactMap { text, score in
         sources.filter.excludes(text) ? nil : Suggestion(text: text, kind: .nextWord, score: score)
+    }
+}
+
+/// Common words that can follow almost any word in prose, best first.
+let proseFallbackWords = ["the", "and", "to", "a", "I", "is"]
+
+/// The chips a prose line shows after a word with no next-word data of its own (`zxq `),
+/// so the bar is never empty mid-sentence: those of ``proseFallbackWords`` with English
+/// successors of their own (so a real dictionary), at a low score. Only after a plain word (letters and apostrophes, so
+/// never after a flag, header or path) on a prose line outside a secret's reach.
+private func proseFallbackSuggestions(ctx: LineContext, sources: RankingSources) -> [Suggestion] {
+    guard ctx.kind == .prose, let previous = ctx.previousWord, !previous.isEmpty,
+          previous.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "\u{2019}" }),
+          !isInSecretReach(ctx, back: 1), let english = sources.english else { return [] }
+    let count = Double(proseFallbackWords.count)
+    return proseFallbackWords.enumerated().compactMap { i, text in
+        guard !sources.filter.excludes(text),
+              !english.successors(of: text, limit: 1).isEmpty else { return nil }
+        return Suggestion(text: text, kind: .nextWord, score: 0.01 * (count - Double(i)) / count)
     }
 }
 
