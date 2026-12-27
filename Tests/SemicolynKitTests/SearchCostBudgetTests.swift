@@ -126,9 +126,11 @@ final class SearchCostBudgetTests: XCTestCase {
     /// deliberately with the corrected next-word context (D5: a `.typo` previous word reads
     /// as its correction); re-pinned deliberately when non-prose lines with 3+ ordinary
     /// completions stopped getting fuzzy chips and non-tool fixes for a token that is no
-    /// confident typo. Any other change to it is a ranking change.
-    private static let goldenDigest: UInt64 = 0x2dd1_23a1_2494_e974
-    private static let goldenChips = 13_414
+    /// confident typo; re-pinned deliberately when bare contractions (`doesnt`) started
+    /// reading as the contraction and a prose word with no next-word data got the fallback
+    /// chips. Any other change to it is a ranking change.
+    private static let goldenDigest: UInt64 = 0xd4d7_943b_6364_6187
+    private static let goldenChips = 13_445
 
     func testRankingMatchesTheGoldenDigest() throws {
         let m = try Measurement.shared.get()
@@ -182,9 +184,10 @@ final class SearchCostBudgetTests: XCTestCase {
         let e = PredictorEngine(learned: .empty, english: dict, commands: nil)
         let result = e.suggestionsWithCost(line: "hello ", lineOptedOut: false)
         XCTAssertEqual(result.suggestions.map(\.text), ["world", "there"])
-        // The context verdict on `hello` (learned literal 1, dictionary entry 1); English
-        // successors (1 probe, 2 scanned) + learned bigrams (1 probe, 0 scanned).
-        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 4, entriesScanned: 2))
+        // The context verdict on `hello` (learned literal 1, dictionary entry 1), the bare
+        // contraction check (1); English successors (1 probe, 2 scanned) + learned bigrams
+        // (1 probe, 0 scanned).
+        XCTAssertEqual(result.cost, SearchCost(variantsProbed: 5, entriesScanned: 2))
     }
 
     func testShortTokenChargesCompletionRunLearnedProbesAndVerdictChecks() throws {

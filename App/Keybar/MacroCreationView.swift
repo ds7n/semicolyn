@@ -39,10 +39,15 @@ struct MacroCreationView: View {
     /// Receives the saved (already-persisted) macro, e.g. to pre-assign it to a
     /// slot binding the caller is editing.
     let onSaved: (Macro) -> Void
+    /// Shows the "Key type" menus, which also offer a modifier key (Next key only, Until tapped
+    /// again or While held). Off only where a macro is picked for a gesture key's binding.
+    let offersModifierKey: Bool
 
-    init(store: KeybarSettingsStore, editing: Macro? = nil, onSaved: @escaping (Macro) -> Void = { _ in }) {
+    init(store: KeybarSettingsStore, editing: Macro? = nil, offersModifierKey: Bool = true,
+         onSaved: @escaping (Macro) -> Void = { _ in }) {
         self.store = store
         self.editing = editing
+        self.offersModifierKey = offersModifierKey
         self.onSaved = onSaved
         if let editing {
             _name = State(initialValue: editing.name)
@@ -56,6 +61,13 @@ struct MacroCreationView: View {
         var id: String { rawValue }
     }
 
+    /// What the new key does: send this macro's keys, or act as a modifier.
+    enum KeyType: Hashable { case sendKeys, modifier(ModifierBehavior) }
+
+    @State private var keyType: KeyType = .sendKeys
+    /// The modifiers a modifier-type key sets.
+    @State private var keyModifiers = KeyModifiers(control: true)
+    @State private var duplicateModifierKey = false
     @State private var name = ""
     @State private var mode: Mode = .template
     @State private var templateText = ""
@@ -68,8 +80,25 @@ struct MacroCreationView: View {
     private var parsedBody: [MacroEvent]? {
         switch mode {
         case .template: return try? MacroTemplate.parse(templateText)
-        case .record:   return recorder.events
+        case .record:
+            // Text typed but not yet added counts, as if Add were tapped; an armed
+            // modifier with no key to take it makes this nil, so Save stays off.
+            return macroBuildBody(recorded: recorder.events, pendingText: pendingText,
+                                  pendingModifiers: pendingModifiers)
         }
+    }
+
+    /// "Build it": the step Add would add now, e.g. "⌃a", or nil with nothing typed.
+    private var pendingStepLabel: String? {
+        guard !pendingText.isEmpty else { return nil }
+        return macroEvents(forText: pendingText, modifiers: pendingModifiers).events
+            .map(macroEventLabel).joined()
+    }
+
+    /// "Build it": the armed modifiers no key will take yet, e.g. "Ctrl"; nil when none.
+    private var unusedModifierNames: String? {
+        let left = macroEvents(forText: pendingText, modifiers: pendingModifiers).remaining
+        return left.isEmpty ? nil : left.names
     }
 
     private var templateErrorText: String? {
@@ -79,27 +108,16 @@ struct MacroCreationView: View {
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && !(parsedBody ?? []).isEmpty
+        if case .modifier = keyType { return !keyModifiers.isEmpty }
+        return !name.trimmingCharacters(in: .whitespaces).isEmpty && !(parsedBody ?? []).isEmpty
     }
 
     var body: some View {
         Form {
-            Section("Name") {
-                TextField("e.g. Deploy", text: $name)
-            }
-            Section {
-                Picker("Mode", selection: $mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            } header: {
-                Text("Mode")
-            } footer: {
-                Text("Type it: write text with {Keys} in braces. Build it: add text and keys step by step.")
-            }
-            if mode == .template { templateSection } else { recordSection }
-            previewSection
+            if offersModifierKey { keyTypeSection }
+            if case .modifier = keyType { staysOnSection; modifierKeySection } else { macroSections }
         }
+        .keyboardDismissControls()
         .navigationTitle(editing == nil ? "New Macro" : "Edit Macro")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -107,6 +125,75 @@ struct MacroCreationView: View {
                 Button("Save") { save() }.disabled(!canSave)
             }
         }
+    }
+
+    // MARK: - Key type
+
+    /// "When tapped": type keys (a macro) or turn on a modifier. Two plain questions, so
+    /// "Type these keys" never reads as a fourth timing option next to the modifier ones.
+    private var keyTypeSection: some View {
+        let isModifier = Binding<Bool>(
+            get: { if case .modifier = keyType { return true } else { return false } },
+            set: { keyType = $0 ? .modifier(.oneShot) : .sendKeys }
+        )
+        return Section {
+            Picker("When tapped", selection: isModifier) {
+                Text("Type these keys").tag(false)
+                Text("Turn on Ctrl/Alt/Shift").tag(true)
+            }
+            .pickerStyle(.menu)
+        } header: {
+            Text("Key type")
+        } footer: {
+            if case .modifier = keyType {
+                Text("Changes the keys you type next; it sends nothing itself.")
+            } else {
+                Text("Tap the key to type the keys below. A tmux prefix like Ctrl+A belongs here: tap it, then type the next key.")
+            }
+        }
+    }
+
+    /// "Stays on for", shown only for a modifier key.
+    private var staysOnSection: some View {
+        let behavior = Binding<ModifierBehavior>(
+            get: { if case .modifier(let b) = keyType { return b } else { return .oneShot } },
+            set: { keyType = .modifier($0) }
+        )
+        return ModifierBehaviorPicker(behavior: behavior)
+    }
+
+    private var modifierKeySection: some View {
+        Section {
+            Toggle("Ctrl ⌃", isOn: $keyModifiers.control)
+            Toggle("Alt ⌥", isOn: $keyModifiers.option)
+            Toggle("Shift ⇧", isOn: $keyModifiers.shift)
+        } header: {
+            Text("Modifiers")
+        } footer: {
+            if duplicateModifierKey {
+                Text("That modifier key is already on the bar.").foregroundStyle(.red)
+            }
+        }
+    }
+
+    // MARK: - Macro
+
+    @ViewBuilder private var macroSections: some View {
+        Section("Name") {
+            TextField("e.g. Deploy", text: $name)
+        }
+        Section {
+            Picker("Mode", selection: $mode) {
+                ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Mode")
+        } footer: {
+            Text("Type it: write text with {Keys} in braces. Build it: add text and keys step by step.")
+        }
+        if mode == .template { templateSection } else { recordSection }
+        previewSection
     }
 
     // MARK: - Template
@@ -130,16 +217,25 @@ struct MacroCreationView: View {
     // MARK: - Record
 
     @ViewBuilder private var recordSection: some View {
-        Section("Add to sequence") {
+        Section {
+            modifierToggles
             HStack {
                 TextField("type literal text", text: $pendingText)
                     .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                 Button("Add") { appendPending() }
                     .disabled(pendingText.isEmpty)
             }
-            modifierToggles
             specialKeyButtons
             functionKeyMenu
+        } header: {
+            Text("Add to sequence")
+        } footer: {
+            if let unused = unusedModifierNames {
+                Text("\(unused) is armed: type a letter or tap a key to use it, or turn it off.")
+            } else if let step = pendingStepLabel {
+                Text("Next step: \(step). Tap Add, or Save includes it.")
+            }
         }
         Section("Sequence") {
             if recorder.isEmpty {
@@ -190,7 +286,7 @@ struct MacroCreationView: View {
             }
             .toggleStyle(.button)
             .buttonStyle(.bordered)
-            Text("Modifiers apply to letters and symbols, and Shift to Tab. Arrows, Enter, Esc, Backspace and F-keys are sent without them, and the modifiers stay armed for the next key.")
+            Text("Turn on a modifier, then type a letter or tap a key: Ctrl then “a” makes Ctrl+A. Arrows, Enter, Esc, Backspace and F-keys are sent without modifiers, so they stay armed for the next key.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -242,6 +338,23 @@ struct MacroCreationView: View {
     }
 
     private func save() {
+        if case .modifier(let behavior) = keyType {
+            let slot = KeybarSlot.modifierKey(ModifierKeySpec(modifiers: keyModifiers, behavior: behavior))
+            let layout = store.settings.layout
+            guard layout.region(of: slot) == nil else { duplicateModifierKey = true; return }
+            if let editing, store.settings.isPinned(editing.id),
+               let replaced = layout.replacing(.pinnedMacro(editing.id), with: slot) {
+                // The macro key becomes the modifier key in the same place.
+                store.settings.layout = replaced
+            } else {
+                store.addToBar(slot)
+            }
+            // A converted macro nothing else uses would only linger in the library.
+            if let editing, store.settings.keyCount(using: editing.id) == 0 { store.deleteMacro(editing.id) }
+            DebugLog.shared.log(.keybar, "keybar:modifierKeySaved mods=\(keyModifiers.names) behavior=\(behavior.rawValue)")
+            dismiss()
+            return
+        }
         guard let body = parsedBody, !body.isEmpty else { return }
         let macro = Macro(id: editing?.id ?? store.mintMacroID(),
                           name: name.trimmingCharacters(in: .whitespaces), body: body)

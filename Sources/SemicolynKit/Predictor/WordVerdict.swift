@@ -124,10 +124,37 @@ func contextWord(_ word: String, inSecretReach: Bool, commandPosition: Bool, pro
         || sources.learned.unigram.containsLiteral(word.lowercased()) {
         return word
     }
+    if let contraction = contractionForm(of: word, sources: sources, cost: &cost) { return contraction }
     let verdict = wordVerdict(word, commandPosition: commandPosition, proseLine: proseLine, sources: sources,
                               cost: &cost)
     guard case .typo(let correction) = verdict else { return word }
     return correction
+}
+
+/// Words typed without their apostrophe that stand for the contraction even though the
+/// bare spelling is also a (rare) English word.
+let bareContractionsPreferred: Set<String> = ["cant", "wont", "dont", "didnt", "isnt", "im", "ive", "youre", "thats", "whats", "theyre",
+                                                "wasnt", "arent"]
+
+/// The contraction `word` was typed for without its apostrophe (`doesnt` reads as
+/// `doesn't`, `youre` as `you're`), or nil. Used for next-word context only: a letters-only
+/// word with no English successors of its own (or one of ``bareContractionsPreferred``)
+/// becomes the first of `word` with `'` before its last letter, or before its last two,
+/// that has successors.
+func contractionForm(of word: String, sources: RankingSources, cost: inout SearchCost) -> String? {
+    guard let english = sources.english, word.count >= 2, word.count <= 9,
+          word.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+    let folded = word.lowercased()
+    cost.variantsProbed += 1
+    guard bareContractionsPreferred.contains(folded)
+            || english.successors(of: word, limit: 1).isEmpty else { return nil }
+    for tail in [1, 2] where word.count > tail {
+        let cut = word.index(word.endIndex, offsetBy: -tail)
+        let candidate = String(word[..<cut]) + "'" + String(word[cut...])
+        cost.variantsProbed += 1
+        if !english.successors(of: candidate, limit: 1).isEmpty { return candidate }
+    }
+    return nil
 }
 
 /// `ctx` with its previous and second-previous words replaced by their

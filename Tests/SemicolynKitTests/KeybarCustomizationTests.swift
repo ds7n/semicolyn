@@ -12,10 +12,10 @@ final class KeybarCustomizationTests: XCTestCase {
 
     // MARK: - Default
 
-    func testDefaultLayoutHasEscModTabLeftSymbolsMiddlePadRight() {
-        XCTAssertEqual(KeybarLayout.default.left, [.escPill, .modifier, .tab])
+    func testDefaultLayoutHasEscPadTabLeftSymbolsMiddleModifierRight() {
+        XCTAssertEqual(KeybarLayout.default.left, [.escPill, .pad, .tab])
         XCTAssertEqual(KeybarLayout.default.middle, defaultMiddle)
-        XCTAssertEqual(KeybarLayout.default.right, [.pad])
+        XCTAssertEqual(KeybarLayout.default.right, [.modifier])
         XCTAssertTrue(KeybarLayout.default.isValid)
     }
 
@@ -48,93 +48,93 @@ final class KeybarCustomizationTests: XCTestCase {
     // MARK: - Lookup
 
     func testRegionOfFindsEachRegionAndNilWhenAbsent() {
-        XCTAssertEqual(KeybarLayout.default.region(of: .escPill), .left)
-        XCTAssertEqual(KeybarLayout.default.region(of: .fn), .middle)
-        XCTAssertEqual(KeybarLayout.default.region(of: .pad), .right)
-        XCTAssertNil(KeybarLayout.default.region(of: .symbol("#")))
+        XCTAssertEqual(KeybarLayout.previousDefault.region(of: .escPill), .left)
+        XCTAssertEqual(KeybarLayout.previousDefault.region(of: .fn), .middle)
+        XCTAssertEqual(KeybarLayout.previousDefault.region(of: .pad), .right)
+        XCTAssertNil(KeybarLayout.previousDefault.region(of: .symbol("#")))
     }
 
     func testSlotsInRegionReturnsThatRegion() {
-        XCTAssertEqual(KeybarLayout.default.slots(in: .left), [.escPill, .modifier, .tab])
-        XCTAssertEqual(KeybarLayout.default.slots(in: .middle), defaultMiddle)
-        XCTAssertEqual(KeybarLayout.default.slots(in: .right), [.pad])
-        XCTAssertEqual(KeybarLayout.default.allSlots, [.escPill, .modifier, .tab] + defaultMiddle + [.pad])
+        XCTAssertEqual(KeybarLayout.previousDefault.slots(in: .left), [.escPill, .modifier, .tab])
+        XCTAssertEqual(KeybarLayout.previousDefault.slots(in: .middle), defaultMiddle)
+        XCTAssertEqual(KeybarLayout.previousDefault.slots(in: .right), [.pad])
+        XCTAssertEqual(KeybarLayout.previousDefault.allSlots, [.escPill, .modifier, .tab] + defaultMiddle + [.pad])
     }
 
     // MARK: - Remove
 
     func testRemovingLeftSlotDropsOnlyIt() {
-        let result = KeybarLayout.default.removing(.tab)
+        let result = KeybarLayout.previousDefault.removing(.tab)
         XCTAssertEqual(result, KeybarLayout(left: [.escPill, .modifier], middle: defaultMiddle, right: [.pad]))
     }
 
     func testRemovingMiddleSymbolDropsOnlyThatSymbol() {
-        let result = KeybarLayout.default.removing(.symbol("$"))
+        let result = KeybarLayout.previousDefault.removing(.symbol("$"))
         XCTAssertEqual(result?.middle,
                        [.symbol("-"), .symbol("|"), .symbol("/"), .symbol("\""), .symbol("."), .fn])
-        XCTAssertEqual(result?.left, KeybarLayout.default.left)
-        XCTAssertEqual(result?.right, KeybarLayout.default.right)
+        XCTAssertEqual(result?.left, KeybarLayout.previousDefault.left)
+        XCTAssertEqual(result?.right, KeybarLayout.previousDefault.right)
     }
 
     func testRemovingEscPillIsRefusedWithNil() {
-        XCTAssertNil(KeybarLayout.default.removing(.escPill))
+        XCTAssertNil(KeybarLayout.previousDefault.removing(.escPill))
     }
 
     func testRemovingPadIsRefusedWithNil() {
-        XCTAssertNil(KeybarLayout.default.removing(.pad))
+        XCTAssertNil(KeybarLayout.previousDefault.removing(.pad))
     }
 
     // MARK: - Move between regions
 
     func testMovingModifierToMiddleAppendsItThere() {
-        let result = KeybarLayout.default.moving(.modifier, to: .middle)
+        let result = KeybarLayout.previousDefault.moving(.modifier, to: .middle)
         XCTAssertEqual(result, KeybarLayout(left: [.escPill, .tab], middle: defaultMiddle + [.modifier], right: [.pad]))
     }
 
     func testMovingModifierToRightAppendsAfterPad() {
-        let result = KeybarLayout.default.moving(.modifier, to: .right)
+        let result = KeybarLayout.previousDefault.moving(.modifier, to: .right)
         XCTAssertEqual(result, KeybarLayout(left: [.escPill, .tab], middle: defaultMiddle, right: [.pad, .modifier]))
     }
 
     func testMovingMiddleSlotToLeftAppendsToLeft() {
-        let result = KeybarLayout.default.moving(.fn, to: .left)
+        let result = KeybarLayout.previousDefault.moving(.fn, to: .left)
         XCTAssertEqual(result?.left, [.escPill, .modifier, .tab, .fn])
         XCTAssertEqual(result?.middle, Array(defaultMiddle.dropLast()))
     }
 
     func testMovingPadToLeftIsAllowed() {
-        let result = KeybarLayout.default.moving(.pad, to: .left)
+        let result = KeybarLayout.previousDefault.moving(.pad, to: .left)
         XCTAssertEqual(result, KeybarLayout(left: [.escPill, .modifier, .tab, .pad], middle: defaultMiddle, right: []))
     }
 
     func testMovingEscToRightIsAllowed() {
-        let result = KeybarLayout.default.moving(.escPill, to: .right)
+        let result = KeybarLayout.previousDefault.moving(.escPill, to: .right)
         XCTAssertEqual(result, KeybarLayout(left: [.modifier, .tab], middle: defaultMiddle, right: [.pad, .escPill]))
     }
 
     func testMovingEscToMiddleIsRefusedWithNil() {
-        XCTAssertNil(KeybarLayout.default.moving(.escPill, to: .middle))
+        XCTAssertNil(KeybarLayout.previousDefault.moving(.escPill, to: .middle))
     }
 
     func testMovingPadToMiddleIsRefusedWithNil() {
-        XCTAssertNil(KeybarLayout.default.moving(.pad, to: .middle))
+        XCTAssertNil(KeybarLayout.previousDefault.moving(.pad, to: .middle))
     }
 
     func testMovingToCurrentRegionLeavesOrderUnchanged() {
         // Review Focus 3: must not reshuffle Esc to the end of left.
-        XCTAssertEqual(KeybarLayout.default.moving(.escPill, to: .left), KeybarLayout.default)
+        XCTAssertEqual(KeybarLayout.previousDefault.moving(.escPill, to: .left), KeybarLayout.previousDefault)
     }
 
     // MARK: - Append / filter
 
     func testAppendingNewSlotAddsToEndOfRegion() {
-        let result = KeybarLayout.default.appending(.symbol("#"), to: .middle)
+        let result = KeybarLayout.previousDefault.appending(.symbol("#"), to: .middle)
         XCTAssertEqual(result.middle, defaultMiddle + [.symbol("#")])
     }
 
     func testAppendingSlotAlreadyOnBarIsNoOp() {
         // Review Focus 4: re-adding must not duplicate.
-        XCTAssertEqual(KeybarLayout.default.appending(.tab, to: .middle), KeybarLayout.default)
+        XCTAssertEqual(KeybarLayout.previousDefault.appending(.tab, to: .middle), KeybarLayout.previousDefault)
     }
 
     func testFilteringRemovesMatchesFromEveryRegion() {
@@ -147,7 +147,7 @@ final class KeybarCustomizationTests: XCTestCase {
 
     func testReorderingLeftMovesSlotToNewIndex() {
         // Move Tab (index 2) to the front (offset 0).
-        let result = KeybarLayout.default.reordering(.left, fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        let result = KeybarLayout.previousDefault.reordering(.left, fromOffsets: IndexSet(integer: 2), toOffset: 0)
         XCTAssertEqual(result.left, [.tab, .escPill, .modifier])
         XCTAssertEqual(result.middle, defaultMiddle, "reorder leaves other regions untouched")
         XCTAssertEqual(result.right, [.pad])
@@ -155,7 +155,7 @@ final class KeybarCustomizationTests: XCTestCase {
 
     func testReorderingMiddleMovesSlotToEnd() {
         // Move "-" (index 0) past the last element (offset 7).
-        let result = KeybarLayout.default.reordering(.middle, fromOffsets: IndexSet(integer: 0), toOffset: 7)
+        let result = KeybarLayout.previousDefault.reordering(.middle, fromOffsets: IndexSet(integer: 0), toOffset: 7)
         XCTAssertEqual(result.middle,
                        [.symbol("|"), .symbol("/"), .symbol("$"), .symbol("\""), .symbol("."), .fn, .symbol("-")])
     }
@@ -218,18 +218,18 @@ final class KeybarCustomizationTests: XCTestCase {
     // MARK: - Codable
 
     func testLayoutCodableRoundTripPreservesDefault() throws {
-        let data = try JSONEncoder().encode(KeybarLayout.default)
-        XCTAssertEqual(try JSONDecoder().decode(KeybarLayout.self, from: data), KeybarLayout.default)
+        let data = try JSONEncoder().encode(KeybarLayout.previousDefault)
+        XCTAssertEqual(try JSONDecoder().decode(KeybarLayout.self, from: data), KeybarLayout.previousDefault)
     }
 
     func testCustomizedLayoutCodableRoundTrip() throws {
-        let custom = KeybarLayout.default.removing(.tab)!.moving(.modifier, to: .right)!
+        let custom = KeybarLayout.previousDefault.removing(.tab)!.moving(.modifier, to: .right)!
         let data = try JSONEncoder().encode(custom)
         XCTAssertEqual(try JSONDecoder().decode(KeybarLayout.self, from: data), custom)
     }
 
     func testEncodedLayoutUsesV2KeysOnly() throws {
-        let data = try JSONEncoder().encode(KeybarLayout.default)
+        let data = try JSONEncoder().encode(KeybarLayout.previousDefault)
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["left", "middle", "right"])
     }
@@ -266,9 +266,27 @@ final class KeybarCustomizationTests: XCTestCase {
     }
 
     func testSettingsCodableRoundTrip() throws {
-        let settings = KeybarSettings(layout: KeybarLayout.default.moving(.tab, to: .right)!)
+        let settings = KeybarSettings(layout: KeybarLayout.previousDefault.moving(.tab, to: .right)!)
         let data = try JSONEncoder().encode(settings)
         XCTAssertEqual(try JSONDecoder().decode(KeybarSettings.self, from: data), settings)
+    }
+
+    func testSavedPreviousDefaultDecodesAsTheNewDefault() throws {
+        let saved = try JSONEncoder().encode(KeybarSettings(layout: .previousDefault))
+        XCTAssertEqual(try JSONDecoder().decode(KeybarSettings.self, from: saved).layout, .default)
+    }
+
+    func testSavedCustomLayoutIsKeptAsIs() throws {
+        // One step from the old default (Tab and Esc swapped) is a customization: kept.
+        let custom = KeybarLayout.previousDefault.reordering(.left, fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertNotEqual(custom, .previousDefault)
+        let saved = try JSONEncoder().encode(KeybarSettings(layout: custom))
+        XCTAssertEqual(try JSONDecoder().decode(KeybarSettings.self, from: saved).layout, custom)
+    }
+
+    func testSavedNewDefaultStaysTheDefault() throws {
+        let saved = try JSONEncoder().encode(KeybarSettings(layout: .default))
+        XCTAssertEqual(try JSONDecoder().decode(KeybarSettings.self, from: saved).layout, .default)
     }
 
     func testEncodedSettingsHaveNoDirectionKey() throws {
@@ -328,8 +346,8 @@ final class KeybarCustomizationTests: XCTestCase {
 
     // D-18: removing the Modifier is refused, but it still moves between regions.
     func testModifierRemovalRefusedButMoveAllowed() {
-        XCTAssertNil(KeybarLayout.default.removing(.modifier))
+        XCTAssertNil(KeybarLayout.previousDefault.removing(.modifier))
         XCTAssertEqual(KeybarLayout.allowedRegions(for: .modifier), [.left, .middle, .right])
-        XCTAssertEqual(KeybarLayout.default.moving(.modifier, to: .right)?.right, [.pad, .modifier])
+        XCTAssertEqual(KeybarLayout.previousDefault.moving(.modifier, to: .right)?.right, [.pad, .modifier])
     }
 }

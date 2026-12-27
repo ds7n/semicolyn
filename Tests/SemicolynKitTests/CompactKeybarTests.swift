@@ -11,7 +11,7 @@ final class CompactKeybarTests: XCTestCase {
     // MARK: - compactKeybarSlots
 
     func testDefaultLayoutSplitsBuiltinsBySide() {
-        let result = compactKeybarSlots(left: KeybarLayout.default.left, right: KeybarLayout.default.right)
+        let result = compactKeybarSlots(left: KeybarLayout.previousDefault.left, right: KeybarLayout.previousDefault.right)
         XCTAssertEqual(result.left, [.escPill, .modifier, .tab])
         XCTAssertEqual(result.right, [.pad])
     }
@@ -37,14 +37,14 @@ final class CompactKeybarTests: XCTestCase {
     // MARK: - compactKeybarContent: F1 to F12 on a keyboard with no function row
 
     func testDefaultLayoutAddsFnToTheRightSideAheadOfPad() {
-        let c = compactKeybarContent(layout: .default, fnEngaged: false)
+        let c = compactKeybarContent(layout: .previousDefault, fnEngaged: false)
         XCTAssertEqual(c.left, [.escPill, .modifier, .tab])
         XCTAssertEqual(c.right, [.fn, .pad])
         XCTAssertEqual(c.center, [])
     }
 
     func testEngagedFnShowsF1ToF12BetweenTheSides() {
-        let c = compactKeybarContent(layout: .default, fnEngaged: true)
+        let c = compactKeybarContent(layout: .previousDefault, fnEngaged: true)
         XCTAssertEqual(c.center, (1...12).map { KeybarScrollItem.fkey($0) })
         XCTAssertEqual(c.center.count, 12)
         XCTAssertEqual(c.right, [.fn, .pad], "Fn stays so it can be toggled off")
@@ -68,7 +68,7 @@ final class CompactKeybarTests: XCTestCase {
     }
 
     func testCompactContentStillDropsOtherMiddleSlots() {
-        let c = compactKeybarContent(layout: .default, fnEngaged: false)
+        let c = compactKeybarContent(layout: .previousDefault, fnEngaged: false)
         XCTAssertEqual(c.left, [.escPill, .modifier, .tab])
         XCTAssertEqual(c.right, [.fn, .pad])
     }
