@@ -64,7 +64,7 @@ public func privacyCoverVisible(_ activity: AppActivity, enabled: Bool) -> Bool 
     enabled && activity != .active
 }
 
-/// The device-only privacy settings (Settings → Suggestions & Privacy), read from
+/// The device-only privacy and clipboard settings (Settings → Suggestions & Privacy), read from
 /// `UserDefaults`. Each `Key` is also the `@AppStorage` key the settings screen binds,
 /// with the matching default from `Default`.
 public struct PrivacyPreferences: Equatable, Sendable {
@@ -73,6 +73,7 @@ public struct PrivacyPreferences: Equatable, Sendable {
         public static let shareCopiesAcrossDevices = "privacy.shareCopiesAcrossDevices"
         public static let clearCopiedAfter = "privacy.clearCopiedAfterSeconds"
         public static let allowThirdPartyKeyboards = "privacy.allowThirdPartyKeyboards"
+        public static let trimCopyIndent = "clipboard.trimCopyIndent"
     }
 
     public enum Default {
@@ -80,12 +81,16 @@ public struct PrivacyPreferences: Equatable, Sendable {
         public static let shareCopiesAcrossDevices = false
         public static let clearCopiedAfter = ClipboardClearAfter.never
         public static let allowThirdPartyKeyboards = false
+        public static let trimCopyIndent = true
     }
 
     public var hideInAppSwitcher: Bool
     public var shareCopiesAcrossDevices: Bool
     public var clearCopiedAfter: ClipboardClearAfter
     public var allowThirdPartyKeyboards: Bool
+    /// Whether terminal copies drop the two-space continuation indent (see
+    /// `trimContinuationIndent`).
+    public var trimCopyIndent: Bool
 
     /// Reads each setting, using its `Default` when it was never set or holds a value
     /// of the wrong type. An unknown clear-after duration also falls back to `never`.
@@ -98,5 +103,7 @@ public struct PrivacyPreferences: Equatable, Sendable {
             .flatMap(ClipboardClearAfter.init(rawValue:)) ?? Default.clearCopiedAfter
         allowThirdPartyKeyboards = defaults.object(forKey: Key.allowThirdPartyKeyboards) as? Bool
             ?? Default.allowThirdPartyKeyboards
+        trimCopyIndent = defaults.object(forKey: Key.trimCopyIndent) as? Bool
+            ?? Default.trimCopyIndent
     }
 }

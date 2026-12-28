@@ -147,8 +147,10 @@ final class PaneTerminalView: TerminalView {
     @discardableResult
     func performCopy() -> Bool {
         guard let text = getSelection(), !text.isEmpty else { return false }
-        // Drop Claude Code's two-space continuation indent so pasted commands run as-is.
-        copyToClipboard(trimContinuationIndent(text), source: .app)
+        // Drop Claude Code's two-space continuation indent so pasted commands run as-is
+        // (Settings → Suggestions & Privacy → Clipboard, on by default).
+        let trim = PrivacyPreferences(defaults: .standard).trimCopyIndent
+        copyToClipboard(trim ? trimContinuationIndent(text) : text, source: .app)
         selectNone()
         return true
     }

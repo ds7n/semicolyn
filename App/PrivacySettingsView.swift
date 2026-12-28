@@ -42,6 +42,8 @@ struct PrivacySettingsView: View {
     private var clearCopiedAfter = PrivacyPreferences.Default.clearCopiedAfter.rawValue
     @AppStorage(PrivacyPreferences.Key.allowThirdPartyKeyboards)
     private var allowThirdPartyKeyboards = PrivacyPreferences.Default.allowThirdPartyKeyboards
+    @AppStorage(PrivacyPreferences.Key.trimCopyIndent)
+    private var trimCopyIndent = PrivacyPreferences.Default.trimCopyIndent
 
     @ObservedObject private var stores = AppStores.shared
 
@@ -94,6 +96,7 @@ struct PrivacySettingsView: View {
             }
 
             Section {
+                Toggle("Trim 2-space indent when copying", isOn: $trimCopyIndent)
                 Toggle("Share copies with my other devices", isOn: $shareCopies)
                 Picker("Clear copied text after", selection: $clearCopiedAfter) {
                     ForEach(ClipboardClearAfter.allCases, id: \.rawValue) { choice in
@@ -103,7 +106,7 @@ struct PrivacySettingsView: View {
             } header: {
                 Text("Clipboard")
             } footer: {
-                Text("When sharing is off, text you copy stays on this device instead of going to your other devices through Universal Clipboard. Text a server copies always stays on this device.")
+                Text("Trimming removes the two spaces Claude Code and similar tools put at the start of each continued line, so copied commands paste cleanly. When sharing is off, text you copy stays on this device instead of going to your other devices through Universal Clipboard. Text a server copies always stays on this device.")
             }
 
             Section {

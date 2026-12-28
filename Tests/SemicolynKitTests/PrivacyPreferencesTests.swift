@@ -63,13 +63,15 @@ final class PrivacyPreferencesTests: XCTestCase {
 
     // MARK: stored settings
 
-    // Nothing stored: cover on, sharing off, never clear, third-party keyboards off.
+    // Nothing stored: cover on, sharing off, never clear, third-party keyboards off,
+    // copy indent trimming on.
     func testDefaultsWhenUnset() {
         let prefs = PrivacyPreferences(defaults: defaults)
         XCTAssertTrue(prefs.hideInAppSwitcher)
         XCTAssertFalse(prefs.shareCopiesAcrossDevices)
         XCTAssertEqual(prefs.clearCopiedAfter, .never)
         XCTAssertFalse(prefs.allowThirdPartyKeyboards)
+        XCTAssertTrue(prefs.trimCopyIndent)
     }
 
     // Stored values are read back (each opposite to its default).
@@ -78,7 +80,9 @@ final class PrivacyPreferencesTests: XCTestCase {
         defaults.set(true, forKey: PrivacyPreferences.Key.shareCopiesAcrossDevices)
         defaults.set(300, forKey: PrivacyPreferences.Key.clearCopiedAfter)
         defaults.set(true, forKey: PrivacyPreferences.Key.allowThirdPartyKeyboards)
+        defaults.set(false, forKey: PrivacyPreferences.Key.trimCopyIndent)
         let prefs = PrivacyPreferences(defaults: defaults)
+        XCTAssertFalse(prefs.trimCopyIndent)
         XCTAssertFalse(prefs.hideInAppSwitcher)
         XCTAssertTrue(prefs.shareCopiesAcrossDevices)
         XCTAssertEqual(prefs.clearCopiedAfter, .fiveMinutes)
@@ -89,7 +93,9 @@ final class PrivacyPreferencesTests: XCTestCase {
     func testBadStoredValuesFallBack() {
         defaults.set(42, forKey: PrivacyPreferences.Key.clearCopiedAfter)
         defaults.set("yes", forKey: PrivacyPreferences.Key.allowThirdPartyKeyboards)
+        defaults.set("no", forKey: PrivacyPreferences.Key.trimCopyIndent)
         let prefs = PrivacyPreferences(defaults: defaults)
+        XCTAssertTrue(prefs.trimCopyIndent)
         XCTAssertEqual(prefs.clearCopiedAfter, .never)
         XCTAssertFalse(prefs.allowThirdPartyKeyboards)
     }
