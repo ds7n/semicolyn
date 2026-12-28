@@ -119,9 +119,6 @@ public func resolveDynamicForwards(host: Host, defaults: Defaults) -> [DynamicFo
 public func resolveCompression(host: Host, defaults: Defaults) -> Bool {
     resolve(host.compression, defaults.compression, fallback: false)
 }
-public func resolveForwardAgent(host: Host, defaults: Defaults) -> Bool {
-    resolve(host.forwardAgent, defaults.forwardAgent, fallback: false)
-}
 public func resolveStrictHostKeyChecking(host: Host, defaults: Defaults) -> StrictHostKeyChecking {
     resolve(host.strictHostKeyChecking, defaults.strictHostKeyChecking, fallback: .acceptNew)
 }
@@ -168,9 +165,6 @@ private func resolveLeaf<Container, Leaf>(
 
 public func resolveMoshEnabled(host: Host, defaults: Defaults) -> Bool {
     resolveLeaf(host.mosh, defaults.mosh, { $0.enabled }, fallback: false)
-}
-public func resolveTailscaleRequired(host: Host, defaults: Defaults) -> Bool {
-    resolveLeaf(host.tailscale, defaults.tailscale, { $0.required }, fallback: false)
 }
 public func resolvePredictorIncognito(host: Host, defaults: Defaults) -> Bool {
     resolveLeaf(host.semicolyn, defaults.semicolyn, { $0.predictor?.incognito }, fallback: false)

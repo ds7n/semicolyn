@@ -29,7 +29,7 @@ Two complementary input mechanisms central to the differentiation:
 
 | Topic | Decision |
 |---|---|
-| Connection scope | SSH + mosh + jump hosts + port forwards + Tailscale-aware |
+| Connection scope | SSH + mosh + jump hosts + port forwards (Tailscale awareness removed 2026-12-27: Tailscale hosts connect like any other) |
 | Session engine | **tmux control mode (`tmux -CC`)**, like iTerm2. Persistent remote sessions; native tabs/panes in the app UI |
 | tmux UX tiers | (1) Non-tmux user sees clean tabs/panes; tmux runs silently. (2) tmux user gets app-driven integration. (3) Purist can disable per-host. |
 | Concurrency | Multiple windows + multiple panes, with tmux-style splits |
@@ -224,7 +224,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 
 | Topic | Decision |
 |---|---|
-| Design posture | **`ssh_config(5)`-faithful in naming and semantics**, strict subset of OpenSSH's expressive power, lossless import/export with `~/.ssh/config` as a design goal. Semicolyn extensions namespaced (`mosh.*`, `tailscale.*`, `semicolyn.*`). |
+| Design posture | **`ssh_config(5)`-faithful in naming and semantics**, strict subset of OpenSSH's expressive power, lossless import/export with `~/.ssh/config` as a design goal. Semicolyn extensions namespaced (`mosh.*`, `semicolyn.*`). |
 | Inheritance | **Single global Defaults record + per-host overrides.** Equivalent to OpenSSH's `Host *` block, no wildcards. `undefined = inherit`, `null/[]` = explicit override to "none" (distinction baked in so future groups/patterns are additive). |
 | Stable ID | **UUID v4** at create time; immutable; internal only. User-facing identifier is `label` (free-form, soft-unique, warn-on-duplicate, allow save). Export to `~/.ssh/config` sanitizes label → alias at write time. |
 | Required fields | `id` (UUID), `label`, `hostName`. Everything else optional → inherits from Defaults → built-in fallback. |
@@ -233,7 +233,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Port forwards | All three OpenSSH types modeled with faithful shapes: `localForwards[]`, `remoteForwards[]`, `dynamicForwards[]`. |
 | OpenSSH option scope | **Tier 1** (always visible): connection basics, identities, jump chain, port forwards. **Tier 2** ("Advanced" disclosure): `serverAliveInterval/CountMax`, `strictHostKeyChecking`, `forwardAgent` (default false), `preferredAuthentications`. **Tier 3** (Ciphers/MACs/Kex/HostKey/GSSAPI/etc.) deferred, no escape hatch in v1. Compression: **off, no toggle** (2026-11-19: helps only plain SSH on slow links, not Mosh/ET; add on request). |
 | Mosh | **`mosh: { enabled, serverPath?, udpPortRange?, predictionMode? }`**, modeled as an SSH-bootstrap option, not a separate transport, because mosh actually is one. Defaults: `enabled=false`, `udpPortRange=[60000, 61000]`, `predictionMode="adaptive"`. |
-| Tailscale | **`tailscale: { required, tailnet? }`**, awareness flag only; OS handles routing. When `required=true` and Tailscale is down, connection-status banner says "Tailscale required" instead of generic unreachable. Tailscale SSH (auth via tailnet identity) deferred to v1.5+. |
+| Tailscale | **Removed 2026-12-27, before 1.0.** The `tailscale: { required, tailnet? }` flag was never wired and only reworded an unreachable error; the OS routes Tailscale traffic, so Tailscale hosts need no setting. Old saved records that carry the key still decode (the key is ignored). Tailscale SSH (auth via tailnet identity) stays a v1.5+ idea. |
 | Semicolyn per-host extensions (v1) | **`semicolyn.predictor.incognito`** (don't learn from this host) and **`semicolyn.tmux.attemptControlMode`** (skip `-CC` probe per-host). Everything else stays global in v1. |
 | Identity model | **First-class entity, not embedded** (forced by iOS storage, SE keys can't be embedded, iCloud Keychain keys outlive any specific host). Two flavors at creation: **`iCloudKeychain`** (default, synced E2EE across devices, device-portable) or **`secureEnclave`** (opt-in "enhanced", hardware-bound, single device). Host create flow can create inline so users never have to visit "Identities & Keys" for the basic path. |
 | Auth policy enforcement | Identity-level only in v1: `never` / `anyUse` (biometric every use) / `afterUnlock` (biometric once per unlock). Enforced in-app with `LAContext` `.deviceOwnerAuthentication` before each key use (`KeyAccessGate` + `KeyAccessAuthorizer`), not `SecAccessControl`: iCloud-synced Keychain items can't carry a biometric access control. New keys default to `never` (2026-11-05: the phone unlock is the gate, Face ID is opt-in per key, as in the security-posture row). `afterUnlock` ends when the device locks or the app returns after 1+ hour in the background (iOS doesn't tell a suspended app about a lock). A cancelled or failed check ends the sign-in. A Mosh resume (no SSH auth) checks the strictest policy among the host's keys. (Security audit 2026-11.) |
@@ -247,9 +247,9 @@ CRUD flow + multi-connection switching semantics still deferred.
 
 | Topic | Decision |
 |---|---|
-| Form shape | **Single scrollable form, same for create and edit.** No wizard, no tabs. Nine sections: Basics · Sign-in · Connection · Jump chain · Port forwarding · Mosh · Tailscale · Semicolyn behavior · Delete host (edit-only). |
+| Form shape | **Single scrollable form, same for create and edit.** No wizard, no tabs. Nine sections: Basics · Sign-in · Connection · Jump chain · Port forwarding · Mosh · Semicolyn behavior · Delete host (edit-only). |
 | Default expansion | New host: Basics + Sign-in expanded; rest collapsed. Edit host: a section auto-expands iff it carries a non-default value. Save with errors: any flagged section auto-expands. Not persisted across opens. |
-| Conditional fields | **Show + explain, never hide.** `mosh.enabled = true` → `serverAlive*` rows grayed out with tooltip ("Mosh has its own keepalive"); port-forward, forwardAgent, and Tailscale sections show inline caveat banners under their headers. No field is ever fully hidden by conditional rules. |
+| Conditional fields | **Show + explain, never hide.** `mosh.enabled = true` → `serverAlive*` rows grayed out with tooltip ("Mosh has its own keepalive"); port-forward sections show inline caveat banners under their headers. No field is ever fully hidden by conditional rules. |
 | Identity sub-flow | Half-sheet from bottom with **three tabs**: **Pick existing** (list of stored identities with flavor + biometric badges), **Create new** (algorithm / storage flavor / biometric policy / display name), **Import existing** (paste or choose a key file: OpenSSH, PKCS#1/SEC1/PKCS#8 PEM; PuTTY .ppk is refused with conversion steps; optional passphrase + flavor + policy; failures read in plain language). Post-create/import shows public key with Copy/Share/AirDrop for manual install. |
 | ssh-copy-id auto-install | **Deferred to v1.5.** v1 = manual paste only. |
 | Password-manager integration | **Locked out (storage backend).** iOS has no SSH-agent IPC primitive; cross-vendor app key access doesn't exist. iCloud Keychain (Apple's PM backend) IS our default storage. **Import existing key** path covers the "I generated my key in 1Password" case. |
@@ -520,7 +520,7 @@ CRUD flow + multi-connection switching semantics still deferred.
 | Identity detail | New collapsible **Certificate** section: keyId, principals, validity window, CA fingerprint, critical options, extensions. `cert` chip on the identity list + amber `expires Nd` / red `expired` chip when within 14 days. |
 | Auth flow | Cert present + not expired → `<cert> + <key>` to the SSH stack. Cert present + expired → connect refused; **no silent fallback** to bare key (would surprise the user, their CA-signed identity suddenly auths as a different user). No cert → existing bare-key behavior. |
 | Algorithm allowlist intersection | Cert variants of currently-allowed signature algos are in Tier 1 (`ed25519-cert-v01`, `rsa-sha2-{512,256}-cert-v01`, `ecdsa-nistp{256,384,521}-cert-v01`). `ssh-rsa-cert-v01` is behind the Tier 3 toggle. |
-| `forwardAgent` removal | **`forwardAgent` removed entirely from the schema.** Semicolyn does not support agent forwarding. Multi-hop via `ProxyJump` (already in Tier 1). Git-on-remote: deploy keys or session-scoped creds. In-app ephemeral agent deferred to v1.5+ if demand warrants. |
+| `forwardAgent` removal | **`forwardAgent` removed entirely from the schema.** Semicolyn does not support agent forwarding. Multi-hop via `ProxyJump` (already in Tier 1). Git-on-remote: deploy keys or session-scoped creds. In-app ephemeral agent deferred to v1.5+ if demand warrants. The leftover model field and hidden editor rows were deleted 2026-12-27; old records carrying the key still decode. |
 | Out of scope (v1) | Rotation wizard (v1.5 alongside `ssh-copy-id`), auto-renewal from CA APIs, Semicolyn-side cert generation, per-host cert overrides, PEM/DER format conversion. |
 
 **Full spec**: see `docs/superpowers/specs/2026-06-17-ssh-cert-auth-design.md`.

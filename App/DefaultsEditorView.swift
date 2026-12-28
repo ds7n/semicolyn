@@ -31,9 +31,6 @@ struct DefaultsEditorView: View {
             connectionSection
             keepAliveSection
             moshSection
-            if UnwiredOptions.tailscale {
-                tailscaleSection
-            }
             tmuxSection
             privacySection
         }
@@ -152,7 +149,6 @@ struct DefaultsEditorView: View {
             }
 
             if UnwiredOptions.compression { compressionRow }
-            if UnwiredOptions.agentForwarding { forwardAgentRow }
             if UnwiredOptions.hostKeyChecking { shkRow }
             if UnwiredOptions.preferredAuth { preferredAuthSection }
         } header: {
@@ -238,26 +234,6 @@ struct DefaultsEditorView: View {
         }
     }
 
-    private var forwardAgentRow: some View {
-        Picker(selection: Binding(
-            get: { inheritedBoolToSelection(vm.defaults.forwardAgent) },
-            set: { vm.defaults.forwardAgent = selectionToInheritedBool($0) }
-        )) {
-            Text(defaultChoiceLabel("Off")).tag(Bool?.none)
-            Text("On").tag(Bool?.some(true))
-            Text("Off").tag(Bool?.some(false))
-        } label: {
-            Text("Agent forwarding")
-                .foregroundStyle(Color(theme.text.primary))
-        }
-        .swipeActions {
-            if case .explicit = vm.defaults.forwardAgent {
-                Button("Reset to Default") { vm.defaults.forwardAgent = .inherit }
-                    .tint(Color(theme.accent.primary))
-            }
-        }
-    }
-
     private var shkRow: some View {
         Picker(selection: Binding(
             get: { inheritedSHKCToSelection(vm.defaults.strictHostKeyChecking) },
@@ -322,49 +298,6 @@ struct DefaultsEditorView: View {
             }
         }
         .padding(.vertical, 2)
-    }
-
-    private var tailscaleSection: some View {
-        Section("Tailscale") {
-            Toggle(isOn: Binding(
-                get: { vm.defaults.tailscale.value?.required ?? false },
-                set: { newRequired in
-                    var cfg = vm.defaults.tailscale.value ?? TailscaleConfig(required: false)
-                    cfg.required = newRequired
-                    vm.defaults.tailscale = .explicit(cfg)
-                }
-            )) {
-                Text("Require Tailscale")
-                    .foregroundStyle(Color(theme.text.primary))
-            }
-            .swipeActions {
-                if case .explicit = vm.defaults.tailscale {
-                    Button("Reset to Default") { vm.defaults.tailscale = .inherit }
-                        .tint(Color(theme.accent.primary))
-                }
-            }
-
-            if vm.defaults.tailscale.value?.required == true {
-                LabeledContent {
-                    TextField(
-                        "e.g. mycompany.ts.net",
-                        text: Binding(
-                            get: { vm.defaults.tailscale.value?.tailnet ?? "" },
-                            set: { newTailnet in
-                                var cfg = vm.defaults.tailscale.value ?? TailscaleConfig(required: true)
-                                cfg.tailnet = newTailnet.isEmpty ? nil : newTailnet
-                                vm.defaults.tailscale = .explicit(cfg)
-                            }
-                        )
-                    )
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                } label: {
-                    Text("Tailnet")
-                        .foregroundStyle(Color(theme.text.primary))
-                }
-            }
-        }
     }
 
     // MARK: - Mosh

@@ -31,17 +31,6 @@ public struct MoshConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// `tailscale.*` Semicolyn extension.
-public struct TailscaleConfig: Codable, Equatable, Sendable {
-    public var required: Bool
-    public var tailnet: String?
-
-    public init(required: Bool, tailnet: String? = nil) {
-        self.required = required
-        self.tailnet = tailnet
-    }
-}
-
 /// `semicolyn.predictor.*`, per-host predictor controls.
 public struct PredictorConfig: Codable, Equatable, Sendable {
     public var incognito: Bool?
