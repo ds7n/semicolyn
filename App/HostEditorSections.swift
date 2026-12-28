@@ -110,21 +110,6 @@ extension HostEditorView {
                 }
             }
 
-            if UnwiredOptions.agentForwarding {
-                // forwardAgent, Inherited<Bool>: three-state Picker (Default / On / Off)
-                Picker(selection: Binding(
-                    get: { inheritedBoolToSelection(vm.host.forwardAgent) },
-                    set: { vm.host.forwardAgent = selectionToInheritedBool($0); vm.revalidate() }
-                )) {
-                    Text(defaultChoiceLabel("Off")).tag(Bool?.none)
-                    Text("On").tag(Bool?.some(true))
-                    Text("Off").tag(Bool?.some(false))
-                } label: {
-                    Text("Agent forwarding")
-                        .foregroundStyle(Color(theme.text.primary))
-                }
-            }
-
             if UnwiredOptions.hostKeyChecking {
                 // strictHostKeyChecking, Inherited<StrictHostKeyChecking>: Picker
                 Picker(selection: Binding(
@@ -513,69 +498,6 @@ extension HostEditorView {
 
         } label: {
             Text("Mosh")
-                .font(.headline)
-                .foregroundStyle(Color(theme.text.primary))
-        }
-    }
-}
-
-// MARK: - Tailscale section
-
-extension HostEditorView {
-
-    /// Tailscale section: required toggle; tailnet text field when required.
-    /// Collapsed by default; auto-expands on edit when `tailscale` is explicitly configured.
-    var tailscaleSection: some View {
-        DisclosureGroup(isExpanded: $tailscaleExpanded) {
-
-            // Caveat banner when tailscale.required is on
-            if vm.host.tailscale.value?.required == true {
-                IssueBanner(
-                    message: "Connection refused with a 'Tailscale required' banner when Tailscale is disconnected.",
-                    severity: .softBlock
-                )
-            }
-
-            // Required toggle
-            Toggle(isOn: Binding(
-                get: { vm.host.tailscale.value?.required ?? false },
-                set: { newRequired in
-                    var cfg = vm.host.tailscale.value ?? TailscaleConfig(required: false)
-                    cfg.required = newRequired
-                    vm.host.tailscale = .explicit(cfg)
-                    vm.revalidate()
-                }
-            )) {
-                Text("Tailscale required")
-                    .foregroundStyle(Color(theme.text.primary))
-            }
-            .onChange(of: vm.host.tailscale) { _, _ in vm.revalidate() }
-
-            // Tailnet, only visible when required is on
-            if vm.host.tailscale.value?.required == true {
-                LabeledContent {
-                    TextField(
-                        "e.g. mycompany.ts.net",
-                        text: Binding(
-                            get: { vm.host.tailscale.value?.tailnet ?? "" },
-                            set: { newTailnet in
-                                var cfg = vm.host.tailscale.value ?? TailscaleConfig(required: true)
-                                cfg.tailnet = newTailnet.isEmpty ? nil : newTailnet
-                                vm.host.tailscale = .explicit(cfg)
-                                vm.revalidate()
-                            }
-                        )
-                    )
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                } label: {
-                    Text("Tailnet")
-                        .foregroundStyle(Color(theme.text.primary))
-                }
-            }
-
-        } label: {
-            Text("Tailscale")
                 .font(.headline)
                 .foregroundStyle(Color(theme.text.primary))
         }

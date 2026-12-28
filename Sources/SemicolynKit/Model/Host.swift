@@ -67,12 +67,10 @@ public struct Host: Codable, Equatable, Sendable {
     public var serverAliveCountMax: Inherited<Int>
     public var compression: Inherited<Bool>
     public var strictHostKeyChecking: Inherited<StrictHostKeyChecking>
-    public var forwardAgent: Inherited<Bool>
     public var preferredAuthentications: Inherited<[AuthMethod]>
 
     // Semicolyn extensions, all optional, namespaced.
     public var mosh: Inherited<MoshConfig>
-    public var tailscale: Inherited<TailscaleConfig>
     public var semicolyn: Inherited<SemicolynConfig>
     public var transport: Inherited<Transport>
 
@@ -89,10 +87,8 @@ public struct Host: Codable, Equatable, Sendable {
                 serverAliveCountMax: Inherited<Int> = .inherit,
                 compression: Inherited<Bool> = .inherit,
                 strictHostKeyChecking: Inherited<StrictHostKeyChecking> = .inherit,
-                forwardAgent: Inherited<Bool> = .inherit,
                 preferredAuthentications: Inherited<[AuthMethod]> = .inherit,
                 mosh: Inherited<MoshConfig> = .inherit,
-                tailscale: Inherited<TailscaleConfig> = .inherit,
                 semicolyn: Inherited<SemicolynConfig> = .inherit,
                 transport: Inherited<Transport> = .inherit) {
         self.id = id; self.label = label; self.hostName = hostName
@@ -105,9 +101,8 @@ public struct Host: Codable, Equatable, Sendable {
         self.serverAliveCountMax = serverAliveCountMax
         self.compression = compression
         self.strictHostKeyChecking = strictHostKeyChecking
-        self.forwardAgent = forwardAgent
         self.preferredAuthentications = preferredAuthentications
-        self.mosh = mosh; self.tailscale = tailscale; self.semicolyn = semicolyn
+        self.mosh = mosh; self.semicolyn = semicolyn
         self.transport = transport
     }
 
@@ -119,8 +114,8 @@ public struct Host: Codable, Equatable, Sendable {
         case user, port, identities, passwordRef, proxyJump
         case localForwards, remoteForwards, dynamicForwards
         case serverAliveInterval, serverAliveCountMax, compression
-        case strictHostKeyChecking, forwardAgent, preferredAuthentications
-        case mosh, tailscale, semicolyn
+        case strictHostKeyChecking, preferredAuthentications
+        case mosh, semicolyn
         case transport
     }
 
@@ -141,10 +136,8 @@ public struct Host: Codable, Equatable, Sendable {
         serverAliveCountMax = try c.decode(Inherited<Int>.self, forKey: .serverAliveCountMax)
         compression = try c.decode(Inherited<Bool>.self, forKey: .compression)
         strictHostKeyChecking = try c.decode(Inherited<StrictHostKeyChecking>.self, forKey: .strictHostKeyChecking)
-        forwardAgent = try c.decode(Inherited<Bool>.self, forKey: .forwardAgent)
         preferredAuthentications = try c.decode(Inherited<[AuthMethod]>.self, forKey: .preferredAuthentications)
         mosh = try c.decode(Inherited<MoshConfig>.self, forKey: .mosh)
-        tailscale = try c.decode(Inherited<TailscaleConfig>.self, forKey: .tailscale)
         semicolyn = try c.decode(Inherited<SemicolynConfig>.self, forKey: .semicolyn)
         transport = try c.decodeIfPresent(Inherited<Transport>.self, forKey: .transport) ?? .inherit
     }
@@ -165,10 +158,8 @@ public struct Defaults: Codable, Equatable, Sendable {
     public var serverAliveCountMax: Inherited<Int>
     public var compression: Inherited<Bool>
     public var strictHostKeyChecking: Inherited<StrictHostKeyChecking>
-    public var forwardAgent: Inherited<Bool>
     public var preferredAuthentications: Inherited<[AuthMethod]>
     public var mosh: Inherited<MoshConfig>
-    public var tailscale: Inherited<TailscaleConfig>
     public var semicolyn: Inherited<SemicolynConfig>
     public var transport: Inherited<Transport>
 
@@ -184,10 +175,8 @@ public struct Defaults: Codable, Equatable, Sendable {
                 serverAliveCountMax: Inherited<Int> = .inherit,
                 compression: Inherited<Bool> = .inherit,
                 strictHostKeyChecking: Inherited<StrictHostKeyChecking> = .inherit,
-                forwardAgent: Inherited<Bool> = .inherit,
                 preferredAuthentications: Inherited<[AuthMethod]> = .inherit,
                 mosh: Inherited<MoshConfig> = .inherit,
-                tailscale: Inherited<TailscaleConfig> = .inherit,
                 semicolyn: Inherited<SemicolynConfig> = .inherit,
                 transport: Inherited<Transport> = .inherit) {
         self.user = user; self.port = port
@@ -199,9 +188,8 @@ public struct Defaults: Codable, Equatable, Sendable {
         self.serverAliveCountMax = serverAliveCountMax
         self.compression = compression
         self.strictHostKeyChecking = strictHostKeyChecking
-        self.forwardAgent = forwardAgent
         self.preferredAuthentications = preferredAuthentications
-        self.mosh = mosh; self.tailscale = tailscale; self.semicolyn = semicolyn
+        self.mosh = mosh; self.semicolyn = semicolyn
         self.transport = transport
     }
 
@@ -209,8 +197,8 @@ public struct Defaults: Codable, Equatable, Sendable {
         case user, port, identities, passwordRef, proxyJump
         case localForwards, remoteForwards, dynamicForwards
         case serverAliveInterval, serverAliveCountMax, compression
-        case strictHostKeyChecking, forwardAgent, preferredAuthentications
-        case mosh, tailscale, semicolyn
+        case strictHostKeyChecking, preferredAuthentications
+        case mosh, semicolyn
         case transport
     }
 
@@ -228,10 +216,8 @@ public struct Defaults: Codable, Equatable, Sendable {
         serverAliveCountMax = try c.decode(Inherited<Int>.self, forKey: .serverAliveCountMax)
         compression = try c.decode(Inherited<Bool>.self, forKey: .compression)
         strictHostKeyChecking = try c.decode(Inherited<StrictHostKeyChecking>.self, forKey: .strictHostKeyChecking)
-        forwardAgent = try c.decode(Inherited<Bool>.self, forKey: .forwardAgent)
         preferredAuthentications = try c.decode(Inherited<[AuthMethod]>.self, forKey: .preferredAuthentications)
         mosh = try c.decode(Inherited<MoshConfig>.self, forKey: .mosh)
-        tailscale = try c.decode(Inherited<TailscaleConfig>.self, forKey: .tailscale)
         semicolyn = try c.decode(Inherited<SemicolynConfig>.self, forKey: .semicolyn)
         transport = try c.decodeIfPresent(Inherited<Transport>.self, forKey: .transport) ?? .inherit
     }

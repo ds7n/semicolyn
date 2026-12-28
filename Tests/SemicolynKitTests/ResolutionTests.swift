@@ -26,7 +26,6 @@ final class ResolutionTests: XCTestCase {
     }
 
     func testSecurityConservativeFallbacks() {
-        XCTAssertFalse(resolveForwardAgent(host: host(), defaults: Defaults()))   // false, not inherited-true
         XCTAssertEqual(resolveStrictHostKeyChecking(host: host(), defaults: Defaults()), .acceptNew)
         XCTAssertEqual(resolvePreferredAuthentications(host: host(), defaults: Defaults()),
                        [.publicKey, .keyboardInteractive, .password])
@@ -58,7 +57,6 @@ final class ResolutionTests: XCTestCase {
         XCTAssertTrue(resolveMoshEnabled(host: host { $0.mosh = .explicit(MoshConfig(enabled: true)) },
                                          defaults: Defaults()))
         XCTAssertFalse(resolveMoshEnabled(host: host(), defaults: Defaults()))                 // builtin
-        XCTAssertFalse(resolveTailscaleRequired(host: host(), defaults: Defaults()))
         XCTAssertFalse(resolvePredictorIncognito(host: host(), defaults: Defaults()))
         XCTAssertTrue(resolveUseTmux(host: host(), defaults: Defaults()))        // builtin true
         XCTAssertFalse(resolveUseTmux(
