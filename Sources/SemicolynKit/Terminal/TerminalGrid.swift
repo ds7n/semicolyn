@@ -80,3 +80,18 @@ public func rawTerminalChildHeight(accessoryTopY: Double?,
     let h = accTop - containerTopY
     return h > 0 ? h : nil
 }
+
+/// The bottom-constraint constant that gives the raw path's terminal child `childHeight` inside a
+/// container `containerHeight` tall (child top pinned to container top, so the constant is minus
+/// the space left below the child).
+///
+/// It depends on BOTH heights: UIKit can move the container between keybar-included and
+/// keybar-excluded bounds while the keybar's top, and so `childHeight`, stays put. Callers must
+/// recompute it on every pass; reusing the old constant because `childHeight` did not change
+/// leaves an empty band above the keybar (iPad, 2026-12-31).
+///
+/// Never positive: a held height taller than the container fills it rather than running past its
+/// bottom edge.
+public func rawTerminalBottomConstant(childHeight: Double, containerHeight: Double) -> Double {
+    min(0, childHeight - containerHeight)
+}

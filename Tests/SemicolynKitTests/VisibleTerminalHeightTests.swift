@@ -151,4 +151,25 @@ final class VisibleTerminalHeightTests: XCTestCase {
         XCTAssertNil(rawTerminalChildHeight(accessoryTopY: 40, containerTopY: 62,
                                             containerHeight: 431, accessoryHeight: 56, isFirstResponder: true))
     }
+
+    // MARK: rawTerminalBottomConstant
+
+    // Keybar-included bounds (first connect, 499): the child stops 51pt above the container bottom.
+    func testBottomConstantKeybarIncludedBounds() {
+        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 448, containerHeight: 499), -51, accuracy: 1e-9)
+    }
+    // The iPad gap (2026-12-31): the container shrinks to the keybar's top while the child height
+    // stays 448. The constant must follow the container to 0; keeping -51 leaves a 51pt gap.
+    func testBottomConstantFollowsContainerWhenChildHeightUnchanged() {
+        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 448, containerHeight: 448), 0, accuracy: 1e-9)
+    }
+    // BVA around equality: one point shorter lifts by one; one point taller is clamped to fill.
+    func testBottomConstantBoundaries() {
+        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 447, containerHeight: 448), -1, accuracy: 1e-9)
+        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 449, containerHeight: 448), 0, accuracy: 1e-9)
+    }
+    // A held keyboard-down height (725) in a keyboard-up container (417) fills it, never overflows.
+    func testBottomConstantHeldTallerHeightDoesNotOverflow() {
+        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 725, containerHeight: 417), 0, accuracy: 1e-9)
+    }
 }
