@@ -31,14 +31,37 @@ public struct ANSIByteFilter: Sendable, Equatable {
     public init() {}
 
     /// Returns `bytes` with escape sequences removed, advancing the carried state.
-    public mutating func filter(_ bytes: [UInt8]) -> [UInt8] {
+    /// With a `jumpMarker`, that byte replaces each sequence after which the next text may
+    /// not sit right behind the text before it (see ``isJump(csiFinal:)``).
+    public mutating func filter(_ bytes: [UInt8], jumpMarker: UInt8? = nil) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(bytes.count)
-        for b in bytes { step(b, into: &out) }
+        for b in bytes { step(b, jumpMarker: jumpMarker, into: &out) }
         return out
     }
 
-    private mutating func step(_ b: UInt8, into out: inout [UInt8]) {
+    /// CSI sequences that move the cursor (relative, absolute, tab, restore, scroll-region
+    /// home), plus REP (`b`), which prints characters this filter does not see.
+    private static func isJump(csiFinal b: UInt8) -> Bool {
+        switch b {
+        case UInt8(ascii: "A")...UInt8(ascii: "I"), UInt8(ascii: "Z"), UInt8(ascii: "`"),
+             UInt8(ascii: "a"), UInt8(ascii: "b"), UInt8(ascii: "d"), UInt8(ascii: "e"),
+             UInt8(ascii: "f"), UInt8(ascii: "r"), UInt8(ascii: "u"): return true
+        default: return false
+        }
+    }
+
+    /// Two-byte escapes that move the cursor: restore (`8`), index (`D`), next line (`E`),
+    /// reverse index (`M`), full reset (`c`).
+    private static func isJump(escapeFinal b: UInt8) -> Bool {
+        switch b {
+        case UInt8(ascii: "8"), UInt8(ascii: "D"), UInt8(ascii: "E"), UInt8(ascii: "M"),
+             UInt8(ascii: "c"): return true
+        default: return false
+        }
+    }
+
+    private mutating func step(_ b: UInt8, jumpMarker: UInt8?, into out: inout [UInt8]) {
         if state == .stringEscape {
             // `ESC \` ends the string; any other byte re-dispatches as if it
             // followed a bare ESC (so `ESC [` starts a CSI inside an open string).
@@ -56,7 +79,9 @@ public struct ANSIByteFilter: Sendable, Equatable {
                  UInt8(ascii: "^"), UInt8(ascii: "_"): state = .string
             case 0x20...0x2f: state = .escapeIntermediate
             case 0x00...0x1f: state = .ground; out.append(b)   // control aborts
-            default: state = .ground                           // the one final byte
+            default:                                           // the one final byte
+                state = .ground
+                if let jumpMarker, Self.isJump(escapeFinal: b) { out.append(jumpMarker) }
             }
         case .escapeIntermediate:
             switch b {
@@ -69,7 +94,9 @@ public struct ANSIByteFilter: Sendable, Equatable {
             switch b {
             case 0x1b: state = .escape
             case 0x20...0x3f: break                            // parameter / intermediate
-            case 0x40...0x7e: state = .ground                  // final
+            case 0x40...0x7e:                                  // final
+                state = .ground
+                if let jumpMarker, Self.isJump(csiFinal: b) { out.append(jumpMarker) }
             default: state = .ground; out.append(b)            // control or non-ASCII aborts
             }
         case .string:

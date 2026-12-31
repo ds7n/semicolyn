@@ -36,6 +36,46 @@ final class PredictorEngineTests: XCTestCase {
         XCTAssertEqual(texts(e, "38"), [])
     }
 
+    /// Device bug: Mosh repainted `checkpointer` over a row that already had some of its
+    /// letters, jumping over them, and the pieces were suggested as `chckpointr`.
+    func testHarvestDropsAWordPaintedInPiecesAroundCursorJumps() {
+        var e = engine()
+        e.harvest(output: "postgres: ch\u{1b}[12;40Hckpoint\u{1b}[12;48Hr done\n")
+        XCTAssertEqual(texts(e, "ch"), [])
+        XCTAssertEqual(texts(e, "ckp"), [])
+        XCTAssertEqual(texts(e, "don"), ["done"], "a word after the next space is whole again")
+    }
+
+    /// A jump touching only one end still means the word may be cut there.
+    func testHarvestDropsAWordTouchingACursorJumpAtEitherEnd() {
+        var e = engine()
+        e.harvest(output: "alpha \u{1b}[3;9Hpointer middle check\u{1b}[4;1H omega\n")
+        XCTAssertEqual(texts(e, "poi"), [])
+        XCTAssertEqual(texts(e, "che"), [])
+        XCTAssertEqual(texts(e, "alp"), ["alpha"])
+        XCTAssertEqual(texts(e, "mid"), ["middle"])
+        XCTAssertEqual(texts(e, "ome"), ["omega"])
+    }
+
+    /// The jump and the rest of the word can arrive in different chunks, and an ended word
+    /// does not taint the next chunk.
+    func testHarvestRemembersACursorJumpAcrossChunks() {
+        var e = engine()
+        e.harvest(output: "ch\u{1b}[12;4")
+        e.harvest(output: "0Hckpointr")
+        e.harvest(output: " later\n")
+        XCTAssertEqual(texts(e, "ch"), [])
+        XCTAssertEqual(texts(e, "lat"), ["later"])
+    }
+
+    /// Pieces still join for the secret checks, so a jump inside the flag hides its value.
+    func testHarvestCursorJumpInsideASecretFlagStillDropsTheValue() {
+        var e = engine()
+        e.harvest(output: "mysql --pass\u{1b}[5;20Hword hunterword next\n")
+        XCTAssertEqual(texts(e, "hun"), [])
+        XCTAssertEqual(texts(e, "nex"), ["next"])
+    }
+
     func testHarvestRespectsPrivacyFilter() {
         var e = engine()
         e.harvest(output: "build.log secret-aikey\n")   // "secret" excluded by default

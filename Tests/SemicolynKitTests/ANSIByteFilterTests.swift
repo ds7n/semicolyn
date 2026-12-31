@@ -65,6 +65,18 @@ final class ANSIByteFilterTests: XCTestCase {
         XCTAssertNotEqual(f, ANSIByteFilter())
     }
 
+    func testJumpMarkerReplacesOnlyCursorMoves() {
+        var f = ANSIByteFilter()
+        // Position, forward, column, row, repeat, restore cursor.
+        XCTAssertEqual(f.filter(b("a\u{1b}[2;3Hb\u{1b}[Cc\u{1b}[7Gd\u{1b}[4de\u{1b}[3bf\u{1b}8g"),
+                                jumpMarker: UInt8(ascii: "|")), b("a|b|c|d|e|f|g"))
+        // Color, erase, cursor visibility, save cursor: the text stays contiguous.
+        XCTAssertEqual(f.filter(b("a\u{1b}[1mb\u{1b}[Kc\u{1b}[?25ld\u{1b}[4Xe\u{1b}7f"),
+                                jumpMarker: UInt8(ascii: "|")), b("abcdef"))
+        // Without a marker nothing replaces a move.
+        XCTAssertEqual(f.filter(b("a\u{1b}[2;3Hb")), b("ab"))
+    }
+
     func testEmptyInput() {
         var f = ANSIByteFilter()
         XCTAssertEqual(f.filter([]), [])

@@ -21,6 +21,9 @@ public struct PredictorEngine: Sendable {
     /// `InputTokenTracker.credentialFollowsScheme`.
     private var harvestCredentialPending = false
     private var harvestPartial: [UInt8] = []
+    /// The cursor jumped next to or inside the token being read, so it may be only pieces
+    /// of the word on screen.
+    private var harvestBroken = false
     /// Exclusion rules: applied at write time by `record` and `harvest`, and
     /// re-applied at read time by every suggestion query as a safety net.
     public var filter: TokenFilter
@@ -269,6 +272,11 @@ public struct PredictorEngine: Sendable {
     /// screen-word shaped (``isScreenWordShaped(_:)``), passes the privacy
     /// `filter`, and is not the value of a secret flag. Rejected tokens are
     /// harvested nowhere.
+    ///
+    /// A token the cursor jumped next to or inside is rejected too: Mosh repaints only the
+    /// cells that changed and jumps over the rest, so `checkpointer` can arrive as
+    /// `ch`, jump, `ckpoint`, jump, `r`. Its pieces still join for the secret checks, so
+    /// a jump never lets a secret value through.
     public mutating func harvest(output: String) {
         harvest(HarvestChunk(bytes: Array(output.utf8), droppedBefore: false))
     }
@@ -284,18 +292,19 @@ public struct PredictorEngine: Sendable {
         // pause never joins the output after it.
         if learningPaused { resetHarvestContext(); return }
         if chunk.droppedBefore { resetHarvestContext() }
-        var clean = harvestFilter.filter(chunk.bytes)
+        var clean = harvestFilter.filter(chunk.bytes, jumpMarker: Self.harvestJump)
         if chunk.droppedBefore {
             let start = clean.firstIndex(where: Self.isHarvestDelimiter) ?? clean.endIndex
             clean.removeSubrange(clean.startIndex..<start)
         }
-        let bytes = harvestPartial + clean
-        harvestPartial = []
-        var tokens: [[UInt8]] = []
-        var current: [UInt8] = []
-        for b in bytes {
+        var tokens: [(bytes: [UInt8], broken: Bool)] = []
+        var current = harvestPartial
+        for b in clean {
             if Self.isHarvestDelimiter(b) {
-                if !current.isEmpty { tokens.append(current); current = [] }
+                if !current.isEmpty { tokens.append((current, harvestBroken)); current = [] }
+                harvestBroken = false
+            } else if b == Self.harvestJump {
+                harvestBroken = true
             } else {
                 current.append(b)
             }
@@ -304,7 +313,7 @@ public struct PredictorEngine: Sendable {
         // can never be shape-valid, so only a prefix is kept (bounded memory).
         harvestPartial = Array(current.prefix(65))
         var kept: [String] = []
-        for raw in tokens {
+        for (raw, broken) in tokens {
             let token = String(decoding: raw, as: UTF8.self)
             let credentialPending = harvestCredentialPending
             harvestCredentialPending = false
@@ -317,11 +326,15 @@ public struct PredictorEngine: Sendable {
                 harvestCredentialPending = isAuthScheme(token) && (previous.map(isSecretHeaderToken) ?? false)
                 continue
             }
-            guard isScreenWordShaped(token), !filter.excludes(token) else { continue }
+            guard !broken, isScreenWordShaped(token), !filter.excludes(token) else { continue }
             kept.append(token)
         }
         self.output.harvest(kept)
     }
+
+    /// Stands for a cursor jump in the filtered output. NUL prints nothing, so a real one
+    /// in the output only costs the token it touches.
+    private static let harvestJump: UInt8 = 0
 
     /// Whitespace that ends a harvested token: space, tab, LF, CR.
     private static func isHarvestDelimiter(_ b: UInt8) -> Bool {
@@ -333,6 +346,7 @@ public struct PredictorEngine: Sendable {
         harvestPrevious = nil
         harvestCredentialPending = false
         harvestPartial = []
+        harvestBroken = false
     }
 
     /// Drop harvested output tokens, for a context change (host switch, incognito).
