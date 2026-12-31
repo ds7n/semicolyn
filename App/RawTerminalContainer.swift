@@ -27,10 +27,8 @@ final class RawTerminalContainer: UIView {
     let terminal: PaneTerminalView
     /// The SwiftUI coordinator, retained weakly.
     weak var coordinator: TerminalScreen.Coordinator?
-    /// The child height last applied via `bottomConstraint`, so we only mutate the constant (which
-    /// triggers a layout pass) when it actually changes, avoiding a layout feedback loop. Also the
-    /// LAST-KNOWN-GOOD height: when a layout pass cannot trust the window-space geometry (the keybar
-    /// accessory is mid-animation / not yet reachable), we HOLD this value rather than fall back to
+    /// The LAST-KNOWN-GOOD child height: when a layout pass cannot trust the window-space geometry
+    /// (the keybar accessory is mid-animation / not yet reachable), we HOLD this value rather than fall back to
     /// filling `bounds` (which hides rows in the keybar-included regime). `-1` = never set yet.
     private var lastChildHeight: CGFloat = -1
     /// The child's bottom pin, whose `constant` is driven so the child's bottom edge lands exactly
@@ -52,7 +50,18 @@ final class RawTerminalContainer: UIView {
             terminal.topAnchor.constraint(equalTo: topAnchor),
             bottomConstraint,
         ])
+        // The keybar lives in the keyboard's own window, so its final position after an animation
+        // does not trigger a layout pass here, and a pass during the animation can read a position
+        // that is plausible but not final. Measure once more when the keyboard has settled.
+        for name in [UIResponder.keyboardDidShowNotification,
+                     UIResponder.keyboardDidChangeFrameNotification,
+                     UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled),
+                                                   name: name, object: nil)
+        }
     }
+
+    @objc private func keyboardSettled() { setNeedsLayout() }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -94,12 +103,17 @@ final class RawTerminalContainer: UIView {
             return nil                                                // no trusted value yet -> leave as-is
         }()
         var applied = false
-        if let targetHeight, abs(targetHeight - lastChildHeight) > 0.5 {
+        if let targetHeight {
             lastChildHeight = targetHeight
-            // The child is pinned top to the container top; its bottom constraint lifts it so its
-            // height equals targetHeight: constant = -(bounds.height - targetHeight).
-            bottomConstraint.constant = -(bounds.height - targetHeight)
-            applied = true
+            // Compare the CONSTANT, not the target height: `bounds` can change while the target
+            // stays the same, and the old constant would then leave a gap above the keybar. Only
+            // mutate it on a real change, so this cannot become a layout feedback loop.
+            let constant = CGFloat(rawTerminalBottomConstant(childHeight: Double(targetHeight),
+                                                             containerHeight: Double(bounds.height)))
+            if abs(constant - bottomConstraint.constant) > 0.5 {
+                bottomConstraint.constant = constant
+                applied = true
+            }
         }
 
         // Bidirectional runtime invariant tripwire (device forensics guardrail): the child's bottom
