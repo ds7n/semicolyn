@@ -77,6 +77,34 @@ final class ANSIByteFilterTests: XCTestCase {
         XCTAssertEqual(f.filter(b("a\u{1b}[2;3Hb")), b("ab"))
     }
 
+    func testJumpMarkerForPrivateModesThatMoveTheCursor() {
+        let bar = UInt8(ascii: "|")
+        for mode in ["3", "6", "47", "1047", "1048", "1049", "25;1049", "1049;25"] {
+            for final in ["h", "l"] {
+                var f = ANSIByteFilter()
+                XCTAssertEqual(f.filter(b("a\u{1b}[?\(mode)\(final)b"), jumpMarker: bar), b("a|b"), mode + final)
+            }
+        }
+        // Visibility, bracketed paste, near misses, and the same number without `?`.
+        for seq in ["?25l", "?25h", "?2004h", "?12l", "?104l", "?10490l", "?1;2004h", "6l", "4h"] {
+            var f = ANSIByteFilter()
+            XCTAssertEqual(f.filter(b("a\u{1b}[\(seq)b"), jumpMarker: bar), b("ab"), seq)
+        }
+    }
+
+    func testPrivateModeSplitAcrossChunksStillMarksTheJump() {
+        var f = ANSIByteFilter()
+        XCTAssertEqual(f.filter(b("a\u{1b}[?10"), jumpMarker: UInt8(ascii: "|")), b("a"))
+        XCTAssertEqual(f.filter(b("49lb"), jumpMarker: UInt8(ascii: "|")), b("|b"))
+        XCTAssertEqual(f, ANSIByteFilter())
+    }
+
+    func testJumpMarkerForLineInsertDeleteAndScroll() {
+        var f = ANSIByteFilter()
+        XCTAssertEqual(f.filter(b("a\u{1b}[Lb\u{1b}[2Mc\u{1b}[Sd\u{1b}[Te"),
+                                jumpMarker: UInt8(ascii: "|")), b("a|b|c|d|e"))
+    }
+
     func testEmptyInput() {
         var f = ANSIByteFilter()
         XCTAssertEqual(f.filter([]), [])

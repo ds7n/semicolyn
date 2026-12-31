@@ -57,6 +57,15 @@ final class PredictorEngineTests: XCTestCase {
         XCTAssertEqual(texts(e, "ome"), ["omega"])
     }
 
+    /// Leaving a full-screen program restores the cursor, so text from the two screens is
+    /// not one word; hiding the cursor in the middle of a word does not split it.
+    func testHarvestDropsAWordJoinedAcrossAScreenSwitch() {
+        var e = engine()
+        e.harvest(output: "alpha\u{1b}[?1049lomega whole\u{1b}[?25lword\n")
+        XCTAssertEqual(texts(e, "alp"), [])
+        XCTAssertEqual(texts(e, "who"), ["wholeword"])
+    }
+
     /// The jump and the rest of the word can arrive in different chunks, and an ended word
     /// does not taint the next chunk.
     func testHarvestRemembersACursorJumpAcrossChunks() {
