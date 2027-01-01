@@ -65,6 +65,46 @@ final class ANSIByteFilterTests: XCTestCase {
         XCTAssertNotEqual(f, ANSIByteFilter())
     }
 
+    func testJumpMarkerReplacesOnlyCursorMoves() {
+        var f = ANSIByteFilter()
+        // Position, forward, column, row, repeat, restore cursor.
+        XCTAssertEqual(f.filter(b("a\u{1b}[2;3Hb\u{1b}[Cc\u{1b}[7Gd\u{1b}[4de\u{1b}[3bf\u{1b}8g"),
+                                jumpMarker: UInt8(ascii: "|")), b("a|b|c|d|e|f|g"))
+        // Color, erase, cursor visibility, save cursor: the text stays contiguous.
+        XCTAssertEqual(f.filter(b("a\u{1b}[1mb\u{1b}[Kc\u{1b}[?25ld\u{1b}[4Xe\u{1b}7f"),
+                                jumpMarker: UInt8(ascii: "|")), b("abcdef"))
+        // Without a marker nothing replaces a move.
+        XCTAssertEqual(f.filter(b("a\u{1b}[2;3Hb")), b("ab"))
+    }
+
+    func testJumpMarkerForPrivateModesThatMoveTheCursor() {
+        let bar = UInt8(ascii: "|")
+        for mode in ["3", "6", "47", "1047", "1048", "1049", "25;1049", "1049;25"] {
+            for final in ["h", "l"] {
+                var f = ANSIByteFilter()
+                XCTAssertEqual(f.filter(b("a\u{1b}[?\(mode)\(final)b"), jumpMarker: bar), b("a|b"), mode + final)
+            }
+        }
+        // Visibility, bracketed paste, near misses, and the same number without `?`.
+        for seq in ["?25l", "?25h", "?2004h", "?12l", "?104l", "?10490l", "?1;2004h", "6l", "4h"] {
+            var f = ANSIByteFilter()
+            XCTAssertEqual(f.filter(b("a\u{1b}[\(seq)b"), jumpMarker: bar), b("ab"), seq)
+        }
+    }
+
+    func testPrivateModeSplitAcrossChunksStillMarksTheJump() {
+        var f = ANSIByteFilter()
+        XCTAssertEqual(f.filter(b("a\u{1b}[?10"), jumpMarker: UInt8(ascii: "|")), b("a"))
+        XCTAssertEqual(f.filter(b("49lb"), jumpMarker: UInt8(ascii: "|")), b("|b"))
+        XCTAssertEqual(f, ANSIByteFilter())
+    }
+
+    func testJumpMarkerForLineInsertDeleteAndScroll() {
+        var f = ANSIByteFilter()
+        XCTAssertEqual(f.filter(b("a\u{1b}[Lb\u{1b}[2Mc\u{1b}[Sd\u{1b}[Te"),
+                                jumpMarker: UInt8(ascii: "|")), b("a|b|c|d|e"))
+    }
+
     func testEmptyInput() {
         var f = ANSIByteFilter()
         XCTAssertEqual(f.filter([]), [])
