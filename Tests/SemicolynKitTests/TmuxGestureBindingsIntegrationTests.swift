@@ -406,6 +406,28 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "|\(first[0].pid)|")
     }
 
+    /// A second client attaches after the light list was already right for the first. The app
+    /// syncs again on a tmux title, so by then the new client must be recorded, and the
+    /// update must add it.
+    func testTmuxTitleComesAfterANewClientIsRecorded() throws {
+        let token = "ab12cd34"
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", clientToken: token))
+        try waitUntil("first recorded") { try self.clients(token).own.count == 1 }
+        try control([try lightModeCommand(token, isLight: true)])
+        XCTAssertEqual(tmuxLightModeUpdate(try clients(token), isLight: true), .unchanged)
+
+        try launchSecond(token: token)
+        let title = try inner("#{pane_current_command}")
+        try waitUntil("tmux title on the second terminal") {
+            try self.sh("tmux -L outer display -p -t second '#{pane_title}'") == title
+        }
+        let both = try clients(token)
+        XCTAssertEqual(both.own.count, 2)
+        try control([try lightModeCommand(token, isLight: true)])
+        let light = try sh("tmux show -gv @semicolyn_light")
+        XCTAssertEqual(light, both.own.map(\.pid).sorted().map { "|\($0)|" }.joined())
+    }
+
     /// Another app client on the session, in its own outer terminal.
     private func launchSecond(token: String) throws {
         let launch = plainTmuxLaunchCommand(sessionName: session, clientToken: token)

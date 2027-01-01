@@ -2357,8 +2357,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
 
     /// Tells tmux whether this device shows a light theme (`TmuxLightMode.swift`), for
     /// tmux configs that color their status line by it. Only over a ready control channel:
-    /// it never opens one, and `onReady` runs it again. Asks again a few times while the
-    /// launch has not recorded this device's client yet.
+    /// it never opens one, and `onReady` runs it again, as does every title while light
+    /// (`noteTerminalTitle`). Asks again a few times while no client of this device is known.
     private func syncTmuxLightMode(attempt: Int = 1) {
         queryTmuxClients(label: "lightMode") { [weak self] control, clients in
             guard let self, let isLight = self.terminalIsLight else { return }
@@ -3343,6 +3343,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         titleIsAgent = agent
         titleTrust.noteTitle(title)
         updateLearningPause()
+        // tmux sends its title after the launch recorded this client (`plainTmuxAttach`), so
+        // this catches a client the sync at `onReady` was too early for, also when another
+        // client of this device was already known then. A dark client needs no entry.
+        if terminalIsLight == true { syncTmuxLightMode() }
     }
 
     /// The launch's tmux client ended (`plainTmuxEndedMarker` in the output). Under Mosh
