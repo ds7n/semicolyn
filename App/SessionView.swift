@@ -407,6 +407,11 @@ struct SessionView: View {
                 AppStores.shared.sessionClosed()
             }
         }
+        // tmux hears whether this device is light or dark. Only while active: iOS flips the
+        // appearance back and forth to take both app-switcher pictures in the background.
+        .onChange(of: scenePhase == .active ? theme.terminalIsLight : nil, initial: true) { _, isLight in
+            if let isLight { vm.setTerminalIsLight(isLight) }
+        }
         // Flush learned predictor state when the app backgrounds, so a session
         // that gets backgrounded and killed doesn't lose what it learned (only a
         // clean teardown flushed before). No-op when the predictor is off.

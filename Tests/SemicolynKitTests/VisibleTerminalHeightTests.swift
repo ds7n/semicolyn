@@ -152,24 +152,32 @@ final class VisibleTerminalHeightTests: XCTestCase {
                                             containerHeight: 431, accessoryHeight: 56, isFirstResponder: true))
     }
 
-    // MARK: rawTerminalBottomConstant
+    // MARK: rawTerminalConstrainedHeight
 
-    // Keybar-included bounds (first connect, 499): the child stops 51pt above the container bottom.
-    func testBottomConstantKeybarIncludedBounds() {
-        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 448, containerHeight: 499), -51, accuracy: 1e-9)
+    // Keybar-included bounds (first connect, 499): the child stops at the keybar's top.
+    func testConstrainedHeightKeybarIncludedBounds() {
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 448, containerHeight: 499), 448, accuracy: 1e-9)
     }
-    // The iPad gap (2026-12-31): the container shrinks to the keybar's top while the child height
-    // stays 448. The constant must follow the container to 0; keeping -51 leaves a 51pt gap.
-    func testBottomConstantFollowsContainerWhenChildHeightUnchanged() {
-        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 448, containerHeight: 448), 0, accuracy: 1e-9)
+    // The blanked rows (iPhone, 2026-12-31): the keyboard shows and the container drops from 778 to
+    // 442 while the held height stays 442. The child must be 442 tall on both sides of the jump;
+    // an offset from the bottom (-336) left over from before it gave 106.
+    func testConstrainedHeightUnmovedByContainerJump() {
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 442, containerHeight: 778), 442, accuracy: 1e-9)
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 442, containerHeight: 442), 442, accuracy: 1e-9)
     }
-    // BVA around equality: one point shorter lifts by one; one point taller is clamped to fill.
-    func testBottomConstantBoundaries() {
-        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 447, containerHeight: 448), -1, accuracy: 1e-9)
-        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 449, containerHeight: 448), 0, accuracy: 1e-9)
+    // BVA around equality: shorter is kept; taller is clamped to the container.
+    func testConstrainedHeightBoundaries() {
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 447, containerHeight: 448), 447, accuracy: 1e-9)
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 449, containerHeight: 448), 448, accuracy: 1e-9)
     }
     // A held keyboard-down height (725) in a keyboard-up container (417) fills it, never overflows.
-    func testBottomConstantHeldTallerHeightDoesNotOverflow() {
-        XCTAssertEqual(rawTerminalBottomConstant(childHeight: 725, containerHeight: 417), 0, accuracy: 1e-9)
+    func testConstrainedHeightHeldTallerHeightDoesNotOverflow() {
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: 725, containerHeight: 417), 417, accuracy: 1e-9)
+    }
+    // No trusted height yet: fill. Never negative.
+    func testConstrainedHeightWithoutTrustedHeightFills() {
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: nil, containerHeight: 499), 499, accuracy: 1e-9)
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: nil, containerHeight: 0), 0, accuracy: 1e-9)
+        XCTAssertEqual(rawTerminalConstrainedHeight(childHeight: -5, containerHeight: 499), 0, accuracy: 1e-9)
     }
 }

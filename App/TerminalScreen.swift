@@ -603,6 +603,9 @@ struct TerminalScreen: UIViewRepresentable {
                     }
                 } else if self.resizeDebounce.hasPending {
                     self.scheduleResizeTick()
+                } else if self.resizeDebounce.takeShrankAndReturned() {
+                    let vm = self.vm
+                    MainActor.assumeIsolated { vm?.redrawAfterTransientResize() }
                 }
             }
         }

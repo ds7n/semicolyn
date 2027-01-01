@@ -3,6 +3,20 @@
 import Foundation
 import SemicolynKit
 
+/// This device's name in the tmux options it sets (`TmuxLightMode.swift`): random, made on
+/// first use, and sent only to the tmux servers the user connects to.
+enum TmuxClientToken {
+    private static let key = "semicolyn.tmux.clientToken"
+
+    static var current: String {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: key), isValidTmuxClientToken(saved) { return saved }
+        let token = makeTmuxClientToken()
+        defaults.set(token, forKey: key)
+        return token
+    }
+}
+
 /// Turns gestures on a plain-tmux session (NO `-CC`; tmux draws every pane into the one
 /// terminal) into tmux commands on the control connection (`TmuxControlChannel`): each
 /// gesture is one `TmuxControlRequest` aimed at the tmux session the app attaches to
@@ -28,7 +42,7 @@ final class PlainTmuxController {
     /// (`ConnectionViewModel` sends the launch before the `TerminalView` mounts). Single
     /// source of truth is the Kit builder.
     static func launchCommand(sessionName: String) -> String {
-        plainTmuxLaunchCommand(sessionName: sessionName)
+        plainTmuxLaunchCommand(sessionName: sessionName, clientToken: TmuxClientToken.current)
     }
 
     // MARK: - Gesture entry points

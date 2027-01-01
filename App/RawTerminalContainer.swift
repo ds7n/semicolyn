@@ -5,8 +5,8 @@ import SemicolynKit
 
 /// Plain-UIView leaf for the raw single-terminal path (`TerminalScreen`). The `PaneTerminalView`
 /// (a `UIScrollView`) is an Auto-Layout-pinned SUBVIEW; this container is what SwiftUI sizes. The
-/// child is pinned to the container's own leading/trailing/top edges, and its bottom-constraint
-/// constant is driven each layout pass so the child's bottom edge lands exactly at the keybar's
+/// child is pinned to the container's own leading/trailing/top edges, and its height
+/// constraint is driven each layout pass so the child's bottom edge lands exactly at the keybar's
 /// top, derived from WINDOW-SPACE geometry (the keybar accessory's real top in window space minus
 /// this container's top in window space, `rawTerminalChildHeight`).
 ///
@@ -31,24 +31,25 @@ final class RawTerminalContainer: UIView {
     /// (the keybar accessory is mid-animation / not yet reachable), we HOLD this value rather than fall back to
     /// filling `bounds` (which hides rows in the keybar-included regime). `-1` = never set yet.
     private var lastChildHeight: CGFloat = -1
-    /// The child's bottom pin, whose `constant` is driven so the child's bottom edge lands exactly
-    /// at the keybar's top (from window-space geometry), lifting it above the keybar band.
-    private var bottomConstraint: NSLayoutConstraint!
+    /// The child's height, driven so its bottom edge lands exactly at the keybar's top (from
+    /// window-space geometry). Independent of this container's own height, which jumps when the
+    /// keyboard shows or hides (`rawTerminalConstrainedHeight`).
+    private var heightConstraint: NSLayoutConstraint!
 
     init(terminal: PaneTerminalView) {
         self.terminal = terminal
         super.init(frame: .zero)
         terminal.translatesAutoresizingMaskIntoConstraints = false
         addSubview(terminal)
-        // Pin the child to self's own edges (NOT safeAreaLayoutGuide): the bottom constraint's
-        // constant is driven from window-space keybar geometry in layoutSubviews, so the child's
-        // bottom edge lands exactly at the keybar's top in every state.
-        bottomConstraint = terminal.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 0)
+        // Pin the child to self's own edges (NOT safeAreaLayoutGuide): its height is driven from
+        // window-space keybar geometry in layoutSubviews, so the child's bottom edge lands
+        // exactly at the keybar's top in every state.
+        heightConstraint = terminal.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
             terminal.trailingAnchor.constraint(equalTo: trailingAnchor),
             terminal.topAnchor.constraint(equalTo: topAnchor),
-            bottomConstraint,
+            heightConstraint,
         ])
         // The keybar lives in the keyboard's own window, so its final position after an animation
         // does not trigger a layout pass here, and a pass during the animation can read a position
@@ -67,6 +68,9 @@ final class RawTerminalContainer: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override func layoutSubviews() {
+        // Before any height was worked out the child fills the container, so its first layout
+        // is at a real size.
+        if lastChildHeight < 0 { heightConstraint.constant = bounds.height }
         super.layoutSubviews()
         // Derive the child height from WINDOW-SPACE keybar geometry, NOT from `bounds` (which is
         // ambiguous: sometimes it already excludes the keybar band, sometimes it includes it, and
@@ -103,17 +107,13 @@ final class RawTerminalContainer: UIView {
             return nil                                                // no trusted value yet -> leave as-is
         }()
         var applied = false
-        if let targetHeight {
-            lastChildHeight = targetHeight
-            // Compare the CONSTANT, not the target height: `bounds` can change while the target
-            // stays the same, and the old constant would then leave a gap above the keybar. Only
-            // mutate it on a real change, so this cannot become a layout feedback loop.
-            let constant = CGFloat(rawTerminalBottomConstant(childHeight: Double(targetHeight),
-                                                             containerHeight: Double(bounds.height)))
-            if abs(constant - bottomConstraint.constant) > 0.5 {
-                bottomConstraint.constant = constant
-                applied = true
-            }
+        if let targetHeight { lastChildHeight = targetHeight }
+        let height = CGFloat(rawTerminalConstrainedHeight(childHeight: targetHeight.map { Double($0) },
+                                                          containerHeight: Double(bounds.height)))
+        // Only mutate it on a real change, so this cannot become a layout feedback loop.
+        if abs(height - heightConstraint.constant) > 0.5 {
+            heightConstraint.constant = height
+            applied = true
         }
 
         // Bidirectional runtime invariant tripwire (device forensics guardrail): the child's bottom

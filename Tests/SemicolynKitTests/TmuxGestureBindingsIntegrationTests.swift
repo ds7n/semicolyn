@@ -337,6 +337,67 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         try sh("tmux -L outer display -p -t outer '#{pane_title}'")
     }
 
+    // MARK: - Light mode per client
+
+    /// Two clients on one session, the app's and a desktop's, and a status line that is
+    /// light for clients in `@semicolyn_light`: the app's launch records its own client, its
+    /// update turns only its own status line light, and back, with no reconnect.
+    func testLightModeChangesOnlyTheAppsStatusLine() throws {
+        let token = "ab12cd34"
+        try sh("tmux -f /dev/null new-session -d -s semicolyn")
+        try sh("tmux set -g status-left " + shellQuoted(
+            "#{?#{m:*|#{client_pid}|*,#{@semicolyn_light}},LIGHTBAR,DARKBAR}"))
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", clientToken: token))
+        try sh("tmux -L outer new-session -d -s desk -x 100 -y 30 " + shellQuoted("env -u TMUX tmux attach -t =semicolyn"))
+        try waitUntil("desktop client attached") {
+            try self.sh("tmux list-clients -F '#{session_name}'") == "semicolyn\nsemicolyn"
+        }
+        try waitUntil("both start dark") { try self.bars() == ["DARKBAR", "DARKBAR"] }
+
+        XCTAssertEqual(tmuxLightModeUpdate(try clients(token), isLight: false), .unchanged)
+        try control([try lightModeCommand(token, isLight: true)])
+        try waitUntil("only the app is light") { try self.bars() == ["LIGHTBAR", "DARKBAR"] }
+        XCTAssertEqual(tmuxLightModeUpdate(try clients(token), isLight: true), .unchanged)
+
+        try control([try lightModeCommand(token, isLight: false)])
+        try waitUntil("the app is dark again") { try self.bars() == ["DARKBAR", "DARKBAR"] }
+        XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "")
+    }
+
+    /// The direct launch creates the session and records its client too, and the redraw
+    /// command built from that client's name is one tmux accepts.
+    func testDirectLaunchRecordsTheClientAndItCanBeRedrawn() throws {
+        let token = "zz99yy88"
+        try launchInner(launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma", clientToken: token))
+        try waitUntil("client recorded") { try self.clients(token).own != nil }
+        let own = try XCTUnwrap(try clients(token).own)
+        XCTAssertEqual(try sh("tmux list-clients -F '#{client_pid} #{client_name}'"), "\(own.pid) \(own.name)")
+        let out = try control([try XCTUnwrap(tmuxRedrawCommand(clientName: own.name))])
+        XCTAssertFalse(out.contains("%error"), out)
+    }
+
+    /// The server's clients, asked through a real control client as the app does.
+    private func clients(_ token: String) throws -> TmuxClients {
+        let out = try control([try XCTUnwrap(tmuxClientListQuery(token: token))])
+        return parseTmuxClients(out.split(separator: "\n").map(String.init), session: session)
+    }
+
+    private func lightModeCommand(_ token: String, isLight: Bool) throws -> String {
+        guard case .send(let command) = tmuxLightModeUpdate(try clients(token), isLight: isLight) else {
+            XCTFail("no update for isLight=\(isLight)")
+            return "display-message -p none"
+        }
+        return command
+    }
+
+    /// What the app's and the desktop's status lines show.
+    private func bars() throws -> [String] {
+        try ["outer", "desk"].map { name in
+            let screen = try self.sh("tmux -L outer capture-pane -p -t " + name)
+            return ["LIGHTBAR", "DARKBAR"].filter(screen.contains).joined(separator: "+")
+        }
+    }
+
     // MARK: - Direct launch (mosh-server session command)
 
     /// The direct variant (run as mosh-server's command, no interactive shell) attaches
