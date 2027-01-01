@@ -2406,11 +2406,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             return
         }
         let asked = queryTmuxClients(label: "redraw") { control, clients in
-            guard let command = clients.own.flatMap({ tmuxRedrawCommand(clientName: $0.name) }) else {
+            // With the session open twice, which client is this screen's is not known:
+            // redraw both.
+            let commands = clients.own.compactMap { tmuxRedrawCommand(clientName: $0.name) }
+            guard !commands.isEmpty else {
                 DebugLog.shared.log(.tmux, "sizing:transient shrink → no redraw, tmux client unknown")
                 return
             }
-            control.perform(TmuxControlRequest(label: "redrawClient") { _ in [command] })
+            control.perform(TmuxControlRequest(label: "redrawClient") { _ in commands })
         }
         DebugLog.shared.log(.tmux, "sizing:transient shrink → redraw via tmux asked=\(asked)")
     }

@@ -6,9 +6,13 @@
 // session. The app only sets user options (`@...`), which do nothing by themselves:
 //
 // - `@semicolyn_client_<token>` on the session, set by the launch (`plainTmuxAttach`):
-//   the process id of this device's tmux client.
-// - `@semicolyn_light`, global: the process ids of every client now in light mode,
-//   `|12|34|`, or empty.
+//   the process ids of this device's latest tmux clients on it, `|12||34|`. More than one
+//   is live when the app has the same session open twice.
+// - `@semicolyn_light`, global: the process ids of every client now in light mode, in the
+//   same form, or empty.
+//
+// Several devices and connections write these at once, so each write is an edit that tmux
+// makes itself to the value of that moment (`set -F`), never a list put together here.
 //
 // A process id, not the client's tty: a tty name is soon given to another client, so an
 // entry left by a dropped connection could turn a desktop light.
@@ -27,7 +31,7 @@ public func makeTmuxClientToken() -> String {
     return String((0..<8).map { _ in alphabet[Int.random(in: 0..<alphabet.count)] })
 }
 
-/// The session option holding the process id of `token`'s client. Nil for a bad token.
+/// The session option holding the process ids of `token`'s clients. Nil for a bad token.
 public func tmuxClientOption(token: String) -> String? {
     isValidTmuxClientToken(token) ? "@semicolyn_client_" + token : nil
 }
@@ -41,9 +45,9 @@ public func tmuxClientListQuery(token: String) -> String? {
 
 /// The server's clients as one `tmuxClientListQuery` reply described them.
 public struct TmuxClients: Equatable, Sendable {
-    /// This device's client on the session asked about; nil when it is not attached (yet)
-    /// or was attached by a launch that did not record it.
-    public let own: Own?
+    /// This device's clients on the session asked about; empty when none is attached (yet)
+    /// or a launch did not record it.
+    public let own: [Own]
     /// Process ids of all clients.
     public let live: Set<Int>
     /// `@semicolyn_light` as it stands.
@@ -57,7 +61,7 @@ public struct TmuxClients: Equatable, Sendable {
 
 /// Parses a `tmuxClientListQuery` reply. Malformed lines are skipped.
 public func parseTmuxClients(_ lines: [String], session: String) -> TmuxClients {
-    var own: TmuxClients.Own?
+    var own: [TmuxClients.Own] = []
     var live: Set<Int> = []
     var light = ""
     for line in lines {
@@ -65,30 +69,42 @@ public func parseTmuxClients(_ lines: [String], session: String) -> TmuxClients 
         guard f.count == 5, let pid = tmuxPID(f[0]) else { continue }
         live.insert(pid)
         light = f[3]
-        if f[4] == session, tmuxPID(f[2]) == pid { own = .init(pid: pid, name: f[1]) }
+        if f[4] == session, f[2].contains("|\(pid)|") { own.append(.init(pid: pid, name: f[1])) }
     }
     return TmuxClients(own: own, live: live, lightOption: light)
 }
 
 /// What to send so that tmux has this device's mode right.
 public enum TmuxLightModeUpdate: Equatable, Sendable {
-    /// This device's client is not known; ask again shortly.
+    /// No client of this device is known; ask again shortly.
     case clientUnknown
     /// The option is already right.
     case unchanged
     case send(command: String)
 }
 
-/// Adds or removes this device in `@semicolyn_light`, keeping other devices' entries and
-/// dropping those of clients that are gone.
+/// The launch's `set -F` value that adds the client it attached to `option`. Keeps the last
+/// 40 characters, at least three earlier clients, so reconnects do not grow it forever. An
+/// entry cut in half has lost its first bar and matches no client.
+func tmuxRecordClientValue(option: String) -> String {
+    "#{=-40:\(option)}|#{client_pid}|"
+}
+
+/// Adds or removes this device's clients in `@semicolyn_light` and drops the clients that
+/// are gone. The command names only those, and tmux applies it to the list as it is then,
+/// so a change another device made since `clients` was read survives.
 public func tmuxLightModeUpdate(_ clients: TmuxClients, isLight: Bool) -> TmuxLightModeUpdate {
-    guard let own = clients.own else { return .clientUnknown }
-    var pids = Set(clients.lightOption.split(separator: "|").compactMap { tmuxPID(String($0)) })
-        .intersection(clients.live)
-    if isLight { pids.insert(own.pid) } else { pids.remove(own.pid) }
-    let value = pids.isEmpty ? "" : "|" + pids.sorted().map(String.init).joined(separator: "|") + "|"
-    guard value != clients.lightOption else { return .unchanged }
-    return .send(command: #"set-option -g \#(tmuxLightClientsOption) "\#(value)""#)
+    guard !clients.own.isEmpty else { return .clientUnknown }
+    let own = clients.own.map(\.pid).sorted()
+    let gone = Set(clients.lightOption.split(separator: "|").compactMap { tmuxPID(String($0)) })
+        .subtracting(clients.live)
+    let ownIsRight = own.allSatisfy { clients.lightOption.contains("|\($0)|") == isLight }
+    guard !ownIsRight || !gone.isEmpty else { return .unchanged }
+    // Own entries are always taken out first, so adding them twice leaves one of each.
+    let removed = (own + gone.sorted()).map(String.init).joined(separator: "|")
+    let added = isLight ? own.map { "|\($0)|" }.joined() : ""
+    let option = tmuxLightClientsOption
+    return .send(command: "set-option -gF \(option) \"#{s/[|](\(removed))[|]//:\(option)}\(added)\"")
 }
 
 /// Redraws the whole screen of one client. Nil for a name that is not a plain tty path.

@@ -84,7 +84,7 @@ public let maxTypedTmuxLaunchBytes = 1023
 /// Wrapped in `sh -c '...'` so it behaves the same under any login shell (bash/zsh/fish).
 /// SSH runs it as the exec command; Mosh's fallback path TYPES it into an interactive
 /// shell, whose line is capped at 1024 bytes (MAX_CANON): it always fits, with room to
-/// spare (the longest name comes to under 300 bytes; pinned by a test). Every tmux client
+/// spare (the longest name comes to under 400 bytes; the cap is pinned by a test). Every tmux client
 /// spawn delays the first paint, so it starts one. It:
 /// 1. prints `plainTmuxLaunchSentinel`;
 /// 2. if tmux is not on `PATH`, `exec tmux` so the shell prints ONE `tmux: not found`
@@ -114,12 +114,12 @@ public func plainTmuxLaunchCommand(sessionName: String, clientToken: String? = n
 /// for the learning pause (privacy P-M6). Session options, so a desktop attached to `$S`
 /// gets the same titles. The user's `window-size` is left alone. Contains no single quote;
 /// `$S` is left unquoted (letters, digits, `-`, `_`).
-/// With a valid `clientToken` the chain also records the process id of the client it just
-/// attached, in that token's own session option.
+/// With a valid `clientToken` the chain also adds the process id of the client it just
+/// attached to that token's own session option.
 private func plainTmuxAttach(clientToken: String?) -> String {
     let base = #"tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "\#(tmuxTitlesFormat)""#
     guard let option = clientToken.flatMap(tmuxClientOption(token:)) else { return base }
-    return base + ##" \; set -F -t =$S: \##(option) "#{client_pid}""##
+    return base + ##" \; set -F -t =$S: \##(option) "\##(tmuxRecordClientValue(option: option))""##
 }
 
 /// The DIRECT launch: the same tmux launch, run by mosh-server as its session command

@@ -364,13 +364,61 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "")
     }
 
+    /// Two devices that both read the clients before either one writes: neither loses the
+    /// other's change, turning light or dark.
+    func testUpdatesFromTwoDevicesAtOnceKeepBoth() throws {
+        let (phone, pad) = ("ab12cd34", "zz99yy88")
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", clientToken: phone))
+        try launchSecond(token: pad)
+        try waitUntil("both recorded") {
+            try self.clients(phone).own.count == 1 && self.clients(pad).own.count == 1
+        }
+        let phonePID = try XCTUnwrap(try clients(phone).own.first).pid
+        let padPID = try XCTUnwrap(try clients(pad).own.first).pid
+        XCTAssertNotEqual(phonePID, padPID)
+
+        let light = try [phone, pad].map { try self.lightModeCommand($0, isLight: true) }
+        for command in light { try control([command]) }
+        XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "|\(phonePID)||\(padPID)|")
+
+        let dark = try [phone, pad].map { try self.lightModeCommand($0, isLight: false) }
+        try control([dark[0]])
+        XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "|\(padPID)|")
+        try control([dark[1]])
+        XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "")
+    }
+
+    /// The app has the same session open twice: both clients follow the theme, and once the
+    /// second is gone the first is still known and its leftover entry is dropped.
+    func testFirstClientIsStillKnownAfterASecondFromTheSameDeviceEnds() throws {
+        let token = "ab12cd34"
+        try launchInner(launch: plainTmuxLaunchCommand(sessionName: "semicolyn", clientToken: token))
+        try waitUntil("first recorded") { try self.clients(token).own.count == 1 }
+        let first = try clients(token).own
+        try launchSecond(token: token)
+        try waitUntil("second recorded") { try self.clients(token).own.count == 2 }
+        try control([try lightModeCommand(token, isLight: true)])
+        XCTAssertEqual(tmuxLightModeUpdate(try clients(token), isLight: true), .unchanged)
+
+        try sh("tmux -L outer kill-session -t second")
+        try waitUntil("only the first is left") { try self.clients(token).own == first }
+        try control([try lightModeCommand(token, isLight: true)])
+        XCTAssertEqual(try sh("tmux show -gv @semicolyn_light"), "|\(first[0].pid)|")
+    }
+
+    /// Another app client on the session, in its own outer terminal.
+    private func launchSecond(token: String) throws {
+        let launch = plainTmuxLaunchCommand(sessionName: session, clientToken: token)
+        try sh("tmux -L outer new-session -d -s second -x 100 -y 30 " + shellQuoted("env -u TMUX " + launch))
+    }
+
     /// The direct launch creates the session and records its client too, and the redraw
     /// command built from that client's name is one tmux accepts.
     func testDirectLaunchRecordsTheClientAndItCanBeRedrawn() throws {
         let token = "zz99yy88"
         try launchInner(launch: plainTmuxDirectLaunchCommand(sessionName: "semicolyn", nonce: "Xy7Qk2Ma", clientToken: token))
-        try waitUntil("client recorded") { try self.clients(token).own != nil }
-        let own = try XCTUnwrap(try clients(token).own)
+        try waitUntil("client recorded") { try self.clients(token).own.count == 1 }
+        let own = try XCTUnwrap(try clients(token).own.first)
         XCTAssertEqual(try sh("tmux list-clients -F '#{client_pid} #{client_name}'"), "\(own.pid) \(own.name)")
         let out = try control([try XCTUnwrap(tmuxRedrawCommand(clientName: own.name))])
         XCTAssertFalse(out.contains("%error"), out)
