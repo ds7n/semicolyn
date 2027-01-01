@@ -30,6 +30,9 @@ by macOS CI, which also archives, signs and uploads each TestFlight build.
   by swipes, taps, long-presses and hardware-keyboard shortcuts through private
   key bindings (your own tmux keys stay untouched), with a raw-shell fallback
   when tmux is missing or turned off.
+  While the app shows a light theme it lists its tmux client in the
+  `@semicolyn_light` option, so a config shared with a dark desktop can pick
+  colors per client: `#{?#{m:*|#{client_pid}|*,#{@semicolyn_light}},light,dark}`.
 - **On-device predictor**, learns your command vocabulary with Count-Min Sketch
   + Bloom filters (a lossy frequency fingerprint, never recoverable text),
   ranks it with bundled English and command dictionaries, and harvests just-seen

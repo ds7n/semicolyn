@@ -26,6 +26,10 @@ public struct ResizeDebounce: Equatable, Sendable {
     /// `Int?`s rather than a tuple so `Equatable` still synthesizes.
     private var lastEmittedCols: Int?
     private var lastEmittedRows: Int?
+    /// The burst in progress had fewer rows or columns than the last emitted size.
+    private var burstShrank = false
+    /// Set when such a burst ended back on the last emitted size (`takeShrankAndReturned`).
+    private var shrankAndReturned = false
 
     public init() {}
 
@@ -43,6 +47,7 @@ public struct ResizeDebounce: Equatable, Sendable {
         let base = lastChange == nil ? Self.quiet : pendingQuiet
         pendingQuiet = windowResizing ? max(base, Self.liveResizeQuiet) : base
         pendingCols = cols; pendingRows = rows; lastChange = now
+        if let c = lastEmittedCols, let r = lastEmittedRows, cols < c || rows < r { burstShrank = true }
     }
 
     /// If a pending size has been quiet for the burst's window AND differs from the last
@@ -54,10 +59,25 @@ public struct ResizeDebounce: Equatable, Sendable {
         guard let lc = lastChange, let c = pendingCols, let r = pendingRows else { return nil }
         guard now.timeIntervalSince(lc) >= max(quiet, pendingQuiet) else { return nil }
         pendingCols = nil; pendingRows = nil; lastChange = nil; pendingQuiet = Self.quiet
+        let shrank = burstShrank
+        burstShrank = false
         // Suppress a no-op resize: nothing changed since the last emit, so don't nudge tmux.
-        if lastEmittedCols == c, lastEmittedRows == r { return nil }
+        if lastEmittedCols == c, lastEmittedRows == r {
+            if shrank { shrankAndReturned = true }
+            return nil
+        }
         lastEmittedCols = c; lastEmittedRows = r
         return (c, r)
+    }
+
+    /// True once after a burst that shrank the grid and ended back on the size the server
+    /// already has. The terminal drops the rows below the cursor when it shrinks and adds
+    /// blank ones when it grows back, and the server, told of no resize, never repaints
+    /// them (2026-12-31): the caller must ask for a redraw. A burst that only grew loses
+    /// nothing, so it does not count; redrawing on each one would flicker.
+    public mutating func takeShrankAndReturned() -> Bool {
+        defer { shrankAndReturned = false }
+        return shrankAndReturned
     }
 }
 

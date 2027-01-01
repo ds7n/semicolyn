@@ -418,6 +418,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// connection under it (the bootstrap / SSH session's, or a fresh one on resume).
     private var tmuxControl: TmuxControlChannel?
     private var tmuxControlConnection: Connection?
+    /// Whether the terminal shows a light theme; nil until the session view says.
+    private var terminalIsLight: Bool?
     /// Reconnect backoff, attempt cap and give-up for the control channel
     /// (`tmuxControlLost`, `restartTmuxControl`).
     private var tmuxControlRestart = TmuxControlRestartPolicy()
@@ -2339,9 +2341,81 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
             self?.showNotice("Reconnecting to tmux. Try that again in a moment.")
         }
         control.onClosed = { [weak self] loss in self?.tmuxControlLost(loss) }
-        control.onReady = { [weak self] in self?.tmuxControlRestart.noteReady() }
+        control.onReady = { [weak self] in
+            self?.tmuxControlRestart.noteReady()
+            self?.syncTmuxLightMode()
+        }
         tmuxControl = control
         return control
+    }
+
+    /// The terminal's theme turned light or dark (or the session came on screen).
+    func setTerminalIsLight(_ isLight: Bool) {
+        terminalIsLight = isLight
+        syncTmuxLightMode()
+    }
+
+    /// Tells tmux whether this device shows a light theme (`TmuxLightMode.swift`), for
+    /// tmux configs that color their status line by it. Only over a ready control channel:
+    /// it never opens one, and `onReady` runs it again, as does every title while light
+    /// (`noteTerminalTitle`). Asks again a few times while no client of this device is known.
+    private func syncTmuxLightMode(attempt: Int = 1) {
+        queryTmuxClients(label: "lightMode") { [weak self] control, clients in
+            guard let self, let isLight = self.terminalIsLight else { return }
+            let update = tmuxLightModeUpdate(clients, isLight: isLight)
+            DebugLog.shared.log(.tmux, decisionLine(
+                "ctl:lightMode", inputs: [("light", "\(isLight)"), ("attempt", "\(attempt)")],
+                outputs: [("update", "\(update)")], reason: nil))
+            switch update {
+            case .unchanged: break
+            case .send(let command):
+                control.perform(TmuxControlRequest(label: "lightModeSet") { _ in [command] })
+            case .clientUnknown:
+                guard attempt < 4 else { return }
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    self?.syncTmuxLightMode(attempt: attempt + 1)
+                }
+            }
+        }
+    }
+
+    /// Lists the tmux server's clients over the control channel. False, with `done` never
+    /// called, when the channel is not ready.
+    @discardableResult
+    private func queryTmuxClients(label: String,
+                                  done: @escaping @MainActor (TmuxControlChannel, TmuxClients) -> Void) -> Bool {
+        guard let control = tmuxControl, control.isReady,
+              let query = tmuxClientListQuery(token: TmuxClientToken.current) else { return false }
+        var request = TmuxControlRequest(label: label) { _ in [query] }
+        request.reply = { [weak control] reply in
+            guard let control, !reply.isError else { return }
+            done(control, parseTmuxClients(reply.lines, session: control.baseSession))
+        }
+        control.perform(request)
+        return true
+    }
+
+    /// The terminal shrank and went back to the size the server knows, which blanks the
+    /// rows below the cursor (`ResizeDebounce.takeShrankAndReturned`): ask for a full
+    /// redraw. A raw SSH shell has no way to ask for one.
+    func redrawAfterTransientResize() {
+        if let moshSession {
+            DebugLog.shared.log(.tmux, "sizing:transient shrink → redraw via mosh")
+            moshSession.writeInput(Data([0x1e, 0x0c]))   // as in `reattachMosh`
+            return
+        }
+        let asked = queryTmuxClients(label: "redraw") { control, clients in
+            // With the session open twice, which client is this screen's is not known:
+            // redraw both.
+            let commands = clients.own.compactMap { tmuxRedrawCommand(clientName: $0.name) }
+            guard !commands.isEmpty else {
+                DebugLog.shared.log(.tmux, "sizing:transient shrink → no redraw, tmux client unknown")
+                return
+            }
+            control.perform(TmuxControlRequest(label: "redrawClient") { _ in commands })
+        }
+        DebugLog.shared.log(.tmux, "sizing:transient shrink → redraw via tmux asked=\(asked)")
     }
 
     /// Starts the control channel on an authenticated `conn`, unless the channel is
@@ -2748,7 +2822,8 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 switch moshTmuxLaunchDecision(useTmux: true, versionProbe: probe) {
                 case .attach:
                     directLaunchCommand = plainTmuxDirectLaunchCommand(sessionName: tmuxSessionNameForConnection,
-                                                                       nonce: moshDirectLaunchNonce)
+                                                                       nonce: moshDirectLaunchNonce,
+                                                                       clientToken: TmuxClientToken.current)
                     DebugLog.shared.log(.tmux, "mosh: direct launch session=\(tmuxSessionNameForConnection)")
                 case .degrade(let reason):
                     DebugLog.shared.log(.tmux, "mosh: decision=DEGRADE(\(String(describing: reason))) → plain shell")
@@ -3268,6 +3343,10 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         titleIsAgent = agent
         titleTrust.noteTitle(title)
         updateLearningPause()
+        // tmux sends its title after the launch recorded this client (`plainTmuxAttach`), so
+        // this catches a client the sync at `onReady` was too early for, also when another
+        // client of this device was already known then. A dark client needs no entry.
+        if terminalIsLight == true { syncTmuxLightMode() }
     }
 
     /// The launch's tmux client ended (`plainTmuxEndedMarker` in the output). Under Mosh

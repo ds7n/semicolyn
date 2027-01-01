@@ -84,7 +84,7 @@ public let maxTypedTmuxLaunchBytes = 1023
 /// Wrapped in `sh -c '...'` so it behaves the same under any login shell (bash/zsh/fish).
 /// SSH runs it as the exec command; Mosh's fallback path TYPES it into an interactive
 /// shell, whose line is capped at 1024 bytes (MAX_CANON): it always fits, with room to
-/// spare (the longest name comes to under 300 bytes; pinned by a test). Every tmux client
+/// spare (the longest name comes to under 400 bytes; the cap is pinned by a test). Every tmux client
 /// spawn delays the first paint, so it starts one. It:
 /// 1. prints `plainTmuxLaunchSentinel`;
 /// 2. if tmux is not on `PATH`, `exec tmux` so the shell prints ONE `tmux: not found`
@@ -97,10 +97,13 @@ public let maxTypedTmuxLaunchBytes = 1023
 /// - Precondition: `sessionName` passed `isValidTmuxSessionName` (letters, digits, `-`,
 ///   `_` only), so it is safe to interpolate unquoted. Enforced here; every caller also
 ///   validates first.
-public func plainTmuxLaunchCommand(sessionName: String) -> String {
+///
+/// `clientToken` (`isValidTmuxClientToken`; anything else is ignored) records this tmux
+/// client's process id on the session, see `TmuxLightMode.swift`.
+public func plainTmuxLaunchCommand(sessionName: String, clientToken: String? = nil) -> String {
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxLaunchCommand: session name must pass isValidTmuxSessionName")
-    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxAttach);printf $F END'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||exec tmux;\#(plainTmuxAttach(clientToken: clientToken));printf $F END'"#
 }
 
 /// Attaches the app to `$S` itself (`new -A`: attach when it exists, else create it and
@@ -111,8 +114,13 @@ public func plainTmuxLaunchCommand(sessionName: String) -> String {
 /// for the learning pause (privacy P-M6). Session options, so a desktop attached to `$S`
 /// gets the same titles. The user's `window-size` is left alone. Contains no single quote;
 /// `$S` is left unquoted (letters, digits, `-`, `_`).
-private let plainTmuxAttach =
-    #"tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "\#(tmuxTitlesFormat)""#
+/// With a valid `clientToken` the chain also adds the process id of the client it just
+/// attached to that token's own session option.
+private func plainTmuxAttach(clientToken: String?) -> String {
+    let base = #"tmux new -A -s $S \; set -t =$S: set-titles on \; set -t =$S: set-titles-string "\#(tmuxTitlesFormat)""#
+    guard let option = clientToken.flatMap(tmuxClientOption(token:)) else { return base }
+    return base + ##" \; set -F -t =$S: \##(option) "\##(tmuxRecordClientValue(option: option))""##
+}
 
 /// The DIRECT launch: the same tmux launch, run by mosh-server as its session command
 /// (`mosh-server new ... -- <this>`) instead of being typed into the user's login shell,
@@ -132,11 +140,13 @@ private let plainTmuxAttach =
 /// - Precondition: `sessionName` passed `isValidTmuxSessionName` (see
 ///   `plainTmuxLaunchCommand`) and `nonce` passed `isValidMoshLaunchNonce` (letters and
 ///   digits only, 1...16), so both are safe to interpolate unquoted.
-public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String) -> String {
+///
+/// `clientToken` as in `plainTmuxLaunchCommand`.
+public func plainTmuxDirectLaunchCommand(sessionName: String, nonce: String, clientToken: String? = nil) -> String {
     precondition(isValidTmuxSessionName(sessionName),
                  "plainTmuxDirectLaunchCommand: session name must pass isValidTmuxSessionName")
     precondition(isValidMoshLaunchNonce(nonce),
                  "plainTmuxDirectLaunchCommand: nonce must pass isValidMoshLaunchNonce")
     let loginShell = #"exec "${SHELL:-sh}" -l"#
-    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxAttach);printf $F END;\#(loginShell)'"#
+    return #"sh -c 'S=\#(sessionName);F="SEMICOLYN_%s\r";printf $F LAUNCH;command -v tmux >/dev/null||{ printf "SEMICOLYN_%s_%s\n" NOTMUX \#(nonce);\#(loginShell);};\#(plainTmuxAttach(clientToken: clientToken));printf $F END;\#(loginShell)'"#
 }

@@ -28,6 +28,13 @@ extension ThemeColor {
     }
 }
 
+extension Theme {
+    /// Whether the terminal is dark text on a light background.
+    public var terminalIsLight: Bool {
+        terminal.bg.relativeLuminance > terminal.fg.relativeLuminance
+    }
+}
+
 /// WCAG contrast ratio (1 to 21) of `foreground` on `background`. A translucent
 /// foreground is composited over the background first; the background is treated as
 /// opaque.

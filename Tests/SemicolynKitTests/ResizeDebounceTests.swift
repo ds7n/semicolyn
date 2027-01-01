@@ -176,6 +176,52 @@ final class ResizeDebounceTests: XCTestCase {
         XCTAssertFalse(d.hasPending)
     }
 
+    // MARK: takeShrankAndReturned (rows blanked by a transient shrink, 2026-12-31)
+
+    /// A debounce that has emitted 75x40, then saw `sizes` 1ms apart and went quiet.
+    private func settled(after sizes: [(Int, Int)]) -> (ResizeDebounce, emitted: Bool) {
+        var d = ResizeDebounce()
+        d.note(cols: 75, rows: 40, at: t0)
+        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(0.125))?.rows, 40)
+        XCTAssertFalse(d.takeShrankAndReturned())                     // the first size is no return
+        for (i, s) in sizes.enumerated() {
+            d.note(cols: s.0, rows: s.1, at: t0.addingTimeInterval(1 + 0.001 * Double(i)))
+        }
+        let emitted = d.tick(at: t0.addingTimeInterval(2)) != nil
+        return (d, emitted)
+    }
+
+    // The device log: 40 -> 9 -> 40 rows within a millisecond. Reported once.
+    func testShrinkAndReturnIsReportedOnce() {
+        var (d, emitted) = settled(after: [(75, 9), (75, 40)])
+        XCTAssertFalse(emitted)
+        XCTAssertTrue(d.takeShrankAndReturned())
+        XCTAssertFalse(d.takeShrankAndReturned())
+    }
+    func testOneRowOrOneColumnShorterCounts() {
+        var (rows, _) = settled(after: [(75, 39), (75, 40)])
+        XCTAssertTrue(rows.takeShrankAndReturned())
+        var (cols, _) = settled(after: [(74, 40), (75, 40)])
+        XCTAssertTrue(cols.takeShrankAndReturned())
+    }
+    // Keyboard hide (40 -> 67 -> 40) and plain churn lose nothing: a redraw would only flicker.
+    func testGrowOnlyAndUnchangedBurstsAreNotReported() {
+        var (grew, _) = settled(after: [(75, 67), (75, 40)])
+        XCTAssertFalse(grew.takeShrankAndReturned())
+        var (same, _) = settled(after: [(75, 40)])
+        XCTAssertFalse(same.takeShrankAndReturned())
+    }
+    // Ending on a new size is a real resize; the server repaints, and the shrink is not
+    // carried into the next burst.
+    func testShrinkToANewSizeIsNotReportedNowOrLater() {
+        var (d, emitted) = settled(after: [(75, 9), (75, 30)])
+        XCTAssertTrue(emitted)
+        XCTAssertFalse(d.takeShrankAndReturned())
+        d.note(cols: 75, rows: 30, at: t0.addingTimeInterval(3))
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(4)))
+        XCTAssertFalse(d.takeShrankAndReturned())
+    }
+
     // MARK: isLiveWindowResize
 
     func testLiveWindowResizeClassification() {

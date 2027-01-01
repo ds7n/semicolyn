@@ -45,15 +45,14 @@ final class PrivacyCover {
                 .compactMap({ $0 as? UIWindowScene }).first else { return }
         let stores = AppStores.shared
         let mode = stores.appearance.appearanceMode
-        let variant = resolveVariant(mode: mode,
-                                     systemIsDark: scene.traitCollection.userInterfaceStyle == .dark)
-        let theme = displayedDescriptor(selectedID: stores.appearance.selectedThemeID,
-                                        previewID: nil, isPro: stores.pro.isPro).theme(for: variant)
+        let descriptor = displayedDescriptor(selectedID: stores.appearance.selectedThemeID,
+                                             previewID: nil, isPro: stores.pro.isPro)
         let cover = UIWindow(windowScene: scene)
         cover.windowLevel = Self.windowLevel
         cover.overrideUserInterfaceStyle = mode.interfaceStyle
         cover.rootViewController = UIHostingController(
-            rootView: PrivacyCoverView(content: privacyCoverContent(sessions.last), theme: theme))
+            rootView: PrivacyCoverView(content: privacyCoverContent(sessions.last),
+                                       descriptor: descriptor, mode: mode))
         // Shown without becoming key, so the terminal keeps first responder and the
         // keyboard is still up when the cover comes down.
         cover.isHidden = false
@@ -70,9 +69,14 @@ final class PrivacyCover {
 /// transport. No app name and no address.
 private struct PrivacyCoverView: View {
     let content: PrivacyCoverContent
-    let theme: Theme
+    let descriptor: ThemeDescriptor
+    let mode: AppearanceMode
+    /// Read live: the phone can turn light or dark while the cover is up, and the app
+    /// switcher card must follow.
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let theme = descriptor.theme(for: resolveVariant(mode: mode, systemIsDark: colorScheme == .dark))
         ZStack {
             Color(theme.surface.bg).ignoresSafeArea()
             VStack(spacing: 8) {
