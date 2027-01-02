@@ -163,6 +163,7 @@ struct TerminalScreen: UIViewRepresentable {
                 coordinator.apply(action, to: terminal, reason: "tap")
             },
             openImage: { [weak coordinator] path in coordinator?.vm?.openImage(path: path) },
+            openPicture: { [weak coordinator] png in coordinator?.vm?.openPicture(png) },
             insertPhoto: { [weak coordinator] in coordinator?.vm?.photoPickerPresented = true }))
         let recognizer = TerminalTouchRecognizer(
             makeContext: { [weak coordinator, weak terminal, weak executor] in

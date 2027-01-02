@@ -426,6 +426,9 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     /// connection under it (the bootstrap / SSH session's, or a fresh one on resume).
     private var tmuxControl: TmuxControlChannel?
     private var tmuxControlConnection: Connection?
+    /// Receives inline pictures under Mosh, which drops them (`InlineImageClient`). Runs
+    /// while the control channel does, on its connection.
+    private let inlineImages = InlineImageClient()
     /// Whether the terminal shows a light theme; nil until the session view says.
     private var terminalIsLight: Bool?
     /// Reconnect backoff, attempt cap and give-up for the control channel
@@ -815,6 +818,17 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
                 return
             }
             self.openedImage = url
+        }
+    }
+
+    /// Shows an inline picture's own pixels full screen. Nothing is fetched.
+    func openPicture(_ png: Data) {
+        guard state == .shell, openedImage == nil, !imageTransferRunning else { return }
+        do {
+            openedImage = try OpenedImageFile.store([UInt8](png), remotePath: "Picture.png")
+        } catch {
+            DebugLog.shared.log(.connect, "image:openPicture FAILED error=\(error)")
+            showNotice(RemoteImageError.notAnImage.openNotice)
         }
     }
 
@@ -2480,9 +2494,49 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         control.onReady = { [weak self] in
             self?.tmuxControlRestart.noteReady()
             self?.syncTmuxLightMode()
+            self?.startInlineImages()
         }
         tmuxControl = control
         return control
+    }
+
+    /// Starts the hidden client that brings inline pictures in under Mosh. Over SSH they
+    /// arrive with the rest of the screen.
+    private func startInlineImages() {
+        guard moshSession != nil, let conn = tmuxControlConnection, let control = tmuxControl else { return }
+        inlineImages.onPicture = { [weak self] picture in self?.output.onBytes?(picture) }
+        inlineImages.onAttached = { [weak self, weak control] in
+            guard let self, let control else { return }
+            self.requestPictures(from: control)
+        }
+        inlineImages.start(conn: conn, baseSession: control.baseSession)
+    }
+
+    /// Pictures drawn before the hidden client attached never reached it: asks the panes that
+    /// show picture boxes to send them again. Looks again a little later when nothing came,
+    /// since the screen itself may still be on its way.
+    private func requestPictures(from control: TmuxControlChannel, attempt: Int = 1) {
+        Task { [weak self, weak control] in
+            try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+            guard let self, let control, control === self.tmuxControl, control.isReady,
+                  !self.inlineImages.receivedPicture, let view = self.mountedTerminalView else { return }
+            let cells = view.viewportCellTexts()
+            if cells.contains(where: { $0.contains(where: isPictureCell) }) {
+                var request = TmuxControlRequest(label: "pictureLayout") { session in
+                    tmuxPaneLayoutQuery(session: session).map { [$0] } ?? []
+                }
+                request.reply = { [weak control] reply in
+                    guard let control, !reply.isError, let layout = parseTmuxPaneLayout(reply.lines) else { return }
+                    let commands = tmuxPanesShowingPictures(cells, layout: layout)
+                        .compactMap { tmuxResendPicturesCommand(paneID: $0) }
+                    DebugLog.shared.log(.tmux, "img:resend attempt=\(attempt) panes=\(commands.count)")
+                    guard !commands.isEmpty else { return }
+                    control.perform(TmuxControlRequest(label: "resendPictures") { _ in commands })
+                }
+                control.perform(request)
+            }
+            if attempt < 3 { self.requestPictures(from: control, attempt: attempt + 1) }
+        }
     }
 
     /// The terminal's theme turned light or dark (or the session came on screen).
@@ -2824,6 +2878,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         tmuxControlConnectTask?.cancel(); tmuxControlConnectTask = nil
         tmuxControlEpoch.advance()
         tmuxControl?.stop(reason: reason)
+        inlineImages.stop()
         tmuxControlConnection = nil
     }
 
@@ -2834,6 +2889,7 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         tmuxControlEpoch.advance()
         tmuxControlRestart = TmuxControlRestartPolicy()
         tmuxControl?.end()
+        inlineImages.stop()
         tmuxControl = nil
         tmuxControlConnection = nil
     }

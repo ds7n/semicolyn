@@ -50,6 +50,32 @@ public func tmuxSelectPaneCommand(paneID: String) -> String? {
     isValidTmuxPaneID(paneID) ? "select-pane -t \(paneID)" : nil
 }
 
+/// Tells the program in a pane that the terminal lost and regained focus, upon which Claude
+/// Code sends its inline pictures again. Typed into the pane itself: a focus event sent by
+/// this app's own client is swallowed while any other client of the session has focus, and
+/// the hidden picture client counts as one. Does nothing for a pane in copy mode or one
+/// whose program is a shell, which could take the bytes for typing. Nil for anything that
+/// is not a pane id.
+public func tmuxResendPicturesCommand(paneID: String) -> String? {
+    guard isValidTmuxPaneID(paneID) else { return nil }
+    let shells = "^-?(sh|ash|bash|dash|ksh|mksh|zsh|csh|tcsh|fish|nu|elvish|xonsh|pwsh)$"
+    return "if-shell -F -t \(paneID) "
+        + "'#{?#{||:#{pane_in_mode},#{m/r:\(shells),#{pane_current_command}}},0,1}' "
+        + "'send-keys -t \(paneID) -H 1b 5b 4f 1b 5b 49'"
+}
+
+/// The panes that show inline pictures on screen (`viewportCellTexts` rows), in order.
+public func tmuxPanesShowingPictures(_ rows: [[String]], layout: TmuxPaneLayout) -> [String] {
+    var ids: [String] = []
+    for (r, row) in rows.enumerated() {
+        for (c, cell) in row.enumerated() where isPictureCell(cell) {
+            guard let pane = layout.pane(atCol: c + 1, row: r + 1), !ids.contains(pane.id) else { continue }
+            ids.append(pane.id)
+        }
+    }
+    return ids
+}
+
 /// A tmux pane id as `#{pane_id}` prints it: `%` and 1 to 9 digits.
 public func isValidTmuxPaneID(_ id: String) -> Bool {
     let scalars = id.unicodeScalars

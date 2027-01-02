@@ -218,6 +218,31 @@ public func imagePath(in rows: [[String]], col: Int, row: Int) -> String? {
     return nil
 }
 
+/// Whether a cell shows part of an inline picture (kitty's Unicode placeholder).
+public func isPictureCell(_ cell: String) -> Bool { cell.unicodeScalars.first?.value == 0x10EEEE }
+
+/// How many rows above and below a picture its path may be (a border, a caption).
+private let pictureCaptionRows = 3
+
+/// The image path that belongs to the picture under a tapped cell: the nearest one within a
+/// few rows below it, else above it. Nil when the cell is no picture or no path is close.
+public func imagePath(besidePictureIn rows: [[String]], col: Int, row: Int) -> String? {
+    func isPicture(_ r: Int) -> Bool {
+        rows.indices.contains(r) && rows[r].indices.contains(col) && isPictureCell(rows[r][col])
+    }
+    guard isPicture(row) else { return nil }
+    var top = row, bottom = row
+    while isPicture(top - 1) { top -= 1 }
+    while isPicture(bottom + 1) { bottom += 1 }
+    for r in Array(bottom + 1...bottom + pictureCaptionRows) + (1...pictureCaptionRows).map({ top - $0 }) {
+        guard rows.indices.contains(r) else { continue }
+        for c in rows[r].indices {
+            if let path = imagePath(in: rows, col: c, row: r) { return path }
+        }
+    }
+    return nil
+}
+
 private func validPath(_ text: String, word: Word) -> String? {
     // `https://host/a.png` splits at the colon, leaving `//host/a.png`.
     guard !word.followsColon || !text.hasPrefix("//") else { return nil }

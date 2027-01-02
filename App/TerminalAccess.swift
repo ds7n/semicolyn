@@ -74,6 +74,19 @@ extension TerminalView {
         return rows[row]
     }
 
+    /// The inline picture at a viewport cell as PNG, or nil when its pixels never arrived.
+    func inlinePicturePNG(col: Int, viewportRow: Int) -> Data? {
+        guard let image = inlinePicture(col: col, viewportRow: viewportRow),
+              let provider = CGDataProvider(data: Data(image.rgba) as CFData),
+              let cgImage = CGImage(
+                width: image.width, height: image.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        return UIImage(cgImage: cgImage).pngData()
+    }
+
     /// Resize the scrollback (only this resizes an existing buffer).
     func setScrollback(_ lines: Int) {
         changeScrollback(lines)

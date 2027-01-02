@@ -1815,6 +1815,12 @@ extension TerminalView {
         renderOwner.contentSnapshot(region: region, buffer: buffer)
     }
 
+    /// semicolyn: the picture shown by Unicode placeholder cells at, or nearest to, a
+    /// viewport cell. Nil when no such picture is visible.
+    public nonisolated func inlinePicture(col: Int, viewportRow: Int) -> KittyGraphicsRenderImage? {
+        renderOwner.inlinePicture(col: col, viewportRow: viewportRow)
+    }
+
     /// Copies terminal buffer contents without exposing the mutable terminal.
     public nonisolated func getBufferAsData(
         kind: Terminal.BufferKind = .active,

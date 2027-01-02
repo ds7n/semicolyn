@@ -126,6 +126,34 @@ final class TmuxGestureBindingsIntegrationTests: XCTestCase {
         XCTAssertEqual(classifyTmuxLaunch(output: out), .tmuxMissing)
     }
 
+    // MARK: - Inline pictures
+
+    /// The focus nudge reaches a program exactly as a terminal would send it.
+    func testResendPicturesReachesAProgram() throws {
+        try launchInner()
+        let log = dir + "/program.log"
+        try sh("tmux new-window -t =semicolyn: \"stty raw -echo; exec cat > \(log)\"")
+        try waitUntil("cat runs") { try self.inner("#{pane_current_command}") == "cat" }
+        try control([try XCTUnwrap(tmuxResendPicturesCommand(paneID: try inner("#{pane_id}")))])
+        try waitUntil("focus out and in") {
+            FileManager.default.contents(atPath: log) == Data("\u{1B}[O\u{1B}[I".utf8)
+        }
+    }
+
+    /// A shell gets nothing: what is typed next is all it reads.
+    func testResendPicturesSparesAShell() throws {
+        try launchInner()
+        let log = dir + "/shell.log"
+        try sh("tmux new-window -t =semicolyn: \"stty raw -echo; : > \(log).up; read -r x; echo \\\"\\$x\\\" > \(log); sleep 60\"")
+        try waitUntil("shell waits") { FileManager.default.fileExists(atPath: log + ".up") }
+        let pane = try inner("#{pane_id}")
+        XCTAssertTrue(["sh", "bash", "dash"].contains(try inner("#{pane_current_command}")))
+        try control([try XCTUnwrap(tmuxResendPicturesCommand(paneID: pane))])
+        try sh("tmux send-keys -t \(pane) -H 41 0a")
+        try waitUntil("the shell read its line") { (FileManager.default.contents(atPath: log)?.isEmpty ?? true) == false }
+        XCTAssertEqual(FileManager.default.contents(atPath: log), Data("A\n".utf8))
+    }
+
     // MARK: - Tap-to-pane and the control client's footprint
 
     /// The layout query, run through a real control client, parses, and the hit test

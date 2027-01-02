@@ -330,6 +330,23 @@ final class TerminalRenderOwner: Sendable {
         currentSession()?.terminal.contentSnapshot(region: region, buffer: buffer)
     }
 
+    /// semicolyn: see `TerminalView.inlinePicture(col:viewportRow:)`.
+    func inlinePicture(col: Int, viewportRow: Int) -> KittyGraphicsRenderImage? {
+        guard let terminal = currentSession()?.terminal else { return nil }
+        return terminal.terminalLock.withLock {
+            let snapshot = terminal.kittyGraphicsRenderSnapshot()
+            // Units of a cell's usual 1:2 shape: only which cell shows what matters here.
+            let parts = terminal.visibleKittyPlaceholderPlacements(
+                snapshot: snapshot, cellWidth: 10, cellHeight: 20)
+            func distance(_ part: TerminalKittyPlaceholderPlacement) -> Int {
+                abs(Int(part.destination.x / 10) - col) + abs(Int(part.destination.y / 20) - viewportRow)
+            }
+            // A cell in the picture's letterbox margin has no part: take the nearest.
+            guard let nearest = parts.min(by: { distance($0) < distance($1) }) else { return nil }
+            return snapshot.imagesById[nearest.imageId]
+        }
+    }
+
     func keyboardEnhancementFlags() -> KittyKeyboardFlags {
         guard let terminal = currentSession()?.terminal else {
             return []

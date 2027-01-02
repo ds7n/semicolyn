@@ -34,6 +34,9 @@ Patches are offered under the upstream MIT licence.
 6. `Sources/SwiftTerm/iOS/iOSTerminalView.swift`: `public var snappedCellWidth` exposes the
    pixel-snapped cell width, so gesture maths reads SwiftTerm's own value instead of
    recomputing it against a possibly different screen scale.
+7. `Sources/SwiftTerm/Apple/`: `TerminalView.inlinePicture(col:viewportRow:)` returns the
+   picture shown by kitty Unicode placeholder cells under a tap, so the app can open it
+   full screen.
 
 ## Updating
 

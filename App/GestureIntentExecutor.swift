@@ -20,6 +20,8 @@ final class GestureIntentExecutor: NSObject {
         let restoreKeyboard: () -> Void
         /// Fetch the image at a path on the host and show it full screen.
         let openImage: (String) -> Void
+        /// Show an inline picture's own pixels (PNG) full screen.
+        let openPicture: (Data) -> Void
         /// Show the photo picker.
         let insertPhoto: () -> Void
     }
@@ -222,8 +224,8 @@ final class GestureIntentExecutor: NSObject {
 
     // MARK: tap
 
-    /// An image file's path (except on the shell's own input line, where a tap moves the
-    /// cursor): open it. tmux on screen: select the pane under the tap. Raw `localScroll`: place the cursor, only at the
+    /// An image file's path or an inline picture (except on the shell's own input line, where
+    /// a tap moves the cursor): open it. tmux on screen: select the pane under the tap. Raw `localScroll`: place the cursor, only at the
     /// live bottom (the cursor is relative to the live screen while `viewportRow` is relative
     /// to the scrolled-back viewport, so scrolled back N lines the arrows would overshoot by
     /// N). Raw app with the mouse on: SGR click. Coordinates are clamped to the CURRENT grid
@@ -234,10 +236,21 @@ final class GestureIntentExecutor: NSObject {
         let col = min(max(0, cell.col), max(grid.cols - 1, 0))
         let viewportRow = min(max(0, cell.row - view.topVisibleRow), max(grid.rows - 1, 0))
         let onInputLine = hooks.mode() == .localScroll && isAtLiveBottom(view) && viewportRow == view.cursorCell.row
-        if !onInputLine, let path = imagePath(in: view.viewportCellTexts(), col: col, row: viewportRow) {
-            DebugLog.shared.log(.gesture, "gesture:tap route=openImage col=\(col) row=\(viewportRow)")
-            hooks.openImage(path)
-            return
+        if !onInputLine {
+            let cells = view.viewportCellTexts()
+            if let path = imagePath(in: cells, col: col, row: viewportRow)
+                ?? imagePath(besidePictureIn: cells, col: col, row: viewportRow) {
+                DebugLog.shared.log(.gesture, "gesture:tap route=openImage col=\(col) row=\(viewportRow)")
+                hooks.openImage(path)
+                return
+            }
+            // An inline picture with no file path near it: what was sent is all there is.
+            if viewportRow < cells.count, col < cells[viewportRow].count, isPictureCell(cells[viewportRow][col]),
+               let png = view.inlinePicturePNG(col: col, viewportRow: viewportRow) {
+                DebugLog.shared.log(.gesture, "gesture:tap route=openPicture col=\(col) row=\(viewportRow)")
+                hooks.openPicture(png)
+                return
+            }
         }
         if let tmux = onScreenTmux() {
             tmux.onTapPane(col: col + 1, row: viewportRow + 1)

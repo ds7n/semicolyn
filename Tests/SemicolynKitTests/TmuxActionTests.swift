@@ -69,6 +69,7 @@ final class TmuxPaneLayoutTests: XCTestCase {
         XCTAssertFalse(isValidTmuxPaneID("%1;kill"))
         XCTAssertEqual(tmuxSelectPaneCommand(paneID: "%7"), "select-pane -t %7")
         XCTAssertNil(tmuxSelectPaneCommand(paneID: "%7 ; kill-server"))
+        XCTAssertNil(tmuxResendPicturesCommand(paneID: "%7' ; kill-server"))
     }
 
     func testQueryIsExact() {
@@ -185,5 +186,36 @@ final class TmuxPaneLayoutTests: XCTestCase {
         XCTAssertNil(TmuxPaneLayout(panes: [farLeft], zoomed: false, rowsAbove: 0).pane(atCol: Int.max, row: 1))
         XCTAssertNil(TmuxPaneLayout(panes: [wide], zoomed: false, rowsAbove: Int.min).pane(atCol: 2, row: 1))
         XCTAssertNil(TmuxPaneLayout(panes: [wide], zoomed: false, rowsAbove: Int.max).pane(atCol: 2, row: 1))
+    }
+}
+
+final class TmuxPanesShowingPicturesTests: XCTestCase {
+    private func pane(_ id: String, left: Int, active: Bool = false) -> TmuxPaneGeometry {
+        TmuxPaneGeometry(id: id, left: left, top: 0, width: 4, height: 2, active: active)
+    }
+    private let pic = "\u{10EEEE}\u{0305}"
+
+    /// Status line on top, panes %1 (columns 0-3) and %2 (columns 5-8).
+    private func layout(zoomed: Bool = false) -> TmuxPaneLayout {
+        TmuxPaneLayout(panes: [pane("%1", left: 0), pane("%2", left: 5, active: true)], zoomed: zoomed, rowsAbove: 1)
+    }
+    private func screen(_ pictures: [(row: Int, col: Int)]) -> [[String]] {
+        var rows = Array(repeating: Array(repeating: "x", count: 9), count: 3)
+        for p in pictures { rows[p.row][p.col] = pic }
+        return rows
+    }
+
+    func testOnlyPanesWithPicturesAreNamedOnceEach() {
+        XCTAssertEqual(tmuxPanesShowingPictures(screen([]), layout: layout()), [])
+        XCTAssertEqual(tmuxPanesShowingPictures(screen([(1, 5), (1, 6), (2, 8)]), layout: layout()), ["%2"])
+        XCTAssertEqual(tmuxPanesShowingPictures(screen([(1, 0), (2, 5)]), layout: layout()), ["%1", "%2"])
+    }
+
+    func testStatusLineAndBorderBelongToNoPane() {
+        XCTAssertEqual(tmuxPanesShowingPictures(screen([(0, 0), (1, 4)]), layout: layout()), [])
+    }
+
+    func testZoomedWindowMeansTheActivePane() {
+        XCTAssertEqual(tmuxPanesShowingPictures(screen([(1, 0)]), layout: layout(zoomed: true)), ["%2"])
     }
 }

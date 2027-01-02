@@ -188,6 +188,45 @@ final class ImagePathOnScreenTests: XCTestCase {
         XCTAssertNil(path("a.png b", tapping: " "))
     }
 
+    // MARK: The path beside a picture
+
+    private static let pic = "\u{10EEEE}\u{0305}\u{0305}"
+
+    /// A picture 2 cells wide and 2 rows high at columns 2-3, with `above` and `below` around it.
+    private func picture(above: [String] = [], below: [String] = []) -> (rows: [[String]], row: Int) {
+        let art = ["|", " ", Self.pic, Self.pic, " ", "|"] + Array(repeating: "", count: 34)
+        return (grid(above) + [art, art] + grid(below), above.count)
+    }
+
+    func testPathBelowAPictureIsFoundFromAnyOfItsRows() {
+        let p = picture(below: ["+----+", "/tmp/a.png"])
+        XCTAssertEqual(imagePath(besidePictureIn: p.rows, col: 2, row: p.row), "/tmp/a.png")
+        XCTAssertEqual(imagePath(besidePictureIn: p.rows, col: 3, row: p.row + 1), "/tmp/a.png")
+    }
+
+    func testPathBelowWinsOverPathAbove() {
+        let p = picture(above: ["/tmp/old.png"], below: ["/tmp/new.png"])
+        XCTAssertEqual(imagePath(besidePictureIn: p.rows, col: 2, row: p.row), "/tmp/new.png")
+    }
+
+    func testNearestPathAboveIsUsedWhenNoneIsBelow() {
+        let p = picture(above: ["/tmp/far.png", "/tmp/near.png"], below: ["text"])
+        XCTAssertEqual(imagePath(besidePictureIn: p.rows, col: 2, row: p.row), "/tmp/near.png")
+    }
+
+    func testPathIsFoundThreeRowsAwayButNotFour() {
+        let near = picture(below: ["", "", "/tmp/a.png"]), far = picture(below: ["", "", "", "/tmp/a.png"])
+        XCTAssertEqual(imagePath(besidePictureIn: near.rows, col: 2, row: near.row), "/tmp/a.png")
+        XCTAssertNil(imagePath(besidePictureIn: far.rows, col: 2, row: far.row))
+    }
+
+    func testTapBesideAPictureOrOutsideTheGridFindsNothing() {
+        let p = picture(below: ["/tmp/a.png"])
+        XCTAssertNil(imagePath(besidePictureIn: p.rows, col: 1, row: p.row))
+        XCTAssertNil(imagePath(besidePictureIn: p.rows, col: 99, row: p.row))
+        XCTAssertNil(imagePath(besidePictureIn: p.rows, col: 2, row: -1))
+    }
+
     func testTapOutsideTheGridOrOnAnEmptyCell() {
         let g = grid(["~/a.png"])
         XCTAssertNil(imagePath(in: g, col: 7, row: 0))
