@@ -5,47 +5,47 @@ import XCTest
 
 final class RemoteImageCommandTests: XCTestCase {
     private let id = UUID(uuidString: "0B8E9C5E-3F43-4B60-9C0F-0123456789AB")!
-    private var name: String { uploadFileName(id: id, type: .png) }
+    private var pasteName: String { uploadFileName(id: id, type: .png) }
 
     func testUploadFileName() {
-        XCTAssertEqual(name, "paste-0b8e9c5e-3f43-4b60-9c0f-0123456789ab.png")
+        XCTAssertEqual(pasteName, "paste-0b8e9c5e-3f43-4b60-9c0f-0123456789ab.png")
         XCTAssertEqual(uploadFileName(id: id, type: .jpg), "paste-0b8e9c5e-3f43-4b60-9c0f-0123456789ab.jpg")
     }
 
     func testUploadCommandSizeBoundaries() {
-        XCTAssertNil(uploadImageCommand(fileName: name, byteCount: 0))
-        XCTAssertNotNil(uploadImageCommand(fileName: name, byteCount: 1))
-        XCTAssertNotNil(uploadImageCommand(fileName: name, byteCount: RemoteImageLimits.uploadBytes))
-        XCTAssertNil(uploadImageCommand(fileName: name, byteCount: RemoteImageLimits.uploadBytes + 1))
+        XCTAssertNil(uploadImageCommand(fileName: pasteName, byteCount: 0))
+        XCTAssertNotNil(uploadImageCommand(fileName: pasteName, byteCount: 1))
+        XCTAssertNotNil(uploadImageCommand(fileName: pasteName, byteCount: RemoteImageLimits.uploadBytes))
+        XCTAssertNil(uploadImageCommand(fileName: pasteName, byteCount: RemoteImageLimits.uploadBytes + 1))
     }
 
     func testUploadCommandRefusesForeignNames() {
-        let bare = name.dropLast(4)
-        for bad in ["", "x.png", "paste-.png", "../\(name)", "paste-$(id).png", "paste-'.png", "\(bare).sh", "\(name);id"] {
+        let bare = pasteName.dropLast(4)
+        for bad in ["", "x.png", "paste-.png", "../\(pasteName)", "paste-$(id).png", "paste-'.png", "\(bare).sh", "\(pasteName);id"] {
             XCTAssertNil(uploadImageCommand(fileName: bad, byteCount: 5), bad)
         }
     }
 
     func testUploadedPathAcceptsTheExpectedPathAfterStartupNoise() {
-        let out = Array("Welcome!\n\nsemicolyn-upload:/home/sam/.cache/semicolyn/\(name)\n".utf8)
-        XCTAssertEqual(uploadedImagePath(output: out, fileName: name), "/home/sam/.cache/semicolyn/\(name)")
+        let out = Array("Welcome!\n\nsemicolyn-upload:/home/sam/.cache/semicolyn/\(pasteName)\n".utf8)
+        XCTAssertEqual(uploadedImagePath(output: out, fileName: pasteName), "/home/sam/.cache/semicolyn/\(pasteName)")
     }
 
     func testUploadedPathRefusesAnythingElse() {
         let bad = [
             "",
-            "/home/sam/.cache/semicolyn/\(name)",                                   // no marker
-            "semicolyn-upload:home/.cache/semicolyn/\(name)",                       // relative
-            "semicolyn-upload:/tmp/\(name)",                                        // another folder
+            "/home/sam/.cache/semicolyn/\(pasteName)",                                   // no marker
+            "semicolyn-upload:home/.cache/semicolyn/\(pasteName)",                       // relative
+            "semicolyn-upload:/tmp/\(pasteName)",                                        // another folder
             "semicolyn-upload:/h/.cache/semicolyn/paste-other.png",                 // another file
-            "semicolyn-upload:/h\u{1B}[201~id\r/.cache/semicolyn/\(name)",           // ends the paste
-            "semicolyn-upload:/h;id/.cache/semicolyn/\(name)",
-            "semicolyn-upload:/h o/.cache/semicolyn/\(name)",
-            "semicolyn-upload:/h/.cache/semicolyn/\(name)\r",
-            "semicolyn-upload:/\(String(repeating: "a", count: 1024))/.cache/semicolyn/\(name)",
+            "semicolyn-upload:/h\u{1B}[201~id\r/.cache/semicolyn/\(pasteName)",           // ends the paste
+            "semicolyn-upload:/h;id/.cache/semicolyn/\(pasteName)",
+            "semicolyn-upload:/h o/.cache/semicolyn/\(pasteName)",
+            "semicolyn-upload:/h/.cache/semicolyn/\(pasteName)\r",
+            "semicolyn-upload:/\(String(repeating: "a", count: 1024))/.cache/semicolyn/\(pasteName)",
         ]
         for text in bad {
-            XCTAssertNil(uploadedImagePath(output: Array((text + "\n").utf8), fileName: name), text.debugDescription)
+            XCTAssertNil(uploadedImagePath(output: Array((text + "\n").utf8), fileName: pasteName), text.debugDescription)
         }
     }
 
@@ -120,22 +120,22 @@ final class RemoteImageCommandTests: XCTestCase {
             try fm.setAttributes([.modificationDate: date], ofItemAtPath: path)
         }
         let bytes = (0..<70_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }
-        let command = try XCTUnwrap(uploadImageCommand(fileName: name, byteCount: bytes.count))
+        let command = try XCTUnwrap(uploadImageCommand(fileName: pasteName, byteCount: bytes.count))
         let r = try run(command, home: home, stdin: bytes)
         XCTAssertEqual(r.status, 0)
-        let path = try XCTUnwrap(uploadedImagePath(output: r.out, fileName: name))
+        let path = try XCTUnwrap(uploadedImagePath(output: r.out, fileName: pasteName))
         XCTAssertEqual([UInt8](try Data(contentsOf: URL(fileURLWithPath: path))), bytes)
         XCTAssertEqual(try fm.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
         XCTAssertEqual(try fm.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
-        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: folder.path)), [name, "paste-recent.png", "keep.txt"])
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: folder.path)), [pasteName, "paste-recent.png", "keep.txt"])
     }
 
     func testAShortUploadLeavesNothingAndPrintsNoPath() throws {
         let home = try temporaryHome()
-        let command = try XCTUnwrap(uploadImageCommand(fileName: name, byteCount: 10))
+        let command = try XCTUnwrap(uploadImageCommand(fileName: pasteName, byteCount: 10))
         let r = try run(command, home: home, stdin: [1, 2, 3])
         XCTAssertEqual(r.status, 4)
-        XCTAssertNil(uploadedImagePath(output: r.out, fileName: name))
+        XCTAssertNil(uploadedImagePath(output: r.out, fileName: pasteName))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path + "/.cache/semicolyn"), [])
     }
 
