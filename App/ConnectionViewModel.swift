@@ -90,6 +90,14 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
     @Published private(set) var keyboardInteractiveRoundID = 0
     /// Set by a Cmd-shortcut to ask `SessionView` to present a modal (Phase 4e).
     @Published var presentedSheet: SessionSheet?
+    /// The Insert Photo picker is up.
+    @Published var photoPickerPresented = false
+    /// The fetched image the full-screen viewer shows; its file is deleted when it closes.
+    @Published var openedImage: URL? {
+        didSet { if openedImage == nil, oldValue != nil { OpenedImageFile.clear() } }
+    }
+    /// An image is being uploaded or fetched; one at a time.
+    private var imageTransferRunning = false
     /// Non-nil when a cold Mosh resume reattach failed: the words for the "Couldn't resume"
     /// card (host, reason, button labels). The persisted record is already cleared;
     /// `resumeInMemory` holds the reattach info so the card's Try Again works.
@@ -757,6 +765,134 @@ final class ConnectionViewModel: ObservableObject, PredictorPurgeable {
         autoSpace.disarm()
         sendTerminalInput(bytes, source: .paste)
         DebugLog.shared.log(.input, "input:paste bytes=\(bytes.count)")
+    }
+
+    // MARK: - Images
+
+    /// Uploads a pasted image and pastes its path on the host.
+    func uploadImage(_ data: Data) { uploadPhoto { data } }
+
+    /// Uploads the photo `load` returns to `~/.cache/semicolyn` on the host, then pastes its
+    /// path at the prompt (Claude Code turns a pasted image path into an attachment).
+    func uploadPhoto(_ load: @escaping @MainActor () async -> Data?) {
+        transferImage(start: "Uploading photo…", failure: \.uploadNotice) { [weak self] generation in
+            guard let original = await load() else { throw RemoteImageError.notAnImage }
+            let photo = try await Task.detached(priority: .userInitiated) { try prepareUpload(original) }.value
+            let fileName = uploadFileName(id: UUID(), type: photo.type)
+            guard let self, let command = uploadImageCommand(fileName: fileName, byteCount: photo.data.count) else {
+                throw RemoteImageError.tooLarge
+            }
+            DebugLog.shared.log(.connect, "image: upload bytes=\(photo.data.count) type=\(photo.type.rawValue)")
+            let result = try await self.runImageCommand(command, input: photo.data,
+                                                        outputLimit: RemoteImageLimits.uploadReplyBytes)
+            guard self.sessionGeneration.isCurrent(generation), self.state == .shell else { return }
+            guard result.exitStatus == 0,
+                  let path = uploadedImagePath(output: result.output, fileName: fileName) else {
+                DebugLog.shared.log(.connect, "image: upload refused exit=\(result.exitStatus.map(String.init) ?? "none")")
+                throw result.exitStatus == 4 ? RemoteImageError.incomplete : RemoteImageError.hostRefused
+            }
+            guard let view = self.mountedTerminalView else { return }
+            view.scrollToLiveBottom()
+            self.sendPaste(bracketedPasteBytes(path, bracketed: view.bracketedPasteModeOn))
+        }
+    }
+
+    /// Fetches the image at `path` on the host and shows it full screen.
+    func openImage(path: String) {
+        transferImage(start: "Opening image…", failure: \.openNotice) { [weak self] generation in
+            guard let self, let command = fetchImageCommand(
+                path: path, tmuxSession: self.plainTmux == nil ? nil : self.tmuxControl?.baseSession)
+            else { throw RemoteImageError.notFound }
+            let result = try await self.runImageCommand(
+                command, input: Data(),
+                outputLimit: RemoteImageLimits.fetchBytes + RemoteImageLimits.fetchOverheadBytes)
+            let url = try await Task.detached(priority: .userInitiated) {
+                let bytes = try fetchedImage(output: result.output, exitStatus: result.exitStatus).get()
+                return try OpenedImageFile.store(bytes, remotePath: path)
+            }.value
+            guard self.sessionGeneration.isCurrent(generation), self.state == .shell else {
+                OpenedImageFile.clear()
+                return
+            }
+            self.openedImage = url
+        }
+    }
+
+    /// Runs one image transfer with its notices: `start` now, and the failure's words if it
+    /// fails. `work` gets the session generation it started in.
+    private func transferImage(start: String, failure: KeyPath<RemoteImageError, String>,
+                               work: @escaping @MainActor (UInt64) async throws -> Void) {
+        guard state == .shell else { return }
+        guard !imageTransferRunning else {
+            showNotice("Another image is still being transferred")
+            return
+        }
+        imageTransferRunning = true
+        showNotice(start)
+        let generation = sessionGeneration.value
+        let began = ProcessInfo.processInfo.systemUptime
+        Task { [weak self] in
+            var failed: RemoteImageError?
+            do {
+                try await work(generation)
+            } catch {
+                failed = error as? RemoteImageError ?? .noConnection
+            }
+            let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            DebugLog.shared.log(.connect, "image: transfer ended result=\(failed.map { "\($0)" } ?? "ok") ms=\(ms)")
+            guard let self else { return }
+            self.imageTransferRunning = false
+            if let failed, self.sessionGeneration.isCurrent(generation) {
+                self.showNotice(failed[keyPath: failure])
+            }
+        }
+    }
+
+    /// Runs an image command on a live SSH connection: the session's own, or under Mosh the
+    /// tmux control channel's. Under Mosh, when that one is missing or dead, on a fresh one.
+    private func runImageCommand(_ command: String, input: Data, outputLimit: Int) async throws -> RemoteCommand.Result {
+        let mosh = moshSession != nil
+        let current = mosh ? (tmuxControl?.isRunning == true ? tmuxControlConnection : nil) : connection
+        if let current {
+            do {
+                return try await RemoteCommand.run(command, on: current, input: input, outputLimit: outputLimit,
+                                                   seconds: RemoteImageLimits.transferSeconds)
+            } catch RemoteImageError.noConnection where mosh {
+                DebugLog.shared.log(.connect, "image: control connection did not answer → fresh connection")
+            }
+        }
+        guard mosh, let host = lastSavedHost else { throw RemoteImageError.noConnection }
+        let fresh = try await openImageConnection(to: host)
+        return try await RemoteCommand.run(command, on: fresh, input: input, outputLimit: outputLimit,
+                                           seconds: RemoteImageLimits.transferSeconds)
+    }
+
+    /// A fresh signed-in SSH connection to `host` for one image, signing in the way a
+    /// reconnect does (see `startTmuxControlFresh`). Dropped by the caller when done.
+    private func openImageConnection(to host: Host) async throws -> Connection {
+        let defaults = (try? AppStores.shared.hosts.defaults()) ?? Defaults()
+        guard let user = try? resolveUser(host: host, defaults: defaults) else { throw RemoteImageError.noConnection }
+        let generation = sessionGeneration.value
+        let algorithms = resolveAlgorithmPolicy(host: host)
+        let credential = reconnectCredential(lastPassword: lastPassword,
+                                             storedPassword: Self.storedPassword(for: host),
+                                             hasUsableKey: Self.hasUsableKey(host: host, defaults: defaults))
+        let password: String
+        if case .password(let p) = credential { password = p } else { password = "" }
+        let verifier = TofuHostKeyVerifier(
+            hostID: host.id, trust: AppStores.shared.trust,
+            present: { [weak self] prompt in await self?.present(prompt) ?? false },
+            notify: { [weak self] text in self?.showNotice(text) })
+        let conn = try await SemicolynSSHCoreFFI.connect(
+            addr: "\(host.hostName):\(resolvePort(host: host, defaults: defaults))",
+            allowLegacy: algorithms.allowLegacy, allowDeprecated: algorithms.allowDeprecated,
+            keepalive: keepaliveConfig(host: host, defaults: defaults), verifier: verifier)
+        // No sign-in (and no Face ID prompt) for a session that ended meanwhile.
+        guard sessionGeneration.isCurrent(generation) else { throw RemoteImageError.noConnection }
+        guard case .success = try await authenticate(conn: conn, user: user, host: host, defaults: defaults,
+                                                     password: password)
+        else { throw RemoteImageError.noConnection }
+        return conn
     }
 
     /// The keybar router's output (every typed key and keybar symbol passes here exactly

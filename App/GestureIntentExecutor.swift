@@ -18,6 +18,10 @@ final class GestureIntentExecutor: NSObject {
         /// Move the shell cursor to a VIEWPORT cell (existing arrow-key cursor placement).
         let placeCursor: (_ col: Int, _ viewportRow: Int) -> Void
         let restoreKeyboard: () -> Void
+        /// Fetch the image at a path on the host and show it full screen.
+        let openImage: (String) -> Void
+        /// Show the photo picker.
+        let insertPhoto: () -> Void
     }
 
     private weak var terminal: TerminalView?
@@ -124,12 +128,12 @@ final class GestureIntentExecutor: NSObject {
     // MARK: VoiceOver actions
 
     /// The VoiceOver custom actions available now (Kit rules, same state as the edit menu).
-    /// `hasStrings` only detects text, so asking never triggers iOS's paste prompt.
+    /// `hasPasteableContent` only detects types, so asking never triggers iOS's paste prompt.
     func accessibilityActions() -> [TerminalAccessibilityAction] {
         guard let view = terminal else { return [] }
         return terminalAccessibilityActions(
             hasSelection: view.hasActiveSelection,
-            clipboardHasText: UIPasteboard.general.hasStrings,
+            canPaste: UIPasteboard.general.hasPasteableContent,
             tmuxOnScreen: onScreenTmux() != nil,
             localScrollback: hooks.mode() == .localScroll)
     }
@@ -156,6 +160,8 @@ final class GestureIntentExecutor: NSObject {
             // The gated path (sanitizing, bracketed paste, the predictor's paste gate).
             guard let pane = view as? PaneTerminalView, pane.performPaste() else { return false }
             selection = nil
+        case .insertPhoto:
+            hooks.insertPhoto()
         case .nextWindow, .previousWindow:
             guard let tmux = onScreenTmux() else { return false }
             tmux.onSwitchWindow(delta: action == .nextWindow ? 1 : -1)
@@ -216,7 +222,8 @@ final class GestureIntentExecutor: NSObject {
 
     // MARK: tap
 
-    /// tmux on screen: select the pane under the tap. Raw `localScroll`: place the cursor, only at the
+    /// An image file's path (except on the shell's own input line, where a tap moves the
+    /// cursor): open it. tmux on screen: select the pane under the tap. Raw `localScroll`: place the cursor, only at the
     /// live bottom (the cursor is relative to the live screen while `viewportRow` is relative
     /// to the scrolled-back viewport, so scrolled back N lines the arrows would overshoot by
     /// N). Raw app with the mouse on: SGR click. Coordinates are clamped to the CURRENT grid
@@ -226,6 +233,12 @@ final class GestureIntentExecutor: NSObject {
         let mouseOn = view.inputModes.mouseReporting
         let col = min(max(0, cell.col), max(grid.cols - 1, 0))
         let viewportRow = min(max(0, cell.row - view.topVisibleRow), max(grid.rows - 1, 0))
+        let onInputLine = hooks.mode() == .localScroll && isAtLiveBottom(view) && viewportRow == view.cursorCell.row
+        if !onInputLine, let path = imagePath(in: view.viewportCellTexts(), col: col, row: viewportRow) {
+            DebugLog.shared.log(.gesture, "gesture:tap route=openImage col=\(col) row=\(viewportRow)")
+            hooks.openImage(path)
+            return
+        }
         if let tmux = onScreenTmux() {
             tmux.onTapPane(col: col + 1, row: viewportRow + 1)
             return
@@ -384,12 +397,12 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
         // responder chain reads the clipboard without iOS's "Allow Paste" prompt, which a
         // custom action reading `UIPasteboard` triggers. It lands in
         // `PaneTerminalView.paste(_:)`, which sanitizes, brackets when the program asked
-        // for it, and clears the selection. (`hasStrings` only detects text, so it never
-        // prompts.)
+        // for it, and clears the selection. (`hasPasteableContent` only detects types, so it
+        // never prompts.)
         let entries = terminalMenuItems(
             hasSelection: view.hasActiveSelection,
             canSelectWord: menuSelectCell != nil && menuPoint != nil,
-            clipboardHasText: UIPasteboard.general.hasStrings,
+            canPaste: UIPasteboard.general.hasPasteableContent,
             tmuxOnScreen: onScreenTmux() != nil,
             localScrollback: hooks.mode() == .localScroll)
         for entry in entries {
@@ -412,6 +425,8 @@ extension GestureIntentExecutor: @preconcurrency UIEditMenuInteractionDelegate {
             case .paste:
                 items.append(Self.systemPaste(in: suggestedActions)
                     ?? UICommand(title: entry.title, action: #selector(UIResponderStandardEditActions.paste(_:))))
+            case .insertPhoto:
+                items.append(UIAction(title: entry.title) { [weak self] _ in self?.hooks.insertPhoto() })
             case .zoomPane:
                 // Custom command after the system ones (HIG). Acts on tmux's active pane.
                 items.append(UIAction(title: entry.title) { [weak self] _ in

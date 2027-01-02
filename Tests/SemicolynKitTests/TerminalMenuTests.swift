@@ -5,39 +5,39 @@ import XCTest
 
 final class TerminalMenuTests: XCTestCase {
     func testRawShellSelectionOffersCopySelectAllPaste() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, clipboardHasText: true,
+        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, canPaste: true,
                                          tmuxOnScreen: false, localScrollback: true),
-                       [.copy, .selectAll, .paste])
+                       [.copy, .selectAll, .paste, .insertPhoto])
     }
 
     func testRawShellLongPressOffersSelectSelectAllPaste() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: false, canSelectWord: true, clipboardHasText: true,
+        XCTAssertEqual(terminalMenuItems(hasSelection: false, canSelectWord: true, canPaste: true,
                                          tmuxOnScreen: false, localScrollback: true),
-                       [.select, .selectAll, .paste])
+                       [.select, .selectAll, .paste, .insertPhoto])
     }
 
     func testTmuxNeverOffersSelectAllButOffersZoomPane() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, clipboardHasText: true,
+        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, canPaste: true,
                                          tmuxOnScreen: true, localScrollback: false),
-                       [.copy, .paste, .zoomPane])
+                       [.copy, .paste, .insertPhoto, .zoomPane])
         // Even if the terminal still reported local scrollback, tmux on screen wins.
-        XCTAssertFalse(terminalMenuItems(hasSelection: false, canSelectWord: true, clipboardHasText: false,
+        XCTAssertFalse(terminalMenuItems(hasSelection: false, canSelectWord: true, canPaste: false,
                                          tmuxOnScreen: true, localScrollback: true).contains(.selectAll))
     }
 
     func testFullScreenAppOffersNoSelectAll() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, clipboardHasText: false,
+        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: false, canPaste: false,
                                          tmuxOnScreen: false, localScrollback: false),
-                       [.copy])
+                       [.copy, .insertPhoto])
     }
 
-    func testNothingApplicableIsEmpty() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: false, canSelectWord: false, clipboardHasText: false,
-                                         tmuxOnScreen: false, localScrollback: false), [])
+    func testWithNothingElseOnlyInsertPhotoIsOffered() {
+        XCTAssertEqual(terminalMenuItems(hasSelection: false, canSelectWord: false, canPaste: false,
+                                         tmuxOnScreen: false, localScrollback: false), [.insertPhoto])
     }
 
     func testSelectionWinsOverSelectWord() {
-        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: true, clipboardHasText: false,
-                                         tmuxOnScreen: false, localScrollback: false), [.copy])
+        XCTAssertEqual(terminalMenuItems(hasSelection: true, canSelectWord: true, canPaste: false,
+                                         tmuxOnScreen: false, localScrollback: false), [.copy, .insertPhoto])
     }
 }

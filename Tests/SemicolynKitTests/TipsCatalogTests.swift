@@ -61,14 +61,14 @@ final class TipsCatalogTests: XCTestCase {
 
     func testHoldMenuTipNamesTheRealMenuEntries() {
         let body = tip("Touch and hold menu")?.body ?? ""
-        for item in [TerminalMenuItem.copy, .select, .selectAll, .paste, .zoomPane] {
+        for item in [TerminalMenuItem.copy, .select, .selectAll, .paste, .insertPhoto, .zoomPane] {
             XCTAssertTrue(body.contains(item.title), "tip omits \(item.title)")
         }
     }
 
     func testMenuTitles() {
-        XCTAssertEqual([TerminalMenuItem.copy, .select, .selectAll, .paste, .zoomPane].map(\.title),
-                       ["Copy", "Select", "Select All", "Paste", "Zoom Pane"])
+        XCTAssertEqual([TerminalMenuItem.copy, .select, .selectAll, .paste, .insertPhoto, .zoomPane].map(\.title),
+                       ["Copy", "Select", "Select All", "Paste", "Insert Photo…", "Zoom Pane"])
     }
 
     func testBellTipsNameTheSettingRow() {

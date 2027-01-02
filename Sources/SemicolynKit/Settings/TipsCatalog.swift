@@ -35,8 +35,13 @@ public enum TipsCatalog {
             + "pane's border. Tapping outside the selection clears it; tapping inside opens the menu."),
         Tip("Touch and hold menu",
             "Touch and hold the terminal until the menu appears. It offers Select, Select All at a shell "
-            + "prompt, Paste when the clipboard has text, and Zoom Pane in tmux. Once text is selected "
+            + "prompt, Paste when the clipboard has text or an image, Insert Photo… and Zoom Pane in tmux. Once text is selected "
             + "the menu offers Copy. A two-finger tap also opens the menu for a selection."),
+        Tip("Photos",
+            "Paste a copied image, or touch and hold and tap Insert Photo…. The photo is uploaded to the host, "
+            + "in ~/.cache/semicolyn, and its path is typed for you. Uploads older than a week are deleted."),
+        Tip("Open an image",
+            "Tap the path of an image file on the screen to see it full size. Pinch to zoom."),
         Tip("Zoom a pane",
             "Touch and hold in tmux until the menu appears, then tap Zoom Pane. Do it again to unzoom."),
         Tip("Panes and windows",

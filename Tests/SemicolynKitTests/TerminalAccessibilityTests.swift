@@ -6,16 +6,16 @@ import XCTest
 final class TerminalAccessibilityTests: XCTestCase {
     private func actions(selection: Bool = false, clipboard: Bool = false,
                          tmux: Bool = false, local: Bool = true) -> [TerminalAccessibilityAction] {
-        terminalAccessibilityActions(hasSelection: selection, clipboardHasText: clipboard,
+        terminalAccessibilityActions(hasSelection: selection, canPaste: clipboard,
                                      tmuxOnScreen: tmux, localScrollback: local)
     }
 
-    func testRawShellIdleOffersOnlySelectAll() {
-        XCTAssertEqual(actions(), [.selectAll])
+    func testRawShellIdleOffersSelectAllAndInsertPhoto() {
+        XCTAssertEqual(actions(), [.selectAll, .insertPhoto])
     }
 
     func testRawShellWithSelectionAndClipboardOffersEverythingInOrder() {
-        XCTAssertEqual(actions(selection: true, clipboard: true), [.copy, .selectAll, .paste])
+        XCTAssertEqual(actions(selection: true, clipboard: true), [.copy, .selectAll, .paste, .insertPhoto])
     }
 
     func testCopyNeedsASelection() {
@@ -30,18 +30,18 @@ final class TerminalAccessibilityTests: XCTestCase {
 
     func testTmuxOffersSelectLineScreenWindowsZoomAndScrollButNotSelectAll() {
         XCTAssertEqual(actions(tmux: true, local: false),
-                       [.selectLine, .selectScreen, .nextWindow, .previousWindow, .zoomPane,
+                       [.selectLine, .selectScreen, .insertPhoto, .nextWindow, .previousWindow, .zoomPane,
                         .scrollUp, .scrollDown])
     }
 
     func testTmuxFullOrder() {
         XCTAssertEqual(actions(selection: true, clipboard: true, tmux: true, local: false),
-                       [.copy, .selectLine, .selectScreen, .paste, .nextWindow, .previousWindow, .zoomPane,
+                       [.copy, .selectLine, .selectScreen, .paste, .insertPhoto, .nextWindow, .previousWindow, .zoomPane,
                         .scrollUp, .scrollDown])
     }
 
     func testFullScreenProgramWithoutTmuxSelectsAndScrollsButHasNoWindowActions() {
-        XCTAssertEqual(actions(local: false), [.selectLine, .selectScreen, .scrollUp, .scrollDown])
+        XCTAssertEqual(actions(local: false), [.selectLine, .selectScreen, .insertPhoto, .scrollUp, .scrollDown])
     }
 
     func testSelectLineAndScreenAreOfferedExactlyWhereSelectAllIsNot() {
@@ -65,15 +65,16 @@ final class TerminalAccessibilityTests: XCTestCase {
     func testSharedRulesMatchTheEditMenuInEveryState() {
         let bools = [false, true]
         for sel in bools { for clip in bools { for tmux in bools { for local in bools {
-            let menu = terminalMenuItems(hasSelection: sel, canSelectWord: false, clipboardHasText: clip,
+            let menu = terminalMenuItems(hasSelection: sel, canSelectWord: false, canPaste: clip,
                                          tmuxOnScreen: tmux, localScrollback: local)
             let shared = actions(selection: sel, clipboard: clip, tmux: tmux, local: local)
-                .filter { [.copy, .selectAll, .paste, .zoomPane].contains($0) }
+                .filter { [.copy, .selectAll, .paste, .insertPhoto, .zoomPane].contains($0) }
             let asMenu: [TerminalMenuItem] = shared.map {
                 switch $0 {
                 case .copy: return .copy
                 case .selectAll: return .selectAll
                 case .paste: return .paste
+                case .insertPhoto: return .insertPhoto
                 default: return .zoomPane
                 }
             }
@@ -83,14 +84,14 @@ final class TerminalAccessibilityTests: XCTestCase {
 
     func testTitlesAreExactAndUnique() {
         let titles = TerminalAccessibilityAction.allCases.map(\.title)
-        XCTAssertEqual(titles, ["Copy", "Select all", "Select line", "Select screen", "Paste", "Next window",
+        XCTAssertEqual(titles, ["Copy", "Select all", "Select line", "Select screen", "Paste", "Insert photo", "Next window",
                                 "Previous window", "Zoom pane", "Scroll up", "Scroll down"])
         XCTAssertEqual(Set(titles).count, titles.count)
     }
 
     func testAnnouncementsAreExact() {
         XCTAssertEqual(TerminalAccessibilityAction.allCases.map { $0.announcement(performed: true) },
-                       ["Copied", "Selected all", "Selected line", "Selected screen", "Pasted", "Next window",
+                       ["Copied", "Selected all", "Selected line", "Selected screen", "Pasted", "Choose a photo", "Next window",
                         "Previous window", "Pane zoom toggled", "Scrolled up", "Scrolled down"])
     }
 

@@ -107,6 +107,8 @@ final class PaneTerminalView: TerminalView {
     /// predictor's paste gate (pasted text is never learned) for bytes sent this way, which
     /// does not depend on the bytes carrying bracketed-paste markers.
     var onPaste: (([UInt8]) -> Void)?
+    /// Uploads a pasted image (set by the mount); its path on the host is pasted once it is there.
+    var onPasteImage: ((Data) -> Void)?
 
     // SwiftTerm's own `paste:` (reachable from the system Paste command) sends the clipboard
     // unfiltered, so an embedded `ESC[201~` could end the paste early (security audit H2).
@@ -117,11 +119,16 @@ final class PaneTerminalView: TerminalView {
         performPaste()
     }
 
-    /// Pastes the clipboard through the sanitizing path. False when nothing was sent (empty
-    /// clipboard, or no handler).
+    /// Pastes the clipboard's text through the sanitizing path, or uploads its image when it
+    /// holds no text. False when there was nothing to paste (or no handler).
     @discardableResult
     func performPaste() -> Bool {
-        guard let text = UIPasteboard.general.string, !text.isEmpty else { return false }
+        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            guard let onPasteImage, let image = UIPasteboard.general.imageData else { return false }
+            onPasteImage(image)
+            selectNone()
+            return true
+        }
         let bytes = SemicolynKit.bracketedPasteBytes(text, bracketed: bracketedPasteModeOn)
         // Fail closed: an ungated send would let the predictor learn the pasted text, so with
         // no handler the paste is dropped (and logged), never sent around the gate.

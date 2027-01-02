@@ -92,6 +92,7 @@ struct TerminalScreen: UIViewRepresentable {
         context.coordinator.modeTracker.recompute(modes: terminal.inputModes)
         // Paste goes to the connection directly so its predictor paste gate is driven.
         terminal.onPaste = { [weak vm = vm] bytes in vm?.sendPaste(bytes) }
+        terminal.onPasteImage = { [weak vm = vm] data in vm?.uploadImage(data) }
         // Our keybar IS the terminal's input accessory view now (a real UIInputView
         // audio-feedback context, so `playInputClick()` fires). This replaces both
         // SwiftTerm's built-in bar and the old `.safeAreaInset` keybar mount.
@@ -160,7 +161,9 @@ struct TerminalScreen: UIViewRepresentable {
                 let action = keyboardRestoreAction(isFirstResponder: terminal.isFirstResponder,
                                                    keyboardVisible: coordinator.keybarAccessory?.window != nil)
                 coordinator.apply(action, to: terminal, reason: "tap")
-            }))
+            },
+            openImage: { [weak coordinator] path in coordinator?.vm?.openImage(path: path) },
+            insertPhoto: { [weak coordinator] in coordinator?.vm?.photoPickerPresented = true }))
         let recognizer = TerminalTouchRecognizer(
             makeContext: { [weak coordinator, weak terminal, weak executor] in
                 guard let coordinator, let terminal else { return nil }

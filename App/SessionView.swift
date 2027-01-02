@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: 2026 True Positive LLC
 // SPDX-License-Identifier: GPL-3.0-only
+import PhotosUI
+import QuickLook
 import SwiftUI
 import SemicolynKit
 
@@ -86,6 +88,8 @@ struct SessionView: View {
     @AppStorage(RemoteLogConfig.keystrokeContentKey) private var keystrokeContent = false
     /// Transient: whether the panel is currently expanded (only meaningful when enabled).
     @State private var showDebugPanel = false
+    /// The photo chosen in the Insert Photo picker, until it is handed to the upload.
+    @State private var pickedPhoto: PhotosPickerItem?
 
     var body: some View {
         Group {
@@ -372,6 +376,15 @@ struct SessionView: View {
         .fullScreenCover(item: $quickConnectHost) { wrapper in
             SessionView(host: wrapper.host)
         }
+        // Insert Photo: the system picker, which needs no photo library permission.
+        .photosPicker(isPresented: $vm.photoPickerPresented, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            pickedPhoto = nil
+            vm.uploadPhoto { try? await item.loadTransferable(type: Data.self) }
+        }
+        // A tapped image path, full screen with zoom and sharing (the system viewer).
+        .quickLookPreview($vm.openedImage)
         // A web link opens only after the user has seen its full address, so text on
         // the screen can't send them somewhere other than where it appears to point.
         .alert("Open this link?", isPresented: Binding(

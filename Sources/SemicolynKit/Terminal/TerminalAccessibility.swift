@@ -5,7 +5,7 @@
 /// a touch gesture for a sighted user; these are the same actions offered by name, so a
 /// VoiceOver user can copy, paste, scroll in tmux and switch windows without gestures.
 public enum TerminalAccessibilityAction: Equatable, Sendable, CaseIterable {
-    case copy, selectAll, selectLine, selectScreen, paste
+    case copy, selectAll, selectLine, selectScreen, paste, insertPhoto
     case nextWindow, previousWindow, zoomPane
     case scrollUp, scrollDown
 
@@ -17,6 +17,7 @@ public enum TerminalAccessibilityAction: Equatable, Sendable, CaseIterable {
         case .selectLine:     return "Select line"
         case .selectScreen:   return "Select screen"
         case .paste:          return "Paste"
+        case .insertPhoto:    return "Insert photo"
         case .nextWindow:     return "Next window"
         case .previousWindow: return "Previous window"
         case .zoomPane:       return "Zoom pane"
@@ -34,6 +35,7 @@ public enum TerminalAccessibilityAction: Equatable, Sendable, CaseIterable {
         case .selectLine:     return "Selected line"
         case .selectScreen:   return "Selected screen"
         case .paste:          return "Pasted"
+        case .insertPhoto:    return "Choose a photo"
         case .nextWindow:     return "Next window"
         case .previousWindow: return "Previous window"
         case .zoomPane:       return "Pane zoom toggled"
@@ -61,7 +63,7 @@ public enum TerminalAccessibilityAction: Equatable, Sendable, CaseIterable {
 
 /// The custom actions the terminal offers right now, in rotor order. The same state rules
 /// as the edit menu (`terminalMenuItems`: Copy needs a selection, Select all only on the
-/// raw shell's normal screen, Paste needs text on the clipboard, Zoom pane needs tmux),
+/// raw shell's normal screen, Paste needs text or an image on the clipboard, Insert photo always, Zoom pane needs tmux),
 /// plus what has no menu entry: Select line and Select screen wherever Select all is not
 /// offered (under tmux, on the alternate screen, over Mosh), so a selection, and with it
 /// Copy, is always reachable; window switching under tmux; and scrolling wherever the
@@ -70,10 +72,10 @@ public enum TerminalAccessibilityAction: Equatable, Sendable, CaseIterable {
 ///
 /// - Parameters:
 ///   - hasSelection: a selection is active.
-///   - clipboardHasText: the pasteboard holds text.
+///   - canPaste: the pasteboard holds text or an image.
 ///   - tmuxOnScreen: tmux is drawing.
 ///   - localScrollback: the terminal is on its normal screen with local scrollback.
-public func terminalAccessibilityActions(hasSelection: Bool, clipboardHasText: Bool,
+public func terminalAccessibilityActions(hasSelection: Bool, canPaste: Bool,
                                          tmuxOnScreen: Bool,
                                          localScrollback: Bool) -> [TerminalAccessibilityAction] {
     var actions: [TerminalAccessibilityAction] = []
@@ -83,7 +85,8 @@ public func terminalAccessibilityActions(hasSelection: Bool, clipboardHasText: B
     } else {
         actions.append(contentsOf: [.selectLine, .selectScreen])
     }
-    if clipboardHasText { actions.append(.paste) }
+    if canPaste { actions.append(.paste) }
+    actions.append(.insertPhoto)
     if tmuxOnScreen { actions.append(contentsOf: [.nextWindow, .previousWindow, .zoomPane]) }
     if !localScrollback { actions.append(contentsOf: [.scrollUp, .scrollDown]) }
     return actions
