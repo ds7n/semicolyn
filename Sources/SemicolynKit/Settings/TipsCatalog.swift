@@ -101,7 +101,7 @@ public enum TipsCatalog {
     public static let voiceOver: [Tip] = [
         Tip("Terminal actions",
             "With VoiceOver on, focus the terminal and swipe up or down to choose an action. At a shell "
-            + "prompt: Copy (once text is selected), Select all and Paste (when the clipboard has text). "
+            + "prompt: Copy (once text is selected), Select all, Insert photo and Paste (when the clipboard has text or an image). "
             + "In tmux, full-screen programs and Mosh: Select line and Select screen instead of Select all, "
             + "Scroll up and Scroll down, and in tmux Next window, Previous window and Zoom pane."),
         Tip("Keybar actions",
